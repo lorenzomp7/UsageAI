@@ -32,6 +32,7 @@ class UsageWidget : AppWidgetProvider() {
             if (ids.isNotEmpty()) render(context, manager, ids)
             RingWidget.updateAll(context)   // mod. 23
             MultiWidget.updateAll(context)   // mod. 62 e 63
+            ListWidget.updateAll(context)    // mod. 24
         }
 
         /** La finestra più consumata di ogni servizio; se sono più di 4, le 4 più alte. */

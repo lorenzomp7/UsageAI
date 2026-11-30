@@ -92,6 +92,33 @@
             </intent-filter>
         </activity>
 
+        <!-- mod. 24: widget a elenco di tutte le finestre, che scorre e si ridimensiona -->
+        <receiver
+            android:name=".ListWidget"
+            android:exported="false"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/list_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/list_widget_info" />
+        </receiver>
+
+        <service
+            android:name=".ListWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- mod. 24: tocco su una riga dell'elenco = pagina del servizio (esplicita, non esportata) -->
+        <activity
+            android:name=".UsagePageActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
+
         <receiver
             android:name=".UsageWidget"
             android:exported="false"

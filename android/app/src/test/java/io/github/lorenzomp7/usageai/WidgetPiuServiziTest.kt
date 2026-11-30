@@ -144,4 +144,38 @@ class WidgetPiuServiziTest {
         assertEquals("ChatGPT/Codex" to "nessun reset", slotCaption(MultiSlot("codex", codex60, null), now, utc))
         assertEquals("Copilot" to "nessun dato", slotCaption(MultiSlot("copilot", null, "nessun dato"), now, utc))
     }
+
+    // ---------- mod. 24: widget a elenco ----------
+
+    @Test fun listRowsSkipInfoAndFollowCriticality() {
+        val info = UsageWindow("claude", "claude:resets", "Reset disponibili", 99.0, null, null, note = "3")
+        val rows = listRows(listOf(cursor10, info, claude20, gemini90, codex60, claude70), now)
+        assertEquals(listOf(gemini90, claude70, codex60, claude20, cursor10), rows)
+        assertTrue(listRows(listOf(info), now).isEmpty())
+    }
+
+    @Test fun listCompactBelowHundredDp() {
+        assertTrue(listCompact(80))
+        assertTrue(listCompact(40))
+        assertFalse(listCompact(100))
+        assertFalse(listCompact(120))
+        assertFalse(listCompact(0))   // misura mancante: elenco normale
+    }
+
+    @Test fun listHeaderTexts() {
+        val at1405 = Instant.parse("2026-09-09T14:05:30Z").toEpochMilli()
+        assertEquals("Aggiornato alle 14:05", listHeader(at1405, 0, utc))
+        assertEquals("Aggiornato alle 14:05 · 2 con errori", listHeader(at1405, 2, utc))
+        assertEquals("Aggiornato alle 16:05", listHeader(at1405, 0, ZoneId.of("Europe/Rome")))
+        assertEquals("Mai aggiornato", listHeader(0L, 0, utc))
+        assertEquals("Mai aggiornato", listHeader(0L, 3, utc))
+    }
+
+    @Test fun listRowSubTexts() {
+        val soon = win("claude", "five_hour", 40.0, now.plus(Duration.ofMinutes(200)), "Sessione 5 ore")
+        assertEquals("reset mer 15:20 (tra 3 h 20 min)", listRowSub(soon, now, utc))
+        val full = win("claude", "seven_day", 100.0, Instant.parse("2026-09-11T09:00:00Z"))
+        assertEquals("esaurita · reset ven 09:00 (tra 1 g 21 h)", listRowSub(full, now, utc))
+        assertEquals("nessuna finestra attiva", listRowSub(codex60, now, utc))
+    }
 }

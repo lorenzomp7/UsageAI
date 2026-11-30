@@ -71,6 +71,7 @@ dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salva
   - **cosa mostrare**: i più critici scelti da UsageAI (1, 3 o 4, cambiano da soli quando un servizio supera un altro) oppure fino a 4 servizi scelti da te, nell'ordine in cui li spunti. Un servizio scelto ma poi spento dice «servizio spento», uno ancora senza controlli «nessun dato».
 
   Nel 4×1 i disegni stanno in fila; se lo allarghi in altezza (4×2) quattro servizi vanno su due righe. Accanto o sotto ogni disegno ci sono il servizio e quando arriva il reset («tra 3h20», «ven 09:00»). Un tocco sul widget o sul pulsante in alto a destra aggiorna, con una vibrazione breve (Android può non farla se l'app è in background: l'aggiornamento parte lo stesso). Ogni widget ha aspetto e servizi propri, quindi puoi metterne più di uno; per cambiarlo: pressione lunga → Modifica.
+- **Widget «UsageAI · elenco» (4×3, ridimensionabile)**: tutte le finestre di tutti i servizi, dalla più critica, con %, barra, motivo («esaurita») e reset; l'elenco scorre, quindi con molti servizi non si perde nulla. In alto l'ora dell'ultimo controllo (e quanti servizi sono in errore) e il pulsante aggiorna. Un tocco su una riga apre la pagina di consumo di quel servizio. Se lo riduci sotto i 100 dp di altezza (una riga di icone) mostra solo la finestra più critica, sempre con il pulsante aggiorna.
 
 ## Scaricare le app
 

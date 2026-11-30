@@ -9,22 +9,30 @@ import android.os.Bundle
 import android.util.TypedValue
 import android.view.View
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.LinearLayout
 import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 /**
- * Configurazione di un widget «più servizi» (mod. 63): quanti dei servizi più critici mostrare.
+ * Configurazione di un widget «più servizi» (mod. 62 e 63): aspetto e servizi da mostrare.
  * Si apre quando il widget viene aggiunto (APPWIDGET_CONFIGURE) e con pressione lunga → Modifica.
  */
 class MultiWidgetConfigActivity : Activity() {
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     private lateinit var store: Store
     private var look = WidgetLook.RING
+    private var auto = true
     private var count = 1
+    /** Servizi scelti, nell'ordine in cui sono stati spuntati. */
+    private val chosen = mutableListOf<String>()
+    private val checkBoxes = mutableMapOf<String, CheckBox>()
+    private val serviceNames = mutableMapOf<String, String>()
     private lateinit var countGroup: RadioGroup
+    private lateinit var servicesBox: LinearLayout
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -46,7 +54,9 @@ class MultiWidgetConfigActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putString(STATE_LOOK, look.id)
+        outState.putBoolean(STATE_AUTO, auto)
         outState.putInt(STATE_COUNT, count)
+        outState.putStringArrayList(STATE_CHOSEN, ArrayList(chosen))
     }
 
     // ---------- mattoncini dell'interfaccia (come RingWidgetConfigActivity) ----------
@@ -105,17 +115,40 @@ class MultiWidgetConfigActivity : Activity() {
         val start = savedSpec ?: MultiSpec()
         if (saved != null) {
             look = WidgetLook.of(saved.getString(STATE_LOOK))
+            auto = saved.getBoolean(STATE_AUTO, true)
             count = saved.getInt(STATE_COUNT, 1)
+            chosen += saved.getStringArrayList(STATE_CHOSEN).orEmpty()
         } else {
             look = start.look
+            auto = start.auto
             count = start.count
+            chosen += start.services
         }
 
+        // ---- Aspetto (mod. 62) ----
+        col.addView(section("Aspetto"))
+        val lookGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
+        val lookIds = mutableMapOf<Int, WidgetLook>()
+        for (l in WidgetLook.values()) {
+            val rb = radio(l.label)
+            lookIds[rb.id] = l
+            lookGroup.addView(rb)
+            if (l == look) rb.isChecked = true
+        }
+        lookGroup.setOnCheckedChangeListener { _, checkedId -> lookIds[checkedId]?.let { look = it } }
+        col.addView(lookGroup)
+
         // ---- Cosa mostrare ----
-        col.addView(section("I più critici, scelti da UsageAI"))
+        col.addView(section("Cosa mostrare"))
+        // Le due modalità hanno sotto le proprie scelte: niente RadioGroup, l'esclusione la tengo io.
+        val autoRadio = radio("I più critici, scelti da UsageAI")
+        val chosenRadio = radio("Servizi scelti da te (fino a 4)")
+        col.addView(autoRadio)
+
         // Quanti dei più critici (mod. 63): 1 come il 2×2, 3 o 4 per le varianti 4×1 e 4×2.
         countGroup = RadioGroup(this).apply {
             orientation = RadioGroup.HORIZONTAL
+            setPadding(dp(32), 0, 0, dp(4))
         }
         val countIds = mutableMapOf<Int, Int>()
         for ((n, label) in listOf(1 to "1 servizio", 3 to "3 servizi", 4 to "4 servizi")) {
@@ -126,9 +159,41 @@ class MultiWidgetConfigActivity : Activity() {
         }
         countGroup.setOnCheckedChangeListener { _, checkedId -> countIds[checkedId]?.let { count = it } }
         col.addView(countGroup)
+        col.addView(text("Con 3 o 4 servizi i disegni stanno in fila nel 4×1, su due righe se allarghi il widget in altezza (4×2).",
+            12f, dim = 0.6f).apply { setPadding(dp(32), 0, 0, dp(4)) })
 
-        col.addView(text("Con 1 servizio il widget è come il 2×2 «il più critico»; con 3 o 4 gli anelli stanno in fila " +
-            "(4×1) o in due righe se lo allarghi in altezza (4×2).", 12f, dim = 0.6f).apply { setPadding(0, dp(4), 0, 0) })
+        col.addView(chosenRadio)
+
+        servicesBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(32), 0, 0, 0)
+        }
+        // Servizi configurati e accesi; uno scelto prima e ora spento resta in elenco, segnato, per poterlo togliere.
+        val options = services.map { it.id to it.name } +
+            chosen.filter { c -> services.none { it.id == c } }.map { it to "${PROVIDER_NAMES[it] ?: it} (spento)" }
+        for ((sid, name) in options) {
+            serviceNames[sid] = name
+            val cb = CheckBox(this).apply {
+                isSaveEnabled = false
+                isChecked = sid in chosen
+                setOnCheckedChangeListener { box, checked -> onServiceToggled(sid, checked, box as CheckBox) }
+            }
+            checkBoxes[sid] = cb
+            servicesBox.addView(cb)
+        }
+        servicesBox.addView(text("L'ordine nel widget è quello in cui li spunti.", 12f, dim = 0.6f))
+        col.addView(servicesBox)
+        refreshServiceLabels()
+
+        autoRadio.isChecked = auto
+        chosenRadio.isChecked = !auto
+        applyMode()
+        autoRadio.setOnCheckedChangeListener { _, checked ->
+            if (checked) { auto = true; chosenRadio.isChecked = false; applyMode() }
+        }
+        chosenRadio.setOnCheckedChangeListener { _, checked ->
+            if (checked) { auto = false; autoRadio.isChecked = false; applyMode() }
+        }
 
         val confirmLabel = if (savedSpec != null) "Salva" else "Aggiungi"
         col.addView(button(confirmLabel) { confirm() }.apply {
@@ -141,8 +206,42 @@ class MultiWidgetConfigActivity : Activity() {
         return ScrollView(this).apply { addView(col) }
     }
 
+    /** Numeri attivi solo con «i più critici», caselle dei servizi solo con «scelti da te». */
+    private fun applyMode() {
+        for (i in 0 until countGroup.childCount) countGroup.getChildAt(i).isEnabled = auto
+        servicesBox.visibility = if (auto) View.GONE else View.VISIBLE
+    }
+
+    private fun onServiceToggled(sid: String, checked: Boolean, box: CheckBox) {
+        if (checked && sid !in chosen) {
+            if (chosen.size >= MAX_SERVICES) {
+                box.isChecked = false
+                Toast.makeText(this, TOAST_RANGE, Toast.LENGTH_SHORT).show()
+                return
+            }
+            chosen += sid
+        } else if (!checked) {
+            chosen -= sid
+        }
+        refreshServiceLabels()
+    }
+
+    /** «Claude (1°)»: il numero dice il posto nel widget. */
+    private fun refreshServiceLabels() {
+        for ((sid, cb) in checkBoxes) {
+            val pos = chosen.indexOf(sid)
+            val name = serviceNames[sid] ?: sid
+            cb.text = if (pos >= 0) "$name (${pos + 1}°)" else name
+        }
+    }
+
     private fun confirm() {
-        val spec = MultiSpec(look = look, auto = true, count = count)
+        if (!auto && chosen.size !in 1..MAX_SERVICES) {
+            Toast.makeText(this, TOAST_RANGE, Toast.LENGTH_SHORT).show()
+            return
+        }
+        val spec = if (auto) MultiSpec(look = look, auto = true, count = count)
+        else MultiSpec(look = look, auto = false, count = count, services = chosen.toList())
         MultiConfig.save(this, widgetId, spec)
         MultiWidget.render(this, AppWidgetManager.getInstance(this), widgetId)
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
@@ -150,7 +249,11 @@ class MultiWidgetConfigActivity : Activity() {
     }
 
     private companion object {
+        const val MAX_SERVICES = 4
+        const val TOAST_RANGE = "Scegli da 1 a 4 servizi"
         const val STATE_LOOK = "multi_look"
+        const val STATE_AUTO = "multi_auto"
         const val STATE_COUNT = "multi_count"
+        const val STATE_CHOSEN = "multi_chosen"
     }
 }

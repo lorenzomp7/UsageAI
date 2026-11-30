@@ -4,6 +4,8 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- mod. 22 e 23: al tocco su riquadro e widget, «In attesa di rete» se manca la connessione -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- mod. 62: vibrazione breve al tocco sul pulsante aggiorna del widget «più servizi» -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -67,7 +69,7 @@
             </intent-filter>
         </activity>
 
-        <!-- mod. 63: widget con 1, 3 o 4 anelli dei servizi più critici, 4×1 e 4×2 -->
+        <!-- mod. 62 e 63: widget con da 1 a 4 servizi (anello, barra, numero grande, semaforo), 4×1 e 4×2 -->
         <receiver
             android:name=".MultiWidget"
             android:exported="false"

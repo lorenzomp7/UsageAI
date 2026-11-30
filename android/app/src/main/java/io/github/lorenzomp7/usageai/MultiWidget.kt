@@ -8,13 +8,16 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.view.View
 import android.widget.RemoteViews
 import java.time.Instant
 
 /**
- * Widget «UsageAI · più servizi» (mod. 63): i più critici fra tutti i servizi, 1, 3 o 4 anelli,
- * ridimensionabile (4×1, 4×2…). Quanti si sceglie in MultiWidgetConfigActivity, per ogni widget. Un tocco aggiorna.
+ * Widget «UsageAI · più servizi» (mod. 62 e 63): da 1 a 4 servizi con anello, barra, numero grande o semaforo,
+ * ridimensionabile (4×1, 4×2…). Aspetto e servizi si scelgono in MultiWidgetConfigActivity, per ogni widget.
+ * Un tocco o il pulsante aggiorna, con una vibrazione breve.
  */
 class MultiWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -34,6 +37,11 @@ class MultiWidget : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action != ACTION_MULTI_REFRESH) return
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
+        // Vibrazione breve (mod. 62): Android può ignorarla se l'app è in background, e l'aggiornamento parte comunque.
+        runCatching {
+            context.getSystemService(Vibrator::class.java)
+                ?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+        }
         UsageWorker.runNow(context.applicationContext)
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
             // Solo la scritta di stato: il disegno resta com'è finché il controllo finisce (UsageWidget.updateAll).
@@ -61,6 +69,7 @@ class MultiWidget : AppWidgetProvider() {
                 // Widget non ancora configurato: il tocco apre la scelta.
                 showMessage(views, "${RingTexts.TO_CONFIGURE}\n${RingTexts.TAP_CHOOSE}")
                 views.setOnClickPendingIntent(R.id.multi_root, configureIntent(context, id))
+                views.setOnClickPendingIntent(R.id.multi_refresh, configureIntent(context, id))
                 manager.updateAppWidget(id, views)
                 return
             }
@@ -72,6 +81,7 @@ class MultiWidget : AppWidgetProvider() {
             val slots = multiSlots(spec, store.lastWindows, active, now)
             val refresh = refreshIntent(context, id)
             views.setOnClickPendingIntent(R.id.multi_root, refresh)
+            views.setOnClickPendingIntent(R.id.multi_refresh, refresh)
 
             if (slots.isEmpty()) {
                 // I più critici senza nessun dato (nessun controllo ancora fatto, o nessun servizio acceso).
@@ -88,8 +98,8 @@ class MultiWidget : AppWidgetProvider() {
                 wDp = DEFAULT_WIDTH_DP
                 hDp = DEFAULT_HEIGHT_DP
             }
-            // Tolgo il margine del layout (6 dp per lato).
-            val imgW = (wDp - 12).coerceAtLeast(1)
+            // Tolgo il margine del layout (6 dp per lato) e la colonna del pulsante a destra (26 dp).
+            val imgW = (wDp - 12 - 26).coerceAtLeast(1)
             val imgH = (hDp - 12).coerceAtLeast(1)
             val (pw, ph) = multiBitmapSize(imgW, imgH, context.resources.displayMetrics.density)
             views.setViewVisibility(R.id.multi_image, View.VISIBLE)

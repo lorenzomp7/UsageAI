@@ -2,5 +2,6 @@
 <!-- Stringhe dei widget del branch riquadro-widget (mod. 63, 62 e 24), in un file a parte da strings.xml. -->
 <resources>
     <string name="multi_widget_name">UsageAI · più servizi</string>
-    <string name="multi_widget_description">I servizi più critici, da 1 a 4 anelli; un tocco aggiorna</string>
+    <string name="multi_widget_description">Da 1 a 4 servizi con anello, barra, numero grande o semaforo; un tocco aggiorna</string>
+    <string name="refresh">Aggiorna</string>
 </resources>

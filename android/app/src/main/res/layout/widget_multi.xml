@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget «UsageAI · più servizi» (mod. 63). Tutto il contenuto è una sola Bitmap (multi_image),
-     disegnata da WidgetDraw secondo la misura.
+<!-- Widget «UsageAI · più servizi» (mod. 62 e 63). Tutto il contenuto è una sola Bitmap (multi_image),
+     disegnata da WidgetDraw secondo l'aspetto e la misura; a destra la colonna del pulsante aggiorna.
      multi_message sostituisce il disegno («Da configurare», «Nessun dato»); multi_status compare in basso
      durante l'aggiornamento («Aggiorno…», «In attesa di rete»). -->
 <FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
@@ -14,12 +14,14 @@
         android:id="@+id/multi_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginEnd="26dp"
         android:scaleType="fitCenter" />
 
     <TextView
         android:id="@+id/multi_message"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
+        android:layout_marginEnd="26dp"
         android:autoSizeMaxTextSize="13sp"
         android:autoSizeMinTextSize="7sp"
         android:autoSizeStepGranularity="1sp"
@@ -29,11 +31,21 @@
         android:textColor="#E6FFFFFF"
         android:visibility="gone" />
 
+    <ImageView
+        android:id="@+id/multi_refresh"
+        android:layout_width="24dp"
+        android:layout_height="24dp"
+        android:layout_gravity="top|end"
+        android:contentDescription="@string/refresh"
+        android:padding="3dp"
+        android:src="@drawable/ic_refresh" />
+
     <TextView
         android:id="@+id/multi_status"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
+        android:layout_marginEnd="26dp"
         android:background="@drawable/widget_status_bg"
         android:maxLines="1"
         android:paddingStart="8dp"

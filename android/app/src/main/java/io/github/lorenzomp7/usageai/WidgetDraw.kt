@@ -9,8 +9,8 @@ import java.time.Instant
 import kotlin.math.min
 
 /**
- * Disegno del widget «UsageAI · più servizi» (mod. 63) su una sola Bitmap.
- * Ogni posto ha l'anello e accanto o sotto due righe: il servizio e il reset compatto
+ * Disegno del widget «UsageAI · più servizi» (mod. 62 e 63) su una sola Bitmap.
+ * Ogni posto ha il disegno dell'aspetto scelto e accanto o sotto due righe: il servizio e il reset compatto
  * (mod. 63.3). Il testo è disegnato nella Bitmap, quindi cresce e cala con il widget; la scala dei caratteri
  * si compensa con contentDescription in MultiWidget.
  */
@@ -70,15 +70,19 @@ private fun drawSlot(canvas: Canvas, cell: RectF, look: WidgetLook, slot: MultiS
         textPaint(lineH * 0.75f, DRAW_DIM, bold = false))
 }
 
-/** Il disegno con la % e il colore del livello (ringColor); senza dati «–» grigio. Per ora solo l'anello. */
-@Suppress("UNUSED_PARAMETER")
+/** Il disegno dell'aspetto scelto, con la % e il colore del livello (ringColor); senza dati «–» grigio. */
 private fun drawArt(canvas: Canvas, art: RectF, look: WidgetLook, slot: MultiSlot) {
     if (art.width() <= 2f || art.height() <= 2f) return
     val w = slot.window
     val util = w?.utilization ?: 0.0
     val pct = if (w != null) pctLabel(util) else "–"
     val color = if (w != null) ringColor(util) else DRAW_TRACK
-    drawRing(canvas, art, if (w != null) ringSweep(util) else 0f, color, pct)
+    when (look) {
+        WidgetLook.RING -> drawRing(canvas, art, if (w != null) ringSweep(util) else 0f, color, pct)
+        WidgetLook.BAR -> drawBar(canvas, art, util, w != null, color, pct)
+        WidgetLook.NUMBER -> drawNumber(canvas, art, if (w != null) color else DRAW_DIM, pct)
+        WidgetLook.LIGHT -> drawLight(canvas, art, color, pct)
+    }
 }
 
 /** Anello come nel 2×2 (RingWidget), con la % al centro. */
@@ -100,6 +104,48 @@ private fun drawRing(canvas: Canvas, area: RectF, sweep: Float, color: Int, pct:
     }
     val text = textPaint(side * 0.26f, DRAW_WHITE, bold = true)
     drawCentered(canvas, pct, area.centerX(), area.centerY(), (side - 2f * stroke) * 0.78f, text)
+}
+
+/** Barra orizzontale con la % grande sopra. */
+private fun drawBar(canvas: Canvas, area: RectF, util: Double, hasData: Boolean, color: Int, pct: String) {
+    val barH = min(area.height() * 0.2f, area.width() * 0.12f)
+    val barW = area.width() * 0.9f
+    val barLeft = area.centerX() - barW / 2f
+    val barTop = area.bottom - barH - area.height() * 0.1f
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.style = Paint.Style.FILL
+    paint.color = DRAW_TRACK
+    canvas.drawRoundRect(RectF(barLeft, barTop, barLeft + barW, barTop + barH), barH / 2f, barH / 2f, paint)
+    val frac = (util / 100.0).coerceIn(0.0, 1.0).toFloat()
+    if (hasData && frac > 0f) {
+        paint.color = color
+        // Almeno larga quanto è alta: così una % piccola resta un puntino tondo e non sparisce.
+        val fillW = (barW * frac).coerceAtLeast(barH)
+        canvas.drawRoundRect(RectF(barLeft, barTop, barLeft + fillW, barTop + barH), barH / 2f, barH / 2f, paint)
+    }
+    val textArea = barTop - area.top
+    val text = textPaint(textArea * 0.7f, DRAW_WHITE, bold = true)
+    drawCentered(canvas, pct, area.centerX(), area.top + textArea / 2f, area.width() * 0.9f, text)
+}
+
+/** Solo la %, grande e del colore del livello. */
+private fun drawNumber(canvas: Canvas, area: RectF, color: Int, pct: String) {
+    val text = textPaint(area.height() * 0.7f, color, bold = true)
+    drawCentered(canvas, pct, area.centerX(), area.centerY(), area.width() * 0.92f, text)
+}
+
+/** Semaforo: un cerchio pieno del colore del livello, con la % sotto. */
+private fun drawLight(canvas: Canvas, area: RectF, color: Int, pct: String) {
+    val textH = area.height() * 0.3f
+    val radius = min(area.width(), area.height() - textH) * 0.42f
+    if (radius > 1f) {
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+        paint.style = Paint.Style.FILL
+        paint.color = color
+        canvas.drawCircle(area.centerX(), area.top + (area.height() - textH) / 2f, radius, paint)
+    }
+    val text = textPaint(textH * 0.8f, DRAW_WHITE, bold = true)
+    drawCentered(canvas, pct, area.centerX(), area.bottom - textH / 2f, area.width() * 0.9f, text)
 }
 
 private fun textPaint(size: Float, color: Int, bold: Boolean, align: Paint.Align = Paint.Align.CENTER): Paint {

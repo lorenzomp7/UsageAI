@@ -227,8 +227,10 @@ def test_build_command_accepts_only_safe_paths():
 
 
 def test_command_for_path_falls_back_to_home(monkeypatch, tmp_path):
+    """Senza nome corto 8.3 (disattivato sul disco) resta il ripiego ~/…."""
     home = tmp_path / "Lorenzo M"
     monkeypatch.setattr(sl.Path, "home", classmethod(lambda cls: home))
+    monkeypatch.setattr(sl, "_short_path", lambda path: path)
     exe = home / "AppData" / "Roaming" / "UsageAI" / "barra-57" / sl.BAR_EXE
     exe.parent.mkdir(parents=True)
     exe.write_bytes(b"")
@@ -237,6 +239,25 @@ def test_command_for_path_falls_back_to_home(monkeypatch, tmp_path):
     assert sl.is_ours(cmd, data_folder=home / "AppData" / "Roaming" / "UsageAI")
     with pytest.raises(ValueError, match="spazi o caratteri speciali"):
         sl.command_for_path(str(tmp_path / "altro posto" / "UsageAI.exe"))
+
+
+def test_command_for_path_prefers_short_name(monkeypatch, tmp_path):
+    """Con il nome corto 8.3 disponibile si usa quello: contiene solo caratteri ammessi."""
+    home = tmp_path / "Lorenzo M"
+    monkeypatch.setattr(sl.Path, "home", classmethod(lambda cls: home))
+    data = home / "AppData" / "Roaming" / "UsageAI"
+    exe = data / "barra-57" / sl.BAR_EXE
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    short = "C:/Users/LORENZ~1/AppData/Roaming/UsageAI/barra-57/USAGEA~1.EXE"
+    monkeypatch.setattr(sl, "_short_path", lambda path: short if path == str(exe) else path)
+    monkeypatch.setattr(sl, "_long_path", lambda path: exe.as_posix() if path.lower() == short.lower() else path)
+    cmd = sl.command_for_path(str(exe))
+    assert cmd == f"{short} --statusline"
+    assert sl.is_ours(cmd, data_folder=data)
+    # un percorso senza spazi resta com'è
+    plain = tmp_path / "UsageAI" / "UsageAI.exe"
+    assert sl.command_for_path(str(plain)) == f"{plain.as_posix()} --statusline"
 
 
 def test_is_ours(tmp_path):
@@ -414,10 +435,12 @@ def test_shell_choice(tmp_path, monkeypatch):
     fake.parent.mkdir()
     fake.write_text("#!/bin/sh\n")
     fake.chmod(0o755)
+    def same(args):     # su Windows shutil.which può dare «bash.EXE» (estensione da PATHEXT)
+        return os.path.normcase(args[0]) == os.path.normcase(str(fake)) and args[1:] == ["-c", "x"]
     # SHELL che punta a bash: si usa quello
-    assert sl._shell_args("x", {"SHELL": str(fake)}) == [str(fake), "-c", "x"]
+    assert same(sl._shell_args("x", {"SHELL": str(fake)}))
     # Git Bash (MSYSTEM): bash cercato nel PATH di Claude Code
-    assert sl._shell_args("x", {"MSYSTEM": "MINGW64", "PATH": str(fake.parent)}) == [str(fake), "-c", "x"]
+    assert same(sl._shell_args("x", {"MSYSTEM": "MINGW64", "PATH": str(fake.parent)}))
     # nessuna bash su Windows: PowerShell
     monkeypatch.setattr(sl.sys, "platform", "win32")
     assert sl._shell_args("x", {"PATH": str(tmp_path / "vuota")}) == ["powershell", "-NoProfile", "-Command", "x"]

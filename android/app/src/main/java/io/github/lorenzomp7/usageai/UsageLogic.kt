@@ -106,6 +106,7 @@ data class WindowState(
     val samples: List<Sample> = emptyList(),   // mod. 54: storico breve
     val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
     val unusedNotified: Boolean = false,   // mod. 5
+    val dropSince: String? = null,         // ISO: da quando dura un calo sospetto prima del reset (null = nessuno)
 )
 
 data class Alert(val key: String, val title: String, val text: String, val critical: Boolean = false)
@@ -269,8 +270,20 @@ fun evaluate(
         // riarmano (niente secondo «stai andando troppo veloce» al controllo dopo), la quota di oggi non riparte
         // da 0 e l'ultimo consumo vero resta per riconoscere le letture difettose di seguito (mod. 4 e 5).
         // L'avviso di reset qui non può scattare: stessa finestra e reset non ancora passato.
-        if (old != null && !newWindow && dropBeforeReset(w, old, now)) continue
-        var ws = if (newWindow) WindowState(resetsAt = w.resetsAt?.toString()) else old!!
+        // Se il calo dura più di 60 minuti (dropSince) è vero e si accetta, tranne nell'ultima ora prima del reset.
+        if (old != null && !newWindow && dropBeforeReset(w, old, now)) {
+            val since: Instant? = parseInstant(old.dropSince)
+            if (since == null) {
+                newState[w.key] = old.copy(dropSince = now.toString())
+                continue
+            }
+            val oldReset: Instant = parseInstant(old.resetsAt)!!   // non null: lo controlla dropBeforeReset
+            if (Duration.between(since, now) < DROP_ACCEPT_AFTER ||
+                Duration.between(now, oldReset) <= DROP_HOLD_BEFORE_RESET
+            ) continue
+        }
+        // lettura normale o calo accettato: dropSince si azzera
+        var ws = if (newWindow) WindowState(resetsAt = w.resetsAt?.toString()) else old!!.copy(dropSince = null)
         ws = ws.copy(samples = addSample(ws.samples, now, w.utilization, w.isLong))   // mod. 54
         val wf: UsageWindow = enrichWindow(w, ws, settings.workDays, now, zone)        // mod. 3 e 54
         ws = updateDay(ws, old, newWindow, w, today)
@@ -344,10 +357,10 @@ fun evaluate(
         }
 
         // Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
-        // previsione di questo stesso controllo, mai con un calo sospetto prima del reset (risposta difettosa) e
-        // mai se al ritmo attuale la finestra finisce prima del reset (previsione propria o del servizio, mod. 1/56).
-        val faultyDrop: Boolean = old != null && dropBeforeReset(w, old, now)
-        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified && !faultyDrop &&
+        // previsione di questo stesso controllo, e mai se al ritmo attuale la finestra finisce prima del reset
+        // (previsione propria o del servizio, mod. 1/56). Le letture con un calo sospetto prima del reset non
+        // arrivano qui (stato fermo, sopra); un calo che dura più di 60 minuti è vero e vale come gli altri.
+        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified &&
             forecast(wf, now, zone)?.runsOutAt == null
         ) {
             unusedAlert(w, now, settings, zone)?.let { alerts += it; ws = ws.copy(unusedNotified = true) }
@@ -386,6 +399,7 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("samples", samplesToJson(v.samples))
             put("reset_alerted", v.resetAlerted)
             put("unused_notified", v.unusedNotified)
+            put("drop_since", v.dropSince)
         })
     }
 }.toString()
@@ -411,6 +425,7 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             samples = samplesFromJson(o["samples"]),
             resetAlerted = o.str("reset_alerted"),
             unusedNotified = (o["unused_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            dropSince = o.str("drop_since"),
         )
     }.toMap()
 }

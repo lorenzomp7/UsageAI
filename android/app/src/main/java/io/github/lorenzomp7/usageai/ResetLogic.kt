@@ -18,6 +18,11 @@ const val RESET_ALERT_MIN_DROP = 30.0
 val RESET_ALERT_EARLY: Duration = Duration.ofMinutes(5)
 /** Oltre 12 ore dopo il vecchio reset l'avviso non serve più (PC spento, servizio disattivato a lungo). */
 val RESET_ALERT_MAX_LATE: Duration = Duration.ofHours(12)
+// Calo sospetto nella stessa finestra prima del reset: se dura più di 60 minuti è vero (cambio di piano a metà
+// periodo, limiti azzerati dal servizio) e si accetta; nell'ultima ora prima del reset invece no (il servizio
+// azzera il consumo prima di aggiornare l'ora: deve restare l'avviso di reset).
+val DROP_ACCEPT_AFTER: Duration = Duration.ofMinutes(60)
+val DROP_HOLD_BEFORE_RESET: Duration = Duration.ofHours(1)
 
 /** L'allarme suona un minuto dopo il reset. */
 val RESET_ALARM_DELAY: Duration = Duration.ofMinutes(1)

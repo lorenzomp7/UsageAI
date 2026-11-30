@@ -752,14 +752,17 @@ def merge_into_app(app, fresh: list[Window], now: datetime) -> list[Window]:
     return [w for w in fresh if w.provider != "claude"] + merged
 
 
-def apply_live(app, now: datetime) -> None:
+def apply_live(app, now: datetime | None = None) -> None:
     """Record nuovo dalla barra: aggiorna solo quello che si vede (menu, icona), senza notifiche.
 
     Prende lo stesso lock dei controlli: così non si mescola a un controllo in corso né a un cambio di credenziale
-    (che dimentica i dati del sessionKey vecchio sotto lo stesso lock).
+    (che dimentica i dati del sessionKey vecchio sotto lo stesso lock). now None = adesso, letto dentro il lock
+    (dopo un'attesa per il lock l'ora giusta è quella di quando si legge il record).
     """
     lock = getattr(app, "_check_lock", None) or contextlib.nullcontext()
     with lock:
+        if now is None:
+            now = datetime.now(timezone.utc)
         if "claude" in app.settings.disabled_providers:
             return
         merged = _claude_view(app, now)
@@ -784,6 +787,6 @@ def watch(app, folder: Path, stop: threading.Event, interval: float = 3.0) -> No
         if current is not None and current != last:
             last = current
             try:
-                apply_live(app, datetime.now(timezone.utc))
+                apply_live(app)
             except Exception:
                 log.exception("barra di stato: aggiornamento non riuscito")

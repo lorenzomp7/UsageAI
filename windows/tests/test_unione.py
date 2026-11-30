@@ -2,6 +2,7 @@
 barra di stato di Claude Code)."""
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -160,13 +161,15 @@ def test_faulty_zero_does_not_rearm_pace(reset_on):
     alerts, st = evaluate([week(60, r)], s, {}, NOW, tz=timezone.utc)
     assert [a.key for a in alerts] == ["claude:seven_day:forecast"]
     before = st["claude:seven_day"]
-    alerts, st = evaluate([week(0, r)], s, st, NOW + timedelta(minutes=15), tz=timezone.utc)
+    t1 = NOW + timedelta(minutes=15)
+    alerts, st = evaluate([week(0, r)], s, st, t1, tz=timezone.utc)
     assert alerts == []
-    assert st["claude:seven_day"] == before          # stato invariato: ritmo, previsione, campioni, ultimo consumo
+    # stato invariato (ritmo, previsione, campioni, ultimo consumo); si ricorda solo da quando dura il calo
+    assert st["claude:seven_day"] == replace(before, drop_since=t1.isoformat())
     alerts, st = evaluate([week(61, r)], s, st, NOW + timedelta(minutes=30), tz=timezone.utc)
     assert alerts == []
     ws = st["claude:seven_day"]
-    assert ws.pace_notified and ws.forecast_notified and ws.last_util == 61
+    assert ws.pace_notified and ws.forecast_notified and ws.last_util == 61 and ws.drop_since is None
 
 
 def test_faulty_zero_does_not_restart_today_quota():
@@ -192,6 +195,76 @@ def test_small_drop_and_new_window_still_update_state():
     assert st["claude:seven_day"].last_util == 0 and not st["claude:seven_day"].pace_notified
 
 
+def test_faulty_zero_for_15_minutes_keeps_state():
+    """0% difettoso per 15 minuti (due letture): stato fermo, poi la lettura vera azzera drop_since."""
+    s = only(pace_enabled=True, daily_enabled=True, reset_alerts_enabled=True, unused_alerts_enabled=True)
+    r = NOW + timedelta(days=4)
+    _, st = evaluate([week(60, r)], s, {}, NOW, tz=timezone.utc)
+    before = st["claude:seven_day"]
+    t1, t2 = NOW + timedelta(minutes=5), NOW + timedelta(minutes=20)
+    for t in (t1, t2):
+        alerts, st = evaluate([week(0, r)], s, st, t, tz=timezone.utc)
+        assert alerts == []
+        assert st["claude:seven_day"] == replace(before, drop_since=t1.isoformat())
+    alerts, st = evaluate([week(60, r)], s, st, NOW + timedelta(minutes=25), tz=timezone.utc)
+    assert alerts == [] and st["claude:seven_day"].drop_since is None and st["claude:seven_day"].pace_notified
+
+
+def test_real_drop_longer_than_60_minutes_is_accepted():
+    """Cambio di piano a metà periodo (es. Copilot 270/300 → 270/1500, stesso reset): dopo 60 minuti di calo
+    lo stato si aggiorna e gli avvisi ripartono (ritmo riarmato, quota non usata)."""
+    s = only(pace_enabled=True, unused_alerts_enabled=True)
+    r = NOW + timedelta(hours=10)                       # settimana quasi finita: quota non usata possibile
+    _, st = evaluate([week(90, r)], s, {}, NOW, tz=timezone.utc)
+    st["claude:seven_day"] = replace(st["claude:seven_day"], pace_notified=True)   # ritmo avvisato prima
+    t1 = NOW + timedelta(minutes=15)
+    for t in (t1, t1 + timedelta(minutes=30), t1 + timedelta(minutes=59)):
+        alerts, st = evaluate([week(18, r)], s, st, t, tz=timezone.utc)
+        assert alerts == [] and st["claude:seven_day"].last_util == 90
+    alerts, st = evaluate([week(18, r)], s, st, t1 + timedelta(minutes=60), tz=timezone.utc)
+    assert [a.key for a in alerts] == ["claude:seven_day:unused"]
+    ws = st["claude:seven_day"]
+    assert ws.last_util == 18 and ws.drop_since is None and not ws.pace_notified and ws.unused_notified
+
+
+def test_real_drop_rearms_pace_alert():
+    s = only(pace_enabled=True)
+    r = NOW + timedelta(days=4)                          # 3 giorni passati su 7: ideale circa 43%
+    alerts, st = evaluate([week(80, r)], s, {}, NOW, tz=timezone.utc)
+    assert [a.key for a in alerts] == ["claude:seven_day:pace"]
+    for m in (10, 40, 75):                               # 65 minuti di calo vero
+        alerts, st = evaluate([week(20, r)], s, st, NOW + timedelta(minutes=m), tz=timezone.utc)
+        assert alerts == []
+    assert st["claude:seven_day"].last_util == 20 and not st["claude:seven_day"].pace_notified
+    alerts, _ = evaluate([week(70, r)], s, st, NOW + timedelta(minutes=90), tz=timezone.utc)
+    assert [a.key for a in alerts] == ["claude:seven_day:pace"]
+
+
+def test_drop_in_last_hour_before_reset_keeps_reset_alert():
+    """Il servizio azzera il consumo prima di aggiornare l'ora: nell'ultima ora prima del reset il calo non si
+    accetta, anche se dura più di 60 minuti; dopo il reset arriva «di nuovo disponibile» come prima."""
+    s = only(reset_alerts_enabled=True)
+    r = NOW + H5 - timedelta(hours=4)                    # reset alle 13:00
+    _, st = evaluate([session(95, r)], s, {}, r - timedelta(hours=2), tz=timezone.utc)
+    t1 = r - timedelta(minutes=90)
+    for t in (t1, r - timedelta(minutes=40), r - timedelta(minutes=20)):   # alle 12:40: 70 minuti di calo
+        alerts, st = evaluate([session(2, r)], s, st, t, tz=timezone.utc)
+        assert alerts == [] and st["claude:five_hour"].last_util == 95
+    alerts, st = evaluate([session(3, r)], s, st, r + timedelta(minutes=2), tz=timezone.utc)
+    assert [a.key for a in alerts] == ["claude:five_hour:reset"]
+    assert st["claude:five_hour"].drop_since is None
+
+
+def test_drop_since_survives_save_and_load(tmp_path, monkeypatch):
+    from usageai.core import WindowState
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    st = {"claude:seven_day": WindowState(resets_at=NOW.isoformat(), last_util=60.0, drop_since=NOW.isoformat()),
+          "claude:five_hour": WindowState(last_util=10.0)}
+    storage.save_state(st, {})
+    back = storage.load_state()[0]
+    assert back["claude:seven_day"].drop_since == NOW.isoformat() and back["claude:five_hour"].drop_since is None
+
+
 # ---------- 4. quota non usata solo se la finestra non finisce prima del reset (mod. 5 + mod. 1) ----------
 
 def test_unused_not_sent_when_vendor_forecast_runs_out_before_reset():
@@ -213,7 +286,6 @@ def test_unused_not_sent_when_own_forecast_runs_out_before_reset():
     t0 = NOW - timedelta(minutes=25)
     alerts, st = evaluate([session(5, reset)], s, {}, t0, tz=timezone.utc)   # 75 minuti dal reset: troppo presto
     assert alerts == []
-    from dataclasses import replace
     from usageai.history import add_sample, enrich
     ws = st["claude:five_hour"]
     ws = replace(ws, samples=add_sample(ws.samples, NOW, 45, False))   # come fa evaluate

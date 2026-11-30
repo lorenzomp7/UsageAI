@@ -24,6 +24,11 @@ RESET_ALERT_MIN_DROP = 30.0
 # oltre 12 ore dopo il vecchio reset l'avviso non serve più (PC spento, servizio disattivato a lungo).
 RESET_ALERT_EARLY = timedelta(minutes=5)
 RESET_ALERT_MAX_LATE = timedelta(hours=12)
+# Calo sospetto nella stessa finestra prima del reset: se dura più di 60 minuti è vero (cambio di piano a metà
+# periodo, limiti azzerati dal servizio) e si accetta; nell'ultima ora prima del reset invece no (il servizio
+# azzera il consumo prima di aggiornare l'ora: deve restare l'avviso di reset).
+DROP_ACCEPT_AFTER = timedelta(minutes=60)
+DROP_HOLD_BEFORE_RESET = timedelta(hours=1)
 # Controllo all'ora del reset (mod. 57): un minuto dopo il reset; se il reset è passato da poco
 # (al massimo 10 minuti) si riprova dopo 2 minuti.
 RESET_ALARM_DELAY = timedelta(minutes=1)
@@ -120,6 +125,7 @@ class WindowState:
     samples: list = field(default_factory=list)   # mod. 54: [[t_ms, %], ...]
     reset_alerted: str | None = None     # mod. 4: resets_at della finestra il cui reset è già stato avvisato
     unused_notified: bool = False        # mod. 5: avviso di quota non usata già dato in questa finestra
+    drop_since: str | None = None        # ISO: da quando dura un calo sospetto prima del reset (None = nessuno)
 
 
 @dataclass(frozen=True)
@@ -449,12 +455,18 @@ def evaluate(windows: list[Window], settings: Settings,
         # riarmano (niente secondo «stai andando troppo veloce» al controllo dopo), la quota di oggi non riparte
         # da 0 e l'ultimo consumo vero resta per riconoscere le letture difettose di seguito (mod. 4 e 5).
         # L'avviso di reset qui non può scattare: stessa finestra e reset non ancora passato.
+        # Se il calo dura più di 60 minuti (drop_since) è vero e si accetta, tranne nell'ultima ora prima del reset.
         if not new_window and drop_before_reset(w, old, now):
-            continue
+            since = parse_datetime(old.drop_since)
+            if since is None:
+                new_state[w.key] = replace(old, drop_since=now.isoformat())
+                continue
+            if now - since < DROP_ACCEPT_AFTER or parse_datetime(old.resets_at) - now <= DROP_HOLD_BEFORE_RESET:
+                continue
         if new_window:
             ws = WindowState(resets_at=w.resets_at.isoformat() if w.resets_at else None)
         else:
-            ws = replace(old, notified=list(old.notified))
+            ws = replace(old, notified=list(old.notified), drop_since=None)   # lettura normale o calo accettato
         from .history import add_sample, enrich   # qui dentro: history.py importa da core
         ws.samples = add_sample(ws.samples, now, w.utilization, w.is_long)   # mod. 54
         wf = enrich(w, ws, settings.work_days, now, tz)                       # mod. 3 e 54
@@ -539,10 +551,10 @@ def evaluate(windows: list[Window], settings: Settings,
             ws.day_notified = True
 
         # Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
-        # previsione di questo stesso controllo, mai con un calo sospetto prima del reset (risposta difettosa) e
-        # mai se al ritmo attuale la finestra finisce prima del reset (previsione propria o del servizio, mod. 1/56).
-        faulty_drop = old is not None and drop_before_reset(w, old, now)
-        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified and not faulty_drop \
+        # previsione di questo stesso controllo, e mai se al ritmo attuale la finestra finisce prima del reset
+        # (previsione propria o del servizio, mod. 1/56). Le letture con un calo sospetto prima del reset non
+        # arrivano qui (stato fermo, sopra); un calo che dura più di 60 minuti è vero e vale come gli altri.
+        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified \
                 and not _runs_out_before_reset(wf, now, tz):
             ua = unused_alert(w, now, settings, tz)
             if ua is not None:

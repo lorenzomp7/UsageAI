@@ -593,7 +593,7 @@ def test_watch_reacts_to_new_records(tmp_path, monkeypatch):
     folder = storage.data_dir()
     app = FakeApp()
     calls = []
-    monkeypatch.setattr(sl, "apply_live", lambda a, now: calls.append(now))
+    monkeypatch.setattr(sl, "apply_live", lambda a, now=None: calls.append(a))
     stop = threading.Event()
     t = threading.Thread(target=sl.watch, args=(app, folder, stop, 0.01), daemon=True)
     t.start()

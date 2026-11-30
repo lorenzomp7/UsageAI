@@ -175,13 +175,29 @@ def _read_lines(path: Path) -> list[str]:
         return []
 
 
+def _serve_a_capo(path: Path) -> bool:
+    """Vero se il file non è vuoto e non finisce con un a capo (ultima riga troncata, o NUL dopo uno
+    spegnimento improvviso): la riga nuova non deve attaccarsi a quella rovinata."""
+    try:
+        with path.open("rb") as f:
+            f.seek(0, 2)
+            if f.tell() == 0:
+                return False
+            f.seek(-1, 2)
+            return f.read(1) != b"\n"
+    except FileNotFoundError:
+        return False
+
+
 def _registra(path: Path, windows: list[Window], now: datetime) -> None:
     lines = _read_lines(path)
     last: dict[str, Punto] = {}
+    first: Punto | None = None   # la prima riga valida: una prima riga rovinata non ferma la potatura
     for line in lines:
         p = parse_storico_line(line)
         if p is not None:
             last[p.key] = p
+            first = first or p
     t = int(now.timestamp())
     nuove = []
     for w in windows:
@@ -194,11 +210,11 @@ def _registra(path: Path, windows: list[Window], now: datetime) -> None:
         last[p.key] = p
         nuove.append(line)
     if nuove:
+        prima = "\n" if _serve_a_capo(path) else ""
         with path.open("a", encoding="utf-8", newline="\n") as f:
-            f.write("".join(x + "\n" for x in nuove))
-    # Si riscrive solo oltre 1 MB o quando la prima riga ha più di 31 giorni (un giorno di margine, per non
-    # riscrivere il file a ogni controllo); chi legge guarda comunque solo 30 giorni.
-    first = parse_storico_line(lines[0]) if lines else None
+            f.write(prima + "".join(x + "\n" for x in nuove))
+    # Si riscrive solo oltre 1 MB o quando la prima riga valida ha più di 31 giorni (un giorno di margine, per
+    # non riscrivere il file a ogni controllo); chi legge guarda comunque solo 30 giorni.
     old = first is not None and first.t < t - (STORICO_DAYS + 1) * 86_400
     if old or (path.exists() and path.stat().st_size > STORICO_MAX_BYTES):
         kept = prune_storico(lines + nuove, now, STORICO_KEEP_BYTES)

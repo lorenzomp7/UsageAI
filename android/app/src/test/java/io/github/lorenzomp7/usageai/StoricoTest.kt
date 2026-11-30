@@ -5,6 +5,8 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
@@ -138,5 +140,45 @@ class StoricoTest {
         assertNull(parseStoricoLine(""))
         val kept = pruneStorico(listOf("rotta", "${now.epochSecond};k;1.0;", "1;2;3"), now)
         assertEquals(listOf("${now.epochSecond};k;1.0;"), kept)
+    }
+
+    private fun fileTemporaneo(): File = File(Files.createTempDirectory("storico").toFile(), "storico.txt")
+
+    @Test fun dopoUnaRigaTroncataOConNulLaRigaNuovaVaACapo() {
+        val f = fileTemporaneo()
+        val reset = now.plus(Duration.ofDays(3))
+        val buona = storicoLine(Punto(now.epochSecond - 600, "claude:seven_day", 40.0, reset.epochSecond))
+        for (coda in listOf("123;claude:sev", "\u0000\u0000\u0000\u0000", "\n\u0000\u0000")) {   // troncata, NUL
+            f.writeText(buona + "\n" + coda, Charsets.UTF_8)
+            registraStorico(f, listOf(win(reset, u = 41.0)), now)
+            assertEquals(coda, listOf(40.0, 41.0), leggiStorico(f).map { it.u })
+            assertEquals('\n'.code.toByte(), f.readBytes().last())
+        }
+        f.writeText("", Charsets.UTF_8)
+        assertFalse(serveACapo(f))
+        registraStorico(f, listOf(win(reset, u = 42.0)), now)
+        assertEquals(storicoLine(Punto(now.epochSecond, "claude:seven_day", 42.0, reset.epochSecond)) + "\n",
+            f.readText(Charsets.UTF_8))
+    }
+
+    @Test fun primaRigaRovinataNonFermaLaPotatura() {
+        val f = fileTemporaneo()
+        val reset = now.plus(Duration.ofDays(3))
+        val vecchia = storicoLine(Punto(now.minus(Duration.ofDays(40)).epochSecond, "claude:seven_day", 5.0, null))
+        val recente = storicoLine(Punto(now.minus(Duration.ofDays(1)).epochSecond, "claude:seven_day", 30.0, reset.epochSecond))
+        f.writeText("\u0000\u0000rotta\n$vecchia\n$recente\n", Charsets.UTF_8)
+        registraStorico(f, listOf(win(reset, u = 31.0)), now)
+        assertEquals(listOf(recente, storicoLine(Punto(now.epochSecond, "claude:seven_day", 31.0, reset.epochSecond))),
+            f.readLines(Charsets.UTF_8))
+    }
+
+    @Test fun registraSaltaLeRigheInformativeESenzaFileNonSiRompe() {
+        val f = fileTemporaneo()
+        val reset = now.plus(Duration.ofDays(3))
+        val info = UsageWindow("claude", "claude:info", "Info", 0.0, null, null, note = "3 reset disponibili")
+        registraStorico(f, listOf(win(reset, u = 10.0), info), now)
+        registraStorico(f, listOf(win(reset, u = 10.0)), now.plusSeconds(300))   // stesso valore: niente riga
+        assertEquals(listOf("claude:seven_day"), leggiStorico(f).map { it.key })
+        assertTrue(leggiStorico(File(f.parentFile, "non-esiste.txt")).isEmpty())
     }
 }

@@ -1,5 +1,7 @@
 package io.github.lorenzomp7.usageai
 
+import java.io.File
+import java.io.RandomAccessFile
 import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
@@ -8,8 +10,8 @@ import java.util.Locale
 import kotlin.math.abs
 
 /**
- * Storico di 30 giorni (mod. 21). Logica pura; la lettura e la scrittura del file sono in Storico.kt.
- * Come windows/usageai/storico.py.
+ * Storico di 30 giorni (mod. 21). Logica pura e lettura/scrittura del file (solo java.io, così si prova senza
+ * Android); Storico.kt sceglie il file dell'app e sincronizza. Come windows/usageai/storico.py.
  *
  * Il file ha una riga per misura: `<t_epoch_s>;<chiave>;<u con un decimale e il punto>;<reset_epoch_s o vuoto>`.
  * Una misura si salva se è la prima della sua chiave, se il valore è cambiato di almeno 0,1, se il reset è
@@ -121,3 +123,58 @@ fun chartXY(t: Long, u: Double, start: Long, end: Long, width: Float, height: Fl
     val y: Float = height - pad - (fu * (height - 2 * pad)).toFloat()
     return Pair(x, y)
 }
+
+/**
+ * Vero se il file non è vuoto e non finisce con un a capo (ultima riga troncata, o NUL dopo uno spegnimento
+ * improvviso): la riga nuova non deve attaccarsi a quella rovinata.
+ */
+fun serveACapo(f: File): Boolean {
+    if (!f.exists() || f.length() == 0L) return false
+    RandomAccessFile(f, "r").use { r ->
+        r.seek(r.length() - 1)
+        return r.read() != '\n'.code
+    }
+}
+
+/**
+ * Aggiunge a [f] le misure delle finestre lette in questo controllo (non le righe informative). Si riscrive solo
+ * oltre 1 MB o quando la prima riga valida ha più di 31 giorni (un giorno di margine, per non riscrivere il file a
+ * ogni controllo); chi legge guarda comunque solo 30 giorni. Può lanciare eccezioni: le ferma Storico.kt.
+ */
+fun registraStorico(f: File, windows: List<UsageWindow>, now: Instant) {
+    val lines: List<String> = if (f.exists()) f.readLines(Charsets.UTF_8) else emptyList()
+    val last = HashMap<String, Punto>()
+    var first: Punto? = null   // la prima riga valida: una prima riga rovinata non ferma la potatura
+    for (l in lines) parseStoricoLine(l)?.let {
+        last[it.key] = it
+        if (first == null) first = it
+    }
+    val nuove = mutableListOf<String>()
+    for (w in windows) {
+        if (w.isInfo || !w.utilization.isFinite()) continue
+        val line = storicoLine(Punto(now.epochSecond, w.key, w.utilization, w.resetsAt?.epochSecond))
+        val p = parseStoricoLine(line) ?: continue   // così si confronta la misura come sarà riletta
+        if (!shouldStore(last[p.key], p)) continue
+        last[p.key] = p
+        nuove += line
+    }
+    if (nuove.isNotEmpty()) {
+        val prima = if (serveACapo(f)) "\n" else ""
+        f.appendText(prima + nuove.joinToString("") { it + "\n" }, Charsets.UTF_8)
+    }
+    val old: Boolean = first?.let { it.t < now.epochSecond - (STORICO_DAYS + 1) * 86_400L } == true
+    if (f.length() > STORICO_MAX_BYTES || old) {
+        val kept = pruneStorico(lines + nuove, now)
+        val text = kept.joinToString("") { it + "\n" }
+        val tmp = File(f.parentFile, f.name + ".tmp")
+        tmp.writeText(text, Charsets.UTF_8)
+        if (!tmp.renameTo(f)) {
+            f.writeText(text, Charsets.UTF_8)
+            tmp.delete()
+        }
+    }
+}
+
+/** Tutte le misure salvate in [f], in ordine di file (le righe rovinate si saltano). */
+fun leggiStorico(f: File): List<Punto> =
+    if (f.exists()) f.readLines(Charsets.UTF_8).mapNotNull { parseStoricoLine(it) } else emptyList()

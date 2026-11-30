@@ -169,6 +169,31 @@ def test_registra_su_file_salta_le_righe_informative_e_riscrive_oltre_il_limite(
     assert storico.punti(tmp_path)[-1].u == 62.0
 
 
+def test_registra_dopo_una_riga_troncata_o_con_nul(tmp_path):
+    reset = NOW + timedelta(days=3)
+    f = tmp_path / "storico.txt"
+    buona = storico.storico_line(Punto(ts(NOW) - 600, "claude:seven_day", 40.0, ts(reset)))
+    for coda in ("123;claude:sev", "\0\0\0\0", "\n\0\0"):    # riga troncata, NUL dopo uno spegnimento
+        f.write_bytes((buona + "\n" + coda).encode("utf-8"))
+        storico.registra(tmp_path, [win(reset, u=41.0)], NOW)
+        pts = storico.punti(tmp_path)
+        assert [p.u for p in pts] == [40.0, 41.0], repr(coda)
+        assert f.read_bytes().endswith(b"\n")
+    f.write_bytes(b"")
+    storico.registra(tmp_path, [win(reset, u=42.0)], NOW)
+    assert f.read_text(encoding="utf-8") == storico.storico_line(Punto(ts(NOW), "claude:seven_day", 42.0, ts(reset))) + "\n"
+
+
+def test_prima_riga_rovinata_non_ferma_la_potatura(tmp_path):
+    reset = NOW + timedelta(days=3)
+    vecchia = storico.storico_line(Punto(ts(NOW - timedelta(days=40)), "claude:seven_day", 5.0, None))
+    recente = storico.storico_line(Punto(ts(NOW - timedelta(days=1)), "claude:seven_day", 30.0, ts(reset)))
+    (tmp_path / "storico.txt").write_text(f"\0\0rotta\n{vecchia}\n{recente}\n", encoding="utf-8")
+    storico.registra(tmp_path, [win(reset, u=31.0)], NOW)
+    righe = (tmp_path / "storico.txt").read_text(encoding="utf-8").splitlines()
+    assert righe == [recente, storico.storico_line(Punto(ts(NOW), "claude:seven_day", 31.0, ts(reset)))]
+
+
 def test_registra_non_ferma_mai_il_controllo(tmp_path):
     folder = tmp_path / "non-esiste" / "x"
     storico.registra(folder, [win(NOW + WEEK)], NOW)   # nessuna eccezione

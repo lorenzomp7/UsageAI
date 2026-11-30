@@ -12,7 +12,8 @@ from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
 from .providers import base as providers_base
 from .registra import Registratore
-from . import statusline, updater
+from . import diag, statusline, updater
+from .icon_bars import bar_values, render_bars
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -217,8 +218,11 @@ class UsageApp:
     def refresh_tray(self):
         if self.tray is None:
             return
-        number, worst = self.headline()
-        self.tray.icon = render(number, worst)
+        if self.settings.icon_style == "barrette":   # mod. 31: sessione sopra, settimana sotto
+            self.tray.icon = render_bars(*bar_values(self.all_windows()))
+        else:
+            number, worst = self.headline()
+            self.tray.icon = render(number, worst)
         self.tray.title = self.tooltip()
         try:
             self.tray.update_menu()
@@ -275,6 +279,20 @@ class UsageApp:
         if self.update_info:
             webbrowser.open(self.update_info["exe"])
 
+    # ---------- registro diagnostico (mod. 41) ----------
+
+    def open_diag(self, *_):
+        path = storage.data_dir() / "diagnosi.log"
+        try:
+            path.touch(exist_ok=True)
+        except OSError:
+            pass
+        try:
+            import os
+            os.startfile(str(path))   # solo Windows: si apre nell'editor di testo predefinito
+        except (AttributeError, OSError):
+            webbrowser.open(path.as_uri())
+
 
 def run():
     import pystray
@@ -285,6 +303,7 @@ def run():
     )
     app = UsageApp()
     app.enable_recording()
+    app.diag = diag.install(storage.data_dir())   # mod. 41
 
     def open_page(pid):
         return lambda *_: webbrowser.open(USAGE_PAGES[pid])
@@ -302,6 +321,7 @@ def run():
         yield pystray.MenuItem("Apri pagina consumo", pystray.Menu(*pages))
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
+        yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41
         yield pystray.MenuItem("Esci", app.quit)
 
     tray = pystray.Icon("UsageAI", render(None), "UsageAI", menu=pystray.Menu(dynamic_items))

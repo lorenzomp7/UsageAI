@@ -130,6 +130,14 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     auto_var = check("Avvia con Windows", autostart)
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
+    # mod. 31: icona con il numero oppure con due barrette (sessione sopra, settimana sotto)
+    icon_styles = {"numero": "Numero (la finestra più critica)",
+                   "barrette": "Due barrette (sessione sopra, settimana sotto)"}
+    ttk.Label(alerts, text="Icona nella barra").grid(row=r, column=0, sticky="w", pady=(8, 0))
+    icon_var = tk.StringVar(value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
+    ttk.Combobox(alerts, textvariable=icon_var, values=list(icon_styles.values()), state="readonly",
+                 width=40).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
+    r += 1
 
     # ---- una scheda per servizio ----
     cred_vars: dict[str, tk.StringVar] = {}
@@ -184,6 +192,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),
                 interval_min=int(interval.get()),
                 record_responses=record_var.get(),
+                icon_style=next((k for k, v in icon_styles.items() if v == icon_var.get()), "numero"),
             )
             if not 1 <= new.pace_margin <= 50:
                 raise ValueError("Il margine sul ritmo va da 1 a 50 punti.")

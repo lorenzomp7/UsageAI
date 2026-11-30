@@ -65,8 +65,11 @@ class Http(private val context: Context) {
                 }
                 val status = conn.responseCode
                 val stream = if (status >= 400) conn.errorStream else conn.inputStream
-                Resp(status, stream?.bufferedReader()?.use { it.readText() } ?: "")
+                val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
+                DiagLog.http(context, url, status, text)   // mod. 41: registro diagnostico, già mascherato
+                Resp(status, text)
             } catch (e: IOException) {
+                DiagLog.network(context, url, e.javaClass.simpleName)   // mod. 41: solo il nome dell'errore
                 throw ApiException("Rete non disponibile")
             } finally {
                 conn.disconnect()
@@ -81,7 +84,10 @@ class Http(private val context: Context) {
     suspend fun fetch(url: String, headers: Map<String, String>, webViewFallback: Boolean): Resp {
         val r = get(url, headers)
         if (webViewFallback && r.body.trimStart().startsWith("<")) {
-            webViewGet(url, headers - "Cookie")?.let { return Resp(200, it) }
+            webViewGet(url, headers - "Cookie")?.let {
+                DiagLog.http(context, url, 200, it)   // mod. 41: risposta letta nella WebView
+                return Resp(200, it)
+            }
         }
         return r
     }

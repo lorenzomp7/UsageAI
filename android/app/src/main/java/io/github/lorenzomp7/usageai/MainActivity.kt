@@ -168,6 +168,14 @@ class MainActivity : Activity() {
         col.addView(updateText)
         col.addView(button("Controlla aggiornamenti") { checkUpdate(silent = false) })
         showUpdateStatus(null)
+
+        col.addView(section("Diagnosi"))   // mod. 41
+        col.addView(text("Registro degli ultimi 200 controlli, senza password né cookie: utile per segnalare un problema.",
+            12f, dim = 0.6f))
+        val diagButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        diagButtons.addView(smallButton("Copia log") { copyDiagLog() })
+        diagButtons.addView(smallButton("Cancella") { clearDiagLog() })
+        col.addView(diagButtons)
         return ScrollView(this).apply { addView(col) }
     }
 
@@ -547,6 +555,31 @@ class MainActivity : Activity() {
                 }
             }
         }
+    }
+
+    // ---------- registro diagnostico (mod. 41) ----------
+
+    /** Copia il registro con un'intestazione (versione dell'app e di Android) per chi deve leggerlo. */
+    private fun copyDiagLog() {
+        val count = DiagLog.count(this)
+        if (count == 0) {
+            Toast.makeText(this, "Registro vuoto", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val app = try {
+            "UsageAI ${Updater.installedVersionName(this)} (build ${Updater.installedVersionCode(this)})"
+        } catch (e: Exception) {
+            "UsageAI"
+        }
+        val header = "$app · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Registro UsageAI", header + "\n" + DiagLog.text(this)))
+        Toast.makeText(this, "Registro copiato ($count righe)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun clearDiagLog() {
+        DiagLog.clear(this)
+        Toast.makeText(this, "Registro cancellato", Toast.LENGTH_SHORT).show()
     }
 
     companion object {

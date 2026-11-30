@@ -70,6 +70,7 @@ class Settings:
     disabled_providers: list[str] = field(default_factory=list)   # servizi spenti (credenziale tenuta)
     interval_min: int = 5      # solo Windows
     record_responses: bool = True   # solo Windows: salva (pulite) le risposte con campi nuovi
+    icon_style: str = "numero"   # mod. 31: "numero" o "barrette" (solo Windows)
 
 
 @dataclass

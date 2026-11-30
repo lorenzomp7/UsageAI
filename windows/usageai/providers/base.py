@@ -34,6 +34,17 @@ class Provider:
 
 # Funzioni chiamate con (url, testo) a ogni risposta 200 (es. il salvataggio delle risposte nuove).
 OSSERVATORI: list = []
+# Funzioni chiamate con (url, status, testo) a ogni risposta, anche di errore (mod. 41, registro
+# diagnostico). status 0 = errore di rete, e allora il testo è solo il nome dell'errore.
+DIAGNOSI: list = []
+
+
+def _diagnosi(url: str, status: int, text: str) -> None:
+    for scrivi in list(DIAGNOSI):
+        try:
+            scrivi(url, status, text)
+        except Exception:   # il registro non deve mai fermare il controllo
+            pass
 
 
 def request(http, url: str, headers: dict, auth_codes=(401, 403)):
@@ -41,9 +52,11 @@ def request(http, url: str, headers: dict, auth_codes=(401, 403)):
     try:
         r = http.get(url, headers=headers, timeout=20)
     except Exception as e:
+        _diagnosi(url, 0, type(e).__name__)
         raise ApiError(f"Rete non raggiungibile: {e}") from e
     status = getattr(r, "status_code", 0)
     text = getattr(r, "text", "") or ""
+    _diagnosi(url, status, text)
     if status in auth_codes:
         raise AuthError("Accesso scaduto o non valido: aggiorna la credenziale nelle impostazioni.")
     if status == 429:

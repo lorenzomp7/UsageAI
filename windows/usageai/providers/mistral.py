@@ -8,7 +8,7 @@ import json
 import re
 
 from ..core import Window, month_before, parse_datetime
-from .base import ApiError, AuthError, Provider, cookie_header, number
+from .base import ApiError, AuthError, Provider, _diagnosi, cookie_header, number
 
 URL = "https://admin.mistral.ai/subscription"
 _DECODER = json.JSONDecoder()
@@ -81,8 +81,10 @@ class MistralProvider(Provider):
         try:
             r = http.get(URL, headers=headers, timeout=20)
         except Exception as e:
+            _diagnosi(URL, 0, type(e).__name__)   # mod. 41
             raise ApiError(f"Rete non raggiungibile: {e}") from e
         status = getattr(r, "status_code", 0)
+        _diagnosi(URL, status, getattr(r, "text", "") or "")   # mod. 41
         final_url = str(getattr(r, "url", "") or "")
         if status in (401, 403) or "auth.mistral.ai" in final_url:
             raise AuthError("Sessione di Mistral scaduta: copia di nuovo i cookie.")

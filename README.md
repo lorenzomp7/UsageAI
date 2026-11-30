@@ -43,6 +43,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Accesso scaduto | acceso | L'avviso quando una credenziale scade |
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
+| Icona nella barra (solo Windows) | numero | Numero della finestra più critica oppure due barrette, sessione sopra e settimana sotto |
 
 Come funzionano:
 
@@ -118,6 +119,24 @@ Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può l
 - Se «Scollega» non trova la barra salvata (`%APPDATA%\UsageAI\statusline-originale.json`), non tocca `settings.json` e indica l'ultima copia di sicurezza da ripristinare a mano.
 - Se la barra di prima si aggiornava a tempo (`refreshInterval`), con UsageAI lo fa al massimo ogni 30 secondi.
 - Claude Code usa la barra con questa precedenza: impostazioni gestite dall'organizzazione, poi `.claude/settings.local.json` e `.claude/settings.json` del progetto, poi `~/.claude/settings.json` (quella che cambia UsageAI). Se una delle prime ha una barra propria, vince quella. La barra resta vuota anche nelle cartelle non ancora considerate attendibili da Claude Code o con `disableAllHooks`.
+
+## Registro diagnostico
+
+Quando un servizio smette di funzionare («Risposta di … cambiata», «Accesso scaduto»), il registro dice cosa è successo
+nelle ultime 200 richieste, una riga per richiesta (le più vecchie escono):
+`2026-11-30 10:15:30 · claude · accesso negato · HTTP 401 · claude.ai/api/organizations · {"error":"invalid <rimosso>"}`.
+
+- **Contiene**: ora, servizio, esito (ok, accesso negato, troppe richieste, errore del servizio, risposta inattesa,
+  errore di rete), codice HTTP, indirizzo senza parametri e i primi 300 caratteri della risposta.
+- **Non contiene**: password, cookie, token, `sessionKey`, chiavi API, intestazioni (`Authorization`, `Cookie`),
+  parametri degli indirizzi, email, nomi e identificativi dell'account. La risposta viene mascherata per intero
+  **prima** di essere tagliata: token e chiavi diventano `<rimosso>`, nomi e identificativi `<id>`, le email
+  `utente@example.com`. Per un errore di rete c'è solo il tipo di errore.
+- **Android**: schermata principale → «Diagnosi» → «Copia log» copia il registro con la versione dell'app e di Android,
+  pronto da incollare in una chat o in una segnalazione; «Cancella» lo svuota. Il file resta nella memoria privata
+  dell'app ed è escluso dal backup.
+- **Windows**: menu dell'icona → «Apri il registro» apre `%APPDATA%\UsageAI\diagnosi.log` nell'editor di testo.
+- Il registro non esce mai dal dispositivo da solo: lo mandi tu, se vuoi. Prima di incollarlo, dagli comunque un'occhiata.
 
 ## Limiti da conoscere
 

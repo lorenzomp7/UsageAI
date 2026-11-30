@@ -57,6 +57,8 @@ def load_settings() -> Settings:
                  "forecast_enabled", "reset_alerts_enabled"):
         if isinstance(raw.get(name), bool):
             setattr(s, name, raw[name])
+    if raw.get("icon_style") in ("numero", "barrette"):   # mod. 31
+        s.icon_style = raw["icon_style"]
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})

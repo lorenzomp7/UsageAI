@@ -6,9 +6,16 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
 import java.time.Instant
+import kotlin.math.roundToInt
 
 /**
  * Impostazioni della notifica fissa (mod. 25), delle percentuali nella barra di stato (mod. 39) e di Tasker e
@@ -49,6 +56,8 @@ object BarraPrefs {
 object LiveSurfaces {
     private const val CH_LIVE = "live"
     private const val LIVE_ID = 2525
+    private const val CH_PINNED = "pinned"
+    private const val PIN_ID = 3901          // 3901, 3902, 3903: un'icona per servizio fissato
 
     /** Extra di Notification per chiedere la promozione (Live Update). Sull'API 36 non ha ancora un nome pubblico
      *  né Builder.setRequestPromotedOngoing (arrivano con la 36.1): è lo stesso valore che scrivono loro e
@@ -59,12 +68,14 @@ object LiveSurfaces {
     fun afterCheck(context: Context, windows: List<UsageWindow>, now: Instant) {
         // Un problema di una sola superficie non deve fermare il controllo né le altre superfici.
         runCatching { updateLive(context, windows, now) }
+        runCatching { updatePins(context, windows, now) }
     }
 
     /** Toglie notifica fissa e icone (tutto spento). */
     fun clearAll(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.cancel(LIVE_ID)
+        for (i in 0 until 3) nm.cancel(PIN_ID + i)
     }
 
     private fun canShow(context: Context): Boolean =
@@ -117,5 +128,68 @@ object LiveSurfaces {
             b.setProgress(100, p, false)
         }
         nm.notify(LIVE_ID, b.build())
+    }
+
+    // ---------- mod. 39: percentuali nella barra di stato ----------
+
+    private fun updatePins(context: Context, windows: List<UsageWindow>, now: Instant) {
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val picks: List<Pair<String, UsageWindow?>> =
+            if (BarraPrefs.pinsOn(context) && canShow(context)) pinPicks(BarraPrefs.pins(context), windows, now) else emptyList()
+        // Servizi tolti, o senza dati: la loro icona sparisce.
+        for (i in 0 until 3) {
+            if (picks.getOrNull(i)?.second == null) nm.cancel(PIN_ID + i)
+        }
+        if (picks.none { it.second != null }) return
+        // IMPORTANCE_LOW e non MIN: con MIN Android non mostra l'icona nella barra di stato.
+        nm.createNotificationChannel(
+            NotificationChannel(CH_PINNED, "Percentuali nella barra di stato", NotificationManager.IMPORTANCE_LOW)
+                .apply {
+                    description = "Una piccola icona con la % per ogni servizio fissato, aggiornata a ogni controllo"
+                    setShowBadge(false)
+                }
+        )
+        for ((i, pick) in picks.withIndex()) {
+            val w: UsageWindow = pick.second ?: continue
+            val name: String = PROVIDER_NAMES[pick.first] ?: pick.first
+            val n = Notification.Builder(context, CH_PINNED)
+                // Icona disegnata al volo con il numero (eccezione voluta all'icona di UsageAI).
+                .setSmallIcon(Icon.createWithBitmap(pinBitmap(context, pinText(w.utilization))))
+                .setContentTitle("$name ${pctLabel(w.utilization)}")
+                .setContentText("${w.label} · ${compactReset(w.resetsAt, now)}")
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setShowWhen(false)
+                // Un gruppo per icona: così Android non le raggruppa da sé in un'unica voce.
+                .setGroup("usageai.pin.$i")
+                .setSortKey("pin$i")
+                .setContentIntent(openApp(context, PIN_ID + i))
+                .build()
+            nm.notify(PIN_ID + i, n)
+        }
+    }
+
+    /**
+     * Icona della barra di stato: il numero in bianco grassetto su sfondo trasparente (Android la usa come
+     * maschera), 24 dp di lato, con il testo ridotto finché ci sta.
+     */
+    private fun pinBitmap(context: Context, text: String): Bitmap {
+        val size: Int = (24 * context.resources.displayMetrics.density).roundToInt().coerceAtLeast(24)
+        val bmp: Bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+            textAlign = Paint.Align.CENTER
+        }
+        var ts: Float = size * 0.95f
+        paint.textSize = ts
+        // Larghezza al massimo il lato; altezza delle cifre (ascent) al massimo il lato.
+        while (ts > 6f && (paint.measureText(text) > size * 0.98f || -paint.ascent() * 0.75f > size * 0.9f)) {
+            ts -= 0.5f
+            paint.textSize = ts
+        }
+        val y: Float = size / 2f - (paint.descent() + paint.ascent()) / 2f
+        Canvas(bmp).drawText(text, size / 2f, y, paint)
+        return bmp
     }
 }

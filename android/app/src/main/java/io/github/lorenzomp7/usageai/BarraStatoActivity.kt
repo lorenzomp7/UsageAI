@@ -28,6 +28,8 @@ class BarraStatoActivity : Activity() {
     private lateinit var liveBox: CheckBox
     private lateinit var liveField: EditText
     private var promoteButton: Button? = null
+    private lateinit var pinsBox: CheckBox
+    private val pinBoxes = linkedMapOf<String, CheckBox>()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +99,23 @@ class BarraStatoActivity : Activity() {
             updatePromoteButton()
         }
 
+        // Mod. 39: percentuali accanto all'orologio
+        col.addView(section("Barra di stato"))
+        pinsBox = check("Mostra la % accanto all'orologio", BarraPrefs.pinsOn(this))
+        col.addView(pinsBox)
+        val pinned: List<String> = BarraPrefs.pins(this)
+        val services = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }
+        if (services.isEmpty()) {
+            col.addView(note("Nessun servizio è configurato e attivo: configurane uno nella schermata principale."))
+        }
+        for (s in services) {
+            val box = check(s.name, s.id in pinned)
+            pinBoxes[s.id] = box
+            col.addView(box)
+        }
+        col.addView(note("Una piccola icona per servizio con la % della sua finestra più critica. " +
+            "Android decide l'ordine e, se manca spazio, ne mostra meno."))
+
         col.addView(button("Salva") { save() })
         return ScrollView(this).apply { addView(col) }
     }
@@ -129,10 +148,16 @@ class BarraStatoActivity : Activity() {
             Toast.makeText(this, "Soglia: da 1 a 100", Toast.LENGTH_SHORT).show()
             return
         }
+        val pins: List<String> = pinBoxes.filterValues { it.isChecked }.keys.toList()
+        val pinsOn: Boolean = pinsBox.isChecked
+        if (pins.size > 3 || (pinsOn && pins.isEmpty())) {
+            Toast.makeText(this, "Scegli da 1 a 3 servizi", Toast.LENGTH_SHORT).show()
+            return
+        }
         val liveOn: Boolean = liveBox.isChecked
-        BarraPrefs.save(this, liveOn, pct, BarraPrefs.pinsOn(this), BarraPrefs.pins(this), BarraPrefs.taskerOn(this))
+        BarraPrefs.save(this, liveOn, pct, pinsOn, pins, BarraPrefs.taskerOn(this))
         Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
-        if (!liveOn && !BarraPrefs.pinsOn(this) && !BarraPrefs.taskerOn(this)) LiveSurfaces.clearAll(this)
+        if (!liveOn && !pinsOn && !BarraPrefs.taskerOn(this)) LiveSurfaces.clearAll(this)
         else LiveSurfaces.afterCheck(this, store.lastWindows, Instant.now())
     }
 }

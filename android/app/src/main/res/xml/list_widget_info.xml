@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Widget «UsageAI · elenco» (mod. 24): 4×3 all'inizio (minWidth e minHeight per Android 10-11, che ignora
-     targetCell), ridimensionabile fino a una riga; sotto i 100 dp di altezza una riga sola. -->
+     targetCell), ridimensionabile fino a una riga; sotto i 115 dp di altezza una riga sola. -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
     android:description="@string/list_widget_description"
     android:initialLayout="@layout/widget_list"

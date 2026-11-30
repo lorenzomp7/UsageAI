@@ -169,7 +169,9 @@ class WidgetPiuServiziTest {
     @Test fun listCompactBelowHundredDp() {
         assertTrue(listCompact(80))
         assertTrue(listCompact(40))
-        assertFalse(listCompact(100))
+        assertTrue(listCompact(100))
+        assertTrue(listCompact(114))   // intestazione di 48 dp: sotto i 115 dp l'elenco mostrerebbe una riga tagliata
+        assertFalse(listCompact(115))
         assertFalse(listCompact(120))
         assertFalse(listCompact(0))   // misura mancante: elenco normale
     }

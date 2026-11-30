@@ -65,7 +65,7 @@ class RingWidget : AppWidgetProvider() {
             }
 
             if (provider == RING_ANY) {
-                // mod. 63: niente controlli su credenziale e servizio acceso, lastWindows ha solo i servizi attivi.
+                // mod. 63: nessun servizio singolo da controllare; renderAny guarda i servizi configurati e accesi.
                 renderAny(context, manager, views, id, side)
                 return
             }
@@ -107,10 +107,12 @@ class RingWidget : AppWidgetProvider() {
         private fun renderAny(context: Context, manager: AppWidgetManager, views: RemoteViews, id: Int, side: Int) {
             val store = Store(context)
             val now = Instant.now()
-            // Senza servizi configurati e accesi non c'è niente da aggiornare: il tocco riapre la configurazione.
+            // Senza servizi configurati e accesi non c'è niente da aggiornare: il tocco apre l'app, dove si accendono.
             val active = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }.map { it.id }.toSet()
             if (active.isEmpty()) {
                 showMessage(context, views, id, side, "Il più critico", RingTexts.NONE_ACTIVE)
+                views.setTextViewText(R.id.ring_sub, "Tocca per aprire")
+                views.setOnClickPendingIntent(R.id.ring_root, openAppIntent(context, id))
                 manager.updateAppWidget(id, views)
                 return
             }
@@ -188,6 +190,15 @@ class RingWidget : AppWidgetProvider() {
                 .setData(Uri.parse("usageai://ring/$id"))
                 .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
             return PendingIntent.getBroadcast(
+                context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+            )
+        }
+
+        private fun openAppIntent(context: Context, id: Int): PendingIntent {
+            val intent = Intent(context, MainActivity::class.java)
+                .setData(Uri.parse("usageai://ring-open/$id"))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            return PendingIntent.getActivity(
                 context, id, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
             )
         }

@@ -17,7 +17,7 @@ import kotlin.math.roundToInt
 
 /**
  * Widget «UsageAI · elenco» (mod. 24): tutte le finestre di tutti i servizi, dalla più critica, in un elenco
- * che scorre (ListWidgetService). Ridimensionabile; sotto i 100 dp di altezza mostra solo la riga più critica
+ * che scorre (ListWidgetService). Ridimensionabile; sotto i 115 dp di altezza mostra solo la riga più critica
  * (da Android 12 il launcher sceglie da solo fra i due layout, anche in orizzontale).
  * In alto l'ora dell'ultimo controllo e il pulsante aggiorna; un tocco su una riga apre la pagina del servizio.
  */
@@ -75,11 +75,11 @@ class ListWidget : AppWidgetProvider() {
         /** [status] («Aggiorno…») prende il posto dell'ora dell'ultimo controllo fino al render successivo. */
         fun render(context: Context, manager: AppWidgetManager, id: Int, status: String? = null) {
             val views = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                // Il launcher usa il layout più grande che ci sta: sotto i 100 dp di altezza resta solo la riga
+                // Il launcher usa il layout più grande che ci sta: sotto i 115 dp di altezza resta solo la riga
                 // compatta (stessa soglia di listCompact), per ogni orientamento e misura.
                 RemoteViews(mapOf(
                     SizeF(1f, 1f) to compactViews(context, id, status),
-                    SizeF(1f, 100f) to listViews(context, id, status),
+                    SizeF(1f, 115f) to listViews(context, id, status),
                 ))
             } else if (isCompact(context, manager, id)) {
                 compactViews(context, id, status)

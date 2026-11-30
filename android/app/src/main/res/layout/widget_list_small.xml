@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Widget «UsageAI · elenco» ridotto a una riga (mod. 24, altezza sotto i 100 dp): solo la finestra più
+<!-- Widget «UsageAI · elenco» ridotto a una riga (mod. 24, altezza sotto i 115 dp): solo la finestra più
      critica, con il pulsante aggiorna a destra; testi piccoli ma interi anche a 40 dp. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/small_root"

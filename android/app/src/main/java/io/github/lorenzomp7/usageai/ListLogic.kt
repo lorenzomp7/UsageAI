@@ -18,8 +18,12 @@ fun listRows(windows: List<UsageWindow>, now: Instant): List<UsageWindow> = crit
 fun listRowSub(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
     (criticalReason(w, now)?.let { "$it · " } ?: "") + (w.resetsAt?.let { formatReset(it, now, zone) } ?: "nessun reset")
 
-/** Vero se il widget è alto meno di 100 dp: si mostra solo la riga più critica. 0 (misura mancante) = elenco. */
-fun listCompact(heightDp: Int): Boolean = heightDp in 1 until 100
+/**
+ * Vero se il widget è alto meno di 115 dp: si mostra solo la riga più critica. Sotto quella misura, con
+ * l'intestazione di 48 dp (pulsante aggiorna), dell'elenco si vedrebbe solo una riga tagliata.
+ * 0 (misura mancante) = elenco.
+ */
+fun listCompact(heightDp: Int): Boolean = heightDp in 1 until 115   // stessa soglia in ListWidget (SizeF)
 
 /** Intestazione: «Aggiornato alle 14:05», «Aggiornato alle 14:05 · 2 con errori» oppure «Mai aggiornato». */
 fun listHeader(lastCheck: Long, errorCount: Int, zone: ZoneId = ZoneId.systemDefault()): String {

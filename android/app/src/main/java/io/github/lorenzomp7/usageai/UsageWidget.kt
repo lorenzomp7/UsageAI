@@ -78,7 +78,7 @@ class UsageWidget : AppWidgetProvider() {
                     return@forEachIndexed
                 }
                 views.setViewVisibility(r[0], View.VISIBLE)
-                views.setTextViewText(r[1], (if (w.provider in errors) "⚠ " else "") + w.fullLabel)
+                views.setTextViewText(r[1], ServiceStatusUi.widgetLabel(context, (if (w.provider in errors) "⚠ " else "") + w.fullLabel, w.provider))   // mod. 8
                 views.setTextViewText(r[2], "${w.utilization.roundToInt()}%")
                 val marker: Double? = paceMarker(w, now)
                 views.setImageViewBitmap(r[3], paceBarBitmap(barW, barH, w.utilization, marker))   // mod. 40

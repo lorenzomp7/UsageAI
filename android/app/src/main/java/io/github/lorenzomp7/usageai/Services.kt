@@ -1,5 +1,6 @@
 package io.github.lorenzomp7.usageai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.net.URLEncoder
@@ -53,6 +54,7 @@ sealed class DevicePoll {
 /** L'utente apre una pagina, inserisce il codice e l'app riceve un token (salvato cifrato). */
 interface DeviceLogin {
     val help: String
+    val buttonLabel: String get() = "Codice"   // mod. 11
     suspend fun start(http: Http): DeviceStart
     suspend fun poll(http: Http, start: DeviceStart): DevicePoll
 }
@@ -163,6 +165,42 @@ object GrokDeviceLogin : DeviceLogin {
             "application/x-www-form-urlencoded")
         if (r.status == 400 || r.status == 401) throw AuthException("Accesso a Grok scaduto: rifai «Codice».")
         return Parsers.oauthTokens(Http.require(r), Instant.now(), token)
+    }
+}
+
+/**
+ * Mod. 11: Copilot con il codice di GitHub (device flow di un'OAuth App, permesso read:user). Il token arriva come
+ * stringa semplice e si salva cifrato come quello incollato. Senza [COPILOT_CLIENT_ID] il pulsante non compare.
+ */
+object CopilotDeviceLogin : DeviceLogin {
+    private val HEADERS = mapOf("Accept" to "application/json")
+
+    override val help = "Apri la pagina di GitHub, accedi e inserisci il codice. UsageAI riceve un token che legge " +
+        "solo il tuo profilo (permesso read:user) e lo salva cifrato."
+    override val buttonLabel = "Accedi con GitHub"
+
+    override suspend fun start(http: Http): DeviceStart {
+        val r = http.post("https://github.com/login/device/code", HEADERS,
+            form("client_id" to COPILOT_CLIENT_ID, "scope" to "read:user"), "application/x-www-form-urlencoded")
+        githubHttpError(r.status, r.body)?.let { throw ApiException(it, r.status) }
+        val d = githubDeviceCode(r.body)
+        return DeviceStart(d.userCode, d.verificationUri, d.interval, Instant.now().plusSeconds(d.expiresIn),
+            mapOf("device_code" to d.deviceCode))
+    }
+
+    override suspend fun poll(http: Http, start: DeviceStart): DevicePoll {
+        val r = http.post("https://github.com/login/oauth/access_token", HEADERS, form(
+            "client_id" to COPILOT_CLIENT_ID,
+            "device_code" to start.state.getValue("device_code"),
+            "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
+        ), "application/x-www-form-urlencoded")
+        githubHttpError(r.status, r.body)?.let { throw ApiException(it, r.status) }
+        return when (val p = githubPoll(r.body)) {
+            GithubPoll.Pending -> DevicePoll.Pending
+            GithubPoll.SlowDown -> DevicePoll.SlowDown
+            is GithubPoll.Token -> DevicePoll.Done(p.token)
+            is GithubPoll.Failed -> throw ApiException(p.message, r.status)
+        }
     }
 }
 
@@ -301,7 +339,31 @@ object GeminiService : Service(
             "Referer" to "https://gemini.google.com/usage",
             "Cookie" to cookieHeader(credential, "__Secure-1PSID"),
         ))
-        return Parsers.gemini(Http.require(r))
+        return try {
+            Parsers.gemini(Http.require(r))
+        } catch (e: ApiException) {
+            // mod. 42: query interna non valida (formato non riconosciuto o firma rifiutata con un 4xx): riserva
+            // dalla pagina dei consumi. Non per 429, 5xx, rete o account senza limiti. Dopo un tentativo dalla
+            // pagina fallito, il prossimo non prima di un'ora. Se la pagina non serve resta l'errore della query.
+            if (!geminiPageFallbackWanted(e.status, e.formatChanged)) throw e
+            if (!geminiPageAttemptDue(store.geminiPageFailedAt, System.currentTimeMillis())) throw e
+            val page = try {
+                GeminiPageReader.read(http, credential, Instant.now())
+            } catch (c: CancellationException) {
+                throw c
+            } catch (a: AuthException) {
+                store.geminiPageFailedAt = System.currentTimeMillis()
+                throw a
+            } catch (p: Exception) {
+                null   // testo della pagina non riconosciuto: vale l'errore della query, non questo
+            }
+            if (page == null) {
+                store.geminiPageFailedAt = System.currentTimeMillis()
+                throw e
+            }
+            store.geminiPageFailedAt = 0L
+            page
+        }
     }
 }
 
@@ -331,9 +393,14 @@ object CopilotService : Service(
     cookieUrl = null,
     loginCookies = emptyList(),
     pasteLabel = "Token GitHub",
-    pasteHelp = "Sul PC installa GitHub CLI, esegui «gh auth login» e poi «gh auth token», e incolla qui il token che stampa.",
+    // mod. 11: con l'accesso con codice disponibile l'aiuto lo propone per primo
+    pasteHelp = if (COPILOT_CLIENT_ID.isBlank()) "Sul PC installa GitHub CLI, esegui «gh auth login» e poi «gh auth token», " +
+        "e incolla qui il token che stampa." else "Più semplice: «Accedi con GitHub». In alternativa, sul PC installa " +
+        "GitHub CLI, esegui «gh auth login» e poi «gh auth token», e incolla qui il token.",
     usagePage = "https://github.com/settings/copilot",
 ) {
+    override val deviceLogin: DeviceLogin? get() = if (COPILOT_CLIENT_ID.isBlank()) null else CopilotDeviceLogin   // mod. 11
+
     override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
         val r = http.get("https://api.github.com/copilot_internal/user", mapOf(
             "Authorization" to "token ${credential.trim()}",

@@ -17,6 +17,7 @@ from .icon import render
 from . import saldi   # mod. 14 e 52
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
+from . import stato   # mod. 8
 from .providers import base as providers_base
 from .registra import Registratore
 from . import diag, statusline, updater
@@ -175,6 +176,7 @@ class UsageApp:
         while not self._stop.is_set():
             try:
                 self.check_once()
+                self.check_status()   # mod. 8
             except Exception:
                 log.exception("errore inatteso")
                 self.general_error = "Errore inatteso: vedi usageai.log"
@@ -227,6 +229,21 @@ class UsageApp:
                 quiet.save_queue(storage.data_dir(), new_queue)
             except OSError:
                 log.exception("coda delle ore di silenzio non salvata")
+
+    def check_status(self):
+        """Mod. 8: stato dei servizi dalle pagine di stato pubbliche, senza credenziali. Non ferma mai il controllo."""
+        try:
+            stato.aggiorna(self, datetime.now(timezone.utc))
+        except Exception:
+            log.exception("stato dei servizi non aggiornato")
+
+    def status_items(self, pystray):
+        """Mod. 8: «Stato di Claude: <descrizione>» per ogni servizio con problemi in corso; apre la pagina di stato."""
+        for p in self.providers:
+            s = getattr(self, "status", {}).get(p.id)
+            text = stato.voce_menu(p.name, s)
+            if text:
+                yield pystray.MenuItem(text, lambda *_, page=s.page: webbrowser.open(page))
 
     def refresh_now(self, *_):
         self._wake.set()
@@ -283,7 +300,7 @@ class UsageApp:
             err = self.errors.get(p.id)
             if not ws and not err:
                 continue
-            lines.append(p.name)
+            lines.append(p.name + stato.suffisso(getattr(self, "status", {}).get(p.id)))   # mod. 8
             for w in ws:
                 if w.is_info:
                     lines.append(f"   {'⚠ ' if saldi.is_low_balance(w, self.settings.balance_low) else ''}{w.label}: {w.note}")
@@ -421,6 +438,7 @@ def run():
                                checked=lambda _item: app.settings.notifications_enabled)
         pages = [pystray.MenuItem(p.name, open_page(p.id)) for p in app.providers if p.id in USAGE_PAGES]
         yield pystray.MenuItem("Apri pagina consumo", pystray.Menu(*pages))
+        yield from app.status_items(pystray)   # mod. 8
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
         yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41

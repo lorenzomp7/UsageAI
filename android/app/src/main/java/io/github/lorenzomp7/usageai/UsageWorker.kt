@@ -24,6 +24,8 @@ object UsageChecker {
 
     suspend fun check(context: Context) {
         mutex.withLock { checkLocked(context) }
+        // mod. 8: stato dei servizi dopo la consegna degli avvisi e fuori dal Mutex: lento o annullato non tocca i consumi
+        if (ServiceStatusCheck.run(context)) UsageWidget.updateAll(context)
     }
 
     private suspend fun checkLocked(context: Context) {

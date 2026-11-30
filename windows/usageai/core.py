@@ -113,6 +113,8 @@ class Settings:
     quiet_enabled: bool = False          # mod. 38: ore di silenzio (spente di default)
     quiet_start: int = 23
     quiet_end: int = 7
+    status_enabled: bool = True          # mod. 8: pallino dello stato dei servizi (acceso di default)
+    status_alerts_enabled: bool = False  # mod. 8: notifica quando inizia un disservizio grave (spenta)
     disabled_providers: list[str] = field(default_factory=list)   # servizi spenti (credenziale tenuta)
     interval_min: int = 5      # solo Windows
     record_responses: bool = True   # solo Windows: salva (pulite) le risposte con campi nuovi

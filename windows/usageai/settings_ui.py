@@ -66,6 +66,119 @@ def _claude_code_box(tab, row: int) -> None:
         row=4, column=1, sticky="w", pady=(6, 0), padx=(8, 0))
 
 
+def _copilot_login_box(tab, row: int, cred_var, client_id: str | None = None, post=None, start=None):
+    """Mod. 11: «Accedi con GitHub» (codice di GitHub, device flow). Il token arriva nel campo della scheda e si
+    salva cifrato con «Salva», come quello incollato. Senza client_id dell'OAuth App il riquadro non compare."""
+    import threading
+    import webbrowser
+
+    from . import copilot_login
+
+    cid = copilot_login.COPILOT_CLIENT_ID if client_id is None else client_id
+    if not cid:
+        return None
+    box = ttk.Frame(tab)
+    box.grid(row=row, column=0, sticky="we", pady=(10, 0))
+    ttk.Separator(box).grid(row=0, column=0, columnspan=2, sticky="we", pady=(0, 8))
+    ttk.Label(box, text="Accesso con il codice di GitHub", font=("Segoe UI", 9, "bold")).grid(
+        row=1, column=0, columnspan=2, sticky="w")
+    ttk.Label(box, text="Apri la pagina di GitHub, accedi e inserisci il codice. UsageAI riceve un token che legge "
+                        "solo il tuo profilo (permesso read:user) e lo salva cifrato.",
+              foreground="#444", wraplength=430, justify="left").grid(row=2, column=0, columnspan=2, sticky="w")
+    outcome = tk.StringVar()
+    ttk.Label(box, textvariable=outcome).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
+    run = start or (lambda f: threading.Thread(target=f, daemon=True).start())
+
+    def open_dialog():
+        cancel = threading.Event()
+        win = tk.Toplevel(box)
+        win.title("Copilot: accesso con GitHub")
+        win.resizable(False, False)
+        code_var = tk.StringVar(value="Codice: …")
+        state = tk.StringVar(value="Richiesta del codice a GitHub…")
+        uri = {"url": "https://github.com/login/device", "code": ""}
+        ttk.Label(win, textvariable=code_var, font=("Segoe UI", 14, "bold")).grid(
+            row=0, column=0, columnspan=3, padx=12, pady=(12, 4))
+        ttk.Label(win, textvariable=state, wraplength=360).grid(row=1, column=0, columnspan=3, padx=12, pady=4)
+
+        def copy_code():
+            if uri["code"]:
+                win.clipboard_clear()
+                win.clipboard_append(uri["code"])
+
+        def close():
+            cancel.set()
+            win.destroy()
+
+        def on_destroy(event):
+            # Anche quando si chiude tutta la finestra Impostazioni: l'attesa nel thread si ferma.
+            if event.widget is win:
+                cancel.set()
+
+        ttk.Button(win, text="Apri la pagina", command=lambda: webbrowser.open(uri["url"])).grid(
+            row=2, column=0, padx=(12, 4), pady=12)
+        ttk.Button(win, text="Copia codice", command=copy_code).grid(row=2, column=1, padx=4, pady=12)
+        ttk.Button(win, text="Annulla", command=close).grid(row=2, column=2, padx=(4, 12), pady=12)
+        win.protocol("WM_DELETE_WINDOW", close)
+        win.bind("<Destroy>", on_destroy, add="+")
+
+        def ui(f):
+            """Aggiorna l'interfaccia dal thread dell'attesa; niente dopo la chiusura della finestra."""
+            def safe():
+                if cancel.is_set():
+                    return
+                try:
+                    f()
+                except tk.TclError:
+                    pass   # finestra chiusa nel frattempo
+            if cancel.is_set():
+                return
+            try:
+                box.after(0, safe)
+            except (RuntimeError, tk.TclError):
+                pass   # finestra già chiusa
+
+        def show_code(code):
+            def f():
+                uri["url"], uri["code"] = code.verification_uri, code.user_code
+                if win.winfo_exists():
+                    code_var.set(f"Codice: {code.user_code}")
+                    state.set("In attesa della conferma…")
+            ui(f)
+
+        def done(token):
+            def f():
+                cred_var.set(token)
+                outcome.set("Accesso fatto: premi Salva per salvare il token")
+                if win.winfo_exists():
+                    win.destroy()
+            ui(f)
+
+        def failed(message):
+            def f():
+                outcome.set(message)
+                if win.winfo_exists():
+                    state.set(message)
+            ui(f)
+
+        def work():
+            try:
+                token = copilot_login.login(cid, post=post or copilot_login.post_form, on_code=show_code,
+                                            cancelled=cancel.is_set)
+            except copilot_login.LoginError as e:
+                failed(str(e))
+            except Exception as e:   # mai un errore non gestito nel thread
+                failed(f"Accesso non riuscito: {type(e).__name__}")
+            else:
+                if token:
+                    done(token)
+
+        run(work)
+
+    ttk.Button(box, text="Accedi con GitHub", command=open_dialog).grid(row=3, column=0, sticky="w", pady=(6, 0))
+    return box
+
+
 def open_settings(settings: Settings, providers, configured: dict, auto: dict, autostart: bool,
                   on_save, _autoclose_ms: int | None = None) -> None:
     """Blocca finché la finestra è aperta.
@@ -155,6 +268,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     balance_low = entry("Saldo prepagato basso sotto (DeepSeek)", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
+    status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",
+                       settings.status_enabled)   # mod. 8
+    status_alert_var = check("Notifica quando inizia un disservizio grave", settings.status_alerts_enabled)
     # Quota non usata prima del reset (mod. 5) e ore di silenzio (mod. 38)
     unused_var = check("Quota non usata: avviso quando una finestra sta per azzerarsi con molta quota libera",
                        settings.unused_alerts_enabled)
@@ -224,6 +340,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                   foreground="#888", wraplength=430).grid(row=6, column=0, sticky="w", pady=(10, 0))
         if p.id == "claude":
             _claude_code_box(tab, 7)   # mod. 9
+        if p.id == "copilot":
+            _copilot_login_box(tab, 8, cred_vars[p.id])   # mod. 11
 
     def save():
         try:
@@ -244,6 +362,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 expiry_alerts_enabled=expiry_var.get(),   # mod. 52
                 balance_low=_decimal(balance_low.get()),   # mod. 14
                 reset_alerts_enabled=reset_var.get(),
+                status_enabled=status_var.get(),   # mod. 8
+                status_alerts_enabled=status_alert_var.get(),
                 unused_alerts_enabled=unused_var.get(),
                 unused_long_hours=int(unused_long_h.get()),
                 unused_long_pct=int(unused_long_pct.get()),

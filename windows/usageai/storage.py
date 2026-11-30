@@ -85,6 +85,9 @@ def load_settings() -> Settings:
     for name in ("unused_alerts_enabled", "quiet_enabled"):
         if isinstance(raw.get(name), bool):
             setattr(s, name, raw[name])
+    for name in ("status_enabled", "status_alerts_enabled"):   # mod. 8
+        if isinstance(raw.get(name), bool):
+            setattr(s, name, raw[name])
     return s
 
 

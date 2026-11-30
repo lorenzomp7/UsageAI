@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from ..core import Window, fmt_pct, month_before, parse_datetime
+from ..copilot_login import COPILOT_CLIENT_ID   # mod. 11
 from .base import ApiError, Provider, number, parse_json, request
 
 URL = "https://api.github.com/copilot_internal/user"
@@ -89,8 +90,11 @@ class CopilotProvider(Provider):
     id = "copilot"
     name = "Copilot"
     credential_label = "Token GitHub"
+    # mod. 11: con l'accesso con codice disponibile l'aiuto lo propone per primo
     help = ("Il modo più semplice: installa GitHub CLI, esegui «gh auth login» e poi «gh auth token», "
-            "e incolla qui il token che stampa.")
+            "e incolla qui il token che stampa.") if not COPILOT_CLIENT_ID else (
+        "Più semplice: «Accedi con GitHub» qui sotto. In alternativa installa GitHub CLI, esegui «gh auth login» "
+        "e poi «gh auth token», e incolla qui il token.")
 
     def fetch(self, credential: str, http, cache: dict) -> list[Window]:
         headers = {

@@ -308,19 +308,19 @@ object Parsers {
         if (t.startsWith(")]}'")) t = t.substring(4).trim()
         if (t.startsWith("<")) throw AuthException("Accesso a Gemini scaduto: copia di nuovo i cookie.")
         val parsed = try { Json.parseToJsonElement(t) } catch (e: Exception) {
-            throw ApiException("Risposta di Gemini non leggibile: Google potrebbe averla cambiata.")
+            throw ApiException("Risposta di Gemini non leggibile: Google potrebbe averla cambiata.", formatChanged = true)
         }
         val results = when (parsed) {
             is JsonArray -> parsed.toList()
             is JsonObject -> listOf(parsed)
-            else -> throw ApiException("Risposta di Gemini cambiata.")
+            else -> throw ApiException("Risposta di Gemini cambiata.", formatChanged = true)
         }
         val data = results.mapNotNull { it.obj()?.get("data").obj() }.firstOrNull { "viewer" in it }
-            ?: throw ApiException("Risposta di Gemini cambiata.")
+            ?: throw ApiException("Risposta di Gemini cambiata.", formatChanged = true)
         val viewer = data["viewer"]
         if (viewer == null || viewer is JsonNull) throw AuthException("Accesso a Gemini scaduto: copia di nuovo i cookie.")
         val pools = viewer.obj()?.get("rpcs").obj()?.get("getUsageInfo").obj()?.get("pools") as? JsonArray
-            ?: throw ApiException("Risposta di Gemini cambiata.")
+            ?: throw ApiException("Risposta di Gemini cambiata.", formatChanged = true)
         val out = mutableListOf<UsageWindow>()
         for ((type, spec) in listOf(
             "GXU_FIVE_HOURLY" to ("Sessione 5 ore" to Duration.ofHours(5)),

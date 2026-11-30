@@ -56,6 +56,8 @@ class MainActivity : Activity() {
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
     private lateinit var authBox: CheckBox
+    private lateinit var statusBox: CheckBox        // mod. 8
+    private lateinit var statusAlertBox: CheckBox
     private lateinit var backgroundBox: CheckBox
     private lateinit var updateText: TextView   // mod. 35
 
@@ -178,6 +180,8 @@ class MainActivity : Activity() {
         col.addView(text("Ritmo, previsione e quota giornaliera dei periodi lunghi contano solo questi giorni.", 12f, dim = 0.6f))
         dailyBox = check("Quota giornaliera: 100% / giorni (di uso) del periodo (settimana = 14,29% al giorno, lun-ven = 20%)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
+        statusBox = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso")   // mod. 8
+        statusAlertBox = check("Notifica quando inizia un disservizio grave").also { indent(it) }
         resetBox = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile")
         exactAlarmButton = button("Consenti l'avviso all'ora esatta (Sveglie e promemoria)") {
             if (Build.VERSION.SDK_INT >= 31) {
@@ -248,7 +252,8 @@ class MainActivity : Activity() {
         for (s in SERVICES) {
             val credential = store.credential(s.id)
             val enabled = store.isEnabled(s.id)
-            servicesBox.addView(section(s.name))
+            servicesBox.addView(section(s.name).also { ServiceStatusUi.decorate(this, it, s.id) })   // mod. 8
+            ServiceStatusUi.row(this, s.id)?.let { servicesBox.addView(it) }
             servicesBox.addView(CheckBox(this).apply {
                 text = "Controlla ${s.name}"
                 isChecked = enabled
@@ -301,7 +306,7 @@ class MainActivity : Activity() {
 
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
             if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { openLogin(s, null) })
-            s.deviceLogin?.let { login -> buttons.addView(smallButton("Codice") { deviceLogin(s, login) }) }
+            s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { deviceLogin(s, login) }) }   // mod. 11
             buttons.addView(smallButton("Incolla") { askCredential(s) })
             if (credential != null) buttons.addView(smallButton("Cancella") { remove(s) })
             servicesBox.addView(buttons)
@@ -335,6 +340,8 @@ class MainActivity : Activity() {
         notifBox.isChecked = store.notificationsEnabled
         backgroundBox.isChecked = store.backgroundEnabled
         authBox.isChecked = store.authAlertsEnabled
+        statusBox.isChecked = StatusPrefs.enabled(this)   // mod. 8
+        statusAlertBox.isChecked = StatusPrefs.alertEnabled(this)
         shortBox.isChecked = s.shortEnabled
         longBox.isChecked = s.longEnabled
         tShortField.setText(s.thresholdsShort.joinToString(", "))
@@ -401,6 +408,8 @@ class MainActivity : Activity() {
             )
             store.notificationsEnabled = notifBox.isChecked
             store.authAlertsEnabled = authBox.isChecked
+            StatusPrefs.setEnabled(this, statusBox.isChecked)   // mod. 8
+            StatusPrefs.setAlertEnabled(this, statusAlertBox.isChecked)
             store.backgroundEnabled = backgroundBox.isChecked
             store.quietHours = QuietHours(quietBox.isChecked, quietStart, quietEnd)
             SaldiPrefs.setLowThreshold(this, balanceLow)   // mod. 14

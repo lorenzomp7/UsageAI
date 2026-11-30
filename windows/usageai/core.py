@@ -81,6 +81,14 @@ class Settings:
     forecast_enabled: bool = True        # mod. 1: avviso «finisci prima del reset»
     reset_alerts_enabled: bool = False   # mod. 4: avviso di reset avvenuto (spento di default)
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
+    unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
+    unused_long_hours: int = 12
+    unused_long_pct: int = 40
+    unused_short_minutes: int = 60
+    unused_short_pct: int = 50
+    quiet_enabled: bool = False          # mod. 38: ore di silenzio (spente di default)
+    quiet_start: int = 23
+    quiet_end: int = 7
     disabled_providers: list[str] = field(default_factory=list)   # servizi spenti (credenziale tenuta)
     interval_min: int = 5      # solo Windows
     record_responses: bool = True   # solo Windows: salva (pulite) le risposte con campi nuovi
@@ -98,6 +106,7 @@ class WindowState:
     last_util: float | None = None
     forecast_notified: bool = False      # mod. 1: avviso di previsione già dato in questa finestra
     reset_alerted: str | None = None     # mod. 4: resets_at della finestra il cui reset è già stato avvisato
+    unused_notified: bool = False        # mod. 5: avviso di quota non usata già dato in questa finestra
 
 
 @dataclass(frozen=True)
@@ -105,6 +114,7 @@ class Alert:
     key: str
     title: str
     text: str
+    critical: bool = False   # mod. 38: passa anche nelle ore di silenzio
 
 
 def parse_datetime(value) -> datetime | None:
@@ -314,6 +324,29 @@ def forget_last_util(state: dict[str, WindowState], provider: str) -> dict[str, 
     return {k: (replace(v, last_util=None) if k.startswith(provider + ":") else v) for k, v in state.items()}
 
 
+def unused_alert(w: Window, now: datetime, settings: Settings) -> Alert | None:
+    """Avviso di quota non usata prima del reset (mod. 5), uguale a unusedAlert di UnusedLogic.kt.
+
+    Settimana o mese: mancano al massimo unused_long_hours ore al reset e resta più del unused_long_pct%.
+    Sessioni brevi: mancano al massimo unused_short_minutes minuti e resta più del unused_short_pct%.
+    None per le righe informative, senza ora di reset o con il reset già passato. «Una volta per finestra»
+    lo decide evaluate con WindowState.unused_notified.
+    """
+    if w.is_info or w.resets_at is None or w.resets_at <= now:
+        return None
+    minutes = int((w.resets_at - now).total_seconds() // 60)
+    left = 100.0 - w.utilization
+    if w.is_long:
+        due = minutes <= settings.unused_long_hours * 60 and left > settings.unused_long_pct
+    else:
+        due = minutes <= settings.unused_short_minutes and left > settings.unused_short_pct
+    if not due:
+        return None
+    r = format_reset(w.resets_at, now)
+    return Alert(key=w.key + ":unused", title=f"{w.full_label}: ancora {round_half_up(left)}% da usare",
+                 text=r[:1].upper() + r[1:] + ". Quello che non usi prima del reset va perso.")
+
+
 def evaluate(windows: list[Window], settings: Settings,
              state: dict[str, WindowState], now: datetime, tz=None
              ) -> tuple[list[Alert], dict[str, WindowState]]:
@@ -348,6 +381,13 @@ def evaluate(windows: list[Window], settings: Settings,
                 if ra is not None:
                     alerts.append(ra)
                     ws.reset_alerted = old.resets_at
+
+        # Quota non usata prima del reset (mod. 5): una volta per finestra, mai dopo l'avviso di previsione.
+        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified:
+            ua = unused_alert(w, now, settings)
+            if ua is not None:
+                alerts.append(ua)
+                ws.unused_notified = True
 
         if w.is_long:
             thresholds = settings.thresholds_long if settings.long_enabled else []

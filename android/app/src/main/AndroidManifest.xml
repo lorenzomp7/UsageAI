@@ -56,5 +56,10 @@
                 <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- mod. 26: pulsanti «Aggiorna» e «Silenzia fino al reset» nelle notifiche (broadcast espliciti) -->
+        <receiver
+            android:name=".NotificationActionReceiver"
+            android:exported="false" />
     </application>
 </manifest>

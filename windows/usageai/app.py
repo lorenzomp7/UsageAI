@@ -11,6 +11,7 @@ from .core import Window, evaluate, format_reset, pace_text, today_text
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
 from .core import forget_last_util, next_reset_check   # mod. 4 e 57
+from . import quiet   # mod. 38
 from .providers import base as providers_base
 from .registra import Registratore
 
@@ -131,8 +132,7 @@ class UsageApp:
         self.last_check = now
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         storage.save_state(self.state, self.caches)
-        for a in alerts:
-            self.notify(a.title, a.text)
+        self.deliver(alerts, now)   # mod. 5, 38
         return alerts
 
     def loop(self):
@@ -164,6 +164,28 @@ class UsageApp:
             self.state = forget_last_util(self.state, pid)
             self.windows.pop(pid, None)
             storage.save_state(self.state, self.caches)
+
+    def deliver(self, alerts: list, now: datetime) -> None:
+        """Mostra gli avvisi di un controllo (mod. 38): nelle ore di silenzio solo quelli critici, gli altri
+        restano in coda (silenzio.json) e alla fine arriva un solo riassunto. L'accesso scaduto non passa
+        di qui: arriva subito. Con le notifiche spente non si mette in coda nulla."""
+        if not self.settings.notifications_enabled:
+            return
+        queue = getattr(self, "_quiet_queue", None)
+        if queue is None:
+            queue = quiet.load_queue(storage.data_dir())
+        post, new_queue, flushed = quiet.route(alerts, queue, now, self.settings)
+        self._quiet_queue = new_queue
+        if new_queue != queue:
+            try:
+                quiet.save_queue(storage.data_dir(), new_queue)
+            except OSError:
+                log.exception("coda delle ore di silenzio non salvata")
+        for a in post:
+            self.notify(a.title, a.text)
+        s = quiet.summary(flushed)
+        if s is not None:
+            self.notify(*s)
 
     def refresh_now(self, *_):
         self._wake.set()

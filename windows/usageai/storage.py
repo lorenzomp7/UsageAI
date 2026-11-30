@@ -64,6 +64,16 @@ def load_settings() -> Settings:
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
             setattr(s, name, v)
+    # Quota non usata (mod. 5) e ore di silenzio (mod. 38)
+    for name, lo, hi in (("unused_long_hours", 1, 48), ("unused_long_pct", 1, 99),
+                         ("unused_short_minutes", 5, 240), ("unused_short_pct", 1, 99),
+                         ("quiet_start", 0, 23), ("quiet_end", 0, 23)):
+        v = raw.get(name)
+        if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
+            setattr(s, name, v)
+    for name in ("unused_alerts_enabled", "quiet_enabled"):
+        if isinstance(raw.get(name), bool):
+            setattr(s, name, raw[name])
     return s
 
 
@@ -92,6 +102,7 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             last_util=opt_float(v.get("last_util")),
             forecast_notified=bool(v.get("forecast_notified", False)),
             reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
+            unused_notified=v.get("unused_notified") is True,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}
     if raw.get("org_id") and "claude" not in caches:

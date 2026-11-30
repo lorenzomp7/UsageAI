@@ -78,6 +78,11 @@ data class AlertSettings(
     val dailyEnabled: Boolean = true,   // quota giornaliera: 100% / giorni del periodo
     val forecastEnabled: Boolean = true,   // mod. 1: avviso «finisci prima del reset»
     val resetEnabled: Boolean = false,     // mod. 4: avviso di reset avvenuto, spento di default
+    val unusedEnabled: Boolean = false,    // mod. 5: avviso di quota non usata (spento di default)
+    val unusedLongHours: Int = 12,
+    val unusedLongPct: Int = 40,
+    val unusedShortMinutes: Int = 60,
+    val unusedShortPct: Int = 50,
 )
 
 data class WindowState(
@@ -91,9 +96,10 @@ data class WindowState(
     val lastUtil: Double? = null,
     val forecastNotified: Boolean = false, // mod. 1: avviso di previsione già dato in questa finestra
     val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
+    val unusedNotified: Boolean = false,   // mod. 5
 )
 
-data class Alert(val key: String, val title: String, val text: String)
+data class Alert(val key: String, val title: String, val text: String, val critical: Boolean = false)
 
 // ---------- utilità ----------
 
@@ -234,6 +240,11 @@ fun evaluate(
             if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
         }
 
+        // Quota non usata prima del reset (mod. 5): una volta per finestra, mai dopo l'avviso di previsione.
+        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified) {
+            unusedAlert(w, now, settings, zone)?.let { alerts += it; ws = ws.copy(unusedNotified = true) }
+        }
+
         val thresholds = when {
             w.isLong -> if (settings.longEnabled) settings.thresholdsLong else emptyList()
             else -> if (settings.shortEnabled) settings.thresholdsShort else emptyList()
@@ -309,6 +320,7 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("last_util", v.lastUtil)
             put("forecast_notified", v.forecastNotified)
             put("reset_alerted", v.resetAlerted)
+            put("unused_notified", v.unusedNotified)
         })
     }
 }.toString()
@@ -329,6 +341,7 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             lastUtil = (o["last_util"] as? JsonPrimitive)?.doubleOrNull,
             forecastNotified = (o["forecast_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
             resetAlerted = o.str("reset_alerted"),
+            unusedNotified = (o["unused_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
         )
     }.toMap()
 }

@@ -75,7 +75,7 @@ object UsageChecker {
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()
         ResetAlarm.update(context, now)   // mod. 57
-        alerts.forEach { Notifier.alert(context, it) }
+        AlertDelivery.deliver(context, alerts, store.lastWindows, now)   // mod. 5, 26, 38
         UsageWidget.updateAll(context)
     }
 }

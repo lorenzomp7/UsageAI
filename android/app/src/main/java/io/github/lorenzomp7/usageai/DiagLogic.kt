@@ -103,6 +103,7 @@ private val diagServices = listOf(
     "mistral.ai" to "mistral",
     "openrouter.ai" to "openrouter",
     "kimi.com" to "kimi", "moonshot.cn" to "kimi", "moonshot.ai" to "kimi",
+    "z.ai" to "zai", "bigmodel.cn" to "zai",
 )
 
 private fun diagIsId(key: String): Boolean =

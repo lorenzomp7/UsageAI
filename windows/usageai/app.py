@@ -32,6 +32,7 @@ USAGE_PAGES = {
     "mistral": "https://admin.mistral.ai/subscription",
     "openrouter": "https://openrouter.ai/activity",
     "kimi": "https://www.kimi.com/code",
+    "zai": "https://z.ai",
 }
 log = logging.getLogger("usageai")
 

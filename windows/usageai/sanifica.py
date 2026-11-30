@@ -23,6 +23,7 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("cursor", "usage-summary", re.compile(r"cursor\.com/api/usage-summary")),
     ("gemini", "usage", re.compile(r"gemini\.google\.com/.*executeQuery")),
     ("kimi", "usages", re.compile(r"api\.kimi\.com/coding/v1/usages")),
+    ("zai", "quota-limit", re.compile(r"(api\.z\.ai|open\.bigmodel\.cn)/api/monitor/usage/quota/limit")),
     ("openrouter", "key", re.compile(r"openrouter\.ai/api/v1/key")),
     ("openrouter", "credits", re.compile(r"openrouter\.ai/api/v1/credits")),
 ]

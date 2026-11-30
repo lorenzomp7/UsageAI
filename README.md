@@ -16,6 +16,7 @@ Servizi supportati:
 | **Mistral** | Budget API incluso e Vibe del mese | Login nell'app (email) o cookie | Cookie di admin.mistral.ai |
 | **OpenRouter** | Limite di spesa della chiave, credito prepagato | Chiave API | Chiave API |
 | **Kimi Code** | Settimana, finestre brevi (es. 5 ore), spesa extra del mese e credito extra | Chiave API di Kimi Code | Da solo, se usi la CLI di Kimi Code; altrimenti chiave API |
+| **z.ai** (GLM Coding Plan) | Sessione 5 ore, settimana e strumenti MCP del Coding Plan | Chiave API («cn:» davanti per bigmodel.cn) | Chiave API |
 
 La chat normale di ChatGPT non ha un contatore di consumo: di OpenAI si leggono solo i limiti di Codex.
 
@@ -134,6 +135,7 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **Kimi Code**: crea una chiave API nella console di Kimi Code (kimi.com/code) e incollala. Su Windows non serve se usi la CLI di Kimi Code (legge `%USERPROFILE%\.kimi-code\credentials\kimi-code.json`; se il login è scaduto apri Kimi Code).
 - **Mistral**: admin.mistral.ai/subscription → `F12` → Network → ricarica → richiesta «subscription» → tutto il valore di `cookie` (deve contenere `ory_session_…`).
 - **OpenRouter**: crea una chiave su openrouter.ai/settings/keys. Per avere un avviso utile dalle un limite di spesa (giornaliero, settimanale o mensile).
+- **z.ai**: crea una chiave API su z.ai (GLM Coding Plan) e incollala. Se il tuo account è sulla piattaforma cinese (open.bigmodel.cn), scrivi `cn:` prima della chiave, per esempio `cn:abc123…`.
 
 ## Claude Code: limiti dalla barra di stato (solo Windows)
 
@@ -179,6 +181,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - Gemini è il più fragile: usa una query interna con una firma che Google può cambiare in qualsiasi momento.
 - Mistral legge i budget dalla pagina web dell'abbonamento (non da un'API): è la seconda più fragile dopo Gemini.
 - OpenRouter usa l'API ufficiale e documentata. Gli orari di reset dei limiti della chiave sono calcolati (mezzanotte UTC, lunedì per i settimanali, il primo del mese per i mensili).
+- z.ai usa la chiave API ufficiale, ma i limiti arrivano da un indirizzo non documentato (lo stesso di CodexBar). Il reset della sessione di 5 ore viene scartato se z.ai lo dà più lontano di 5 ore.
 - Grok legge solo i crediti di SuperGrok tramite il login della CLI (o «Codice», che usa lo stesso accesso); i limiti dell'app grok.com non sono ancora coperti.
 - «Codice» per Codex e Grok usa gli identificativi client delle CLI ufficiali: i produttori potrebbero cambiarli o limitarli. Per questo restano anche gli altri modi di accesso.
 - Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi.
@@ -192,7 +195,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - I test con risposte d'esempio stanno in `windows/tests/test_providers.py` e `android/app/src/test/.../UsageLogicTest.kt`.
 - Le risposte d'esempio condivise dalle due app stanno in `fixtures/`. Per registrarne di vere dal browser (con Proxelar) e pulirle da token e cookie: [docs/registrare-risposte.md](docs/registrare-risposte.md).
 
-Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0). Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
+Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar. Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
 
 ## Sviluppo
 

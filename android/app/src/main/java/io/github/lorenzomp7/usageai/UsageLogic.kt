@@ -50,6 +50,7 @@ val PROVIDER_NAMES = linkedMapOf(
     "mistral" to "Mistral",
     "openrouter" to "OpenRouter",
     "kimi" to "Kimi Code",
+    "zai" to "z.ai",
 )
 
 data class UsageWindow(

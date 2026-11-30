@@ -735,6 +735,78 @@ object Parsers {
         return out
     }
 
+    // ---------------- z.ai (mod. 13) ----------------
+
+    private const val ZAI_PATH = "/api/monitor/usage/quota/limit"
+
+    /** (url completo, chiave). «cn:» davanti alla chiave: piattaforma cinese open.bigmodel.cn, stesso percorso. */
+    fun zaiTarget(credential: String): Pair<String, String> {
+        val c = credential.trim()
+        return if (c.lowercase().startsWith("cn:")) "https://open.bigmodel.cn$ZAI_PATH" to c.substring(3).trim()
+        else "https://api.z.ai$ZAI_PATH" to c
+    }
+
+    /**
+     * z.ai (GLM Coding Plan): data.limits[]. Nomi dei campi e passi dal plugin di CodexBar
+     * (Sources/CodexBarCore/Resources/Plugins/zai.js, MIT), senza codice copiato:
+     * - TOKENS_LIMIT e CREDIT_LIMIT sono le finestre del Coding Plan, TIME_LIMIT gli strumenti MCP;
+     * - con «usage» > 0 la % viene da currentValue/remaining, altrimenti da «percentage»;
+     * - durata = number × unità (1 giorno, 3 ora, 5 minuto, 6 settimana); unità ignota → durata ignota;
+     *   TIME_LIMIT con unità 5 e number 1 è il segnaposto del mese degli strumenti MCP (30 giorni, come CodexBar);
+     * - nextResetTime in millisecondi; il reset della finestra di 5 ore oltre 5 h e 1 min da [now] si scarta.
+     * L'indirizzo non è documentato da z.ai: è quello che usa CodexBar.
+     */
+    fun zai(json: String, now: Instant = Instant.now()): List<UsageWindow> {
+        val root = parseJson(json).obj() ?: throw ApiException("Risposta di z.ai cambiata.")
+        val noPlan = "z.ai non riporta limiti per questa chiave (serve il GLM Coding Plan)."
+        if ((root["success"] as? JsonPrimitive)?.booleanOrNull == false) {
+            val msg = root["msg"].str()?.trim()?.takeIf { it.isNotEmpty() }
+            throw ApiException(noPlan + (msg?.let { " Messaggio di z.ai: «$it»." } ?: ""))
+        }
+        val limits = root["data"].obj()?.get("limits") as? JsonArray ?: throw ApiException("Risposta di z.ai cambiata.")
+        val minutesPerUnit = mapOf(1 to 1440L, 3 to 60L, 5 to 1L, 6 to 10080L)
+        val five = Duration.ofHours(5)
+        data class Lim(val idx: Int, val mcp: Boolean, val pct: Double, val length: Duration?, val reset: Instant?)
+        val found = limits.mapIndexedNotNull { idx, e ->
+            val o = e.obj() ?: return@mapIndexedNotNull null
+            val type = o["type"].str() ?: return@mapIndexedNotNull null
+            if (type !in setOf("TOKENS_LIMIT", "CREDIT_LIMIT", "TIME_LIMIT")) return@mapIndexedNotNull null
+            val mcp = type == "TIME_LIMIT"
+            val usage = o["usage"].num()
+            val current = o["currentValue"].num()
+            val remaining = o["remaining"].num()
+            var pct: Double? = o["percentage"].num()
+            if (usage != null && usage > 0) {
+                val used = if (remaining != null) maxOf(usage - remaining, current ?: (usage - remaining)) else current
+                if (used != null) pct = used.coerceIn(0.0, usage) / usage * 100
+            }
+            if (pct == null) return@mapIndexedNotNull null
+            val unit = o["unit"].num()?.toInt()
+            val number = o["number"].num()?.toLong()
+            val length = when {
+                mcp && unit == 5 && number == 1L -> Duration.ofDays(30)
+                number != null && number > 0 && unit != null && unit in minutesPerUnit ->
+                    Duration.ofMinutes(number * minutesPerUnit.getValue(unit))
+                else -> null
+            }
+            var reset = o["nextResetTime"].num()?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it.toLong()) }
+            if (!mcp && length == five && reset != null && reset.isAfter(now.plus(five).plusSeconds(60))) reset = null
+            Lim(idx, mcp, pct.coerceIn(0.0, 100.0), length, reset)
+        }
+        val out = mutableListOf<UsageWindow>()
+        for (l in found.filter { !it.mcp }.sortedWith(compareBy(nullsLast()) { it.length })) {
+            var key = if (l.length != null) "zai:${l.length.seconds}s" else "zai:limit:${l.idx}"
+            if (out.any { it.key == key }) key = "$key:${l.idx}"
+            out += UsageWindow("zai", key, l.length?.let { windowLabel(it) } ?: "Limite ${l.idx + 1}", l.pct, l.reset, l.length)
+        }
+        found.lastOrNull { it.mcp }?.let { l ->
+            out += UsageWindow("zai", "zai:mcp", "Strumenti MCP" + (l.length?.let { " · ${windowLabel(it)}" } ?: ""),
+                l.pct, l.reset, l.length)
+        }
+        if (out.isEmpty()) throw ApiException(noPlan)
+        return out
+    }
+
     // ---------------- Accesso con codice (Codex, Grok) ----------------
 
     /** Claim del payload di un JWT (senza verificare la firma: serve solo a leggere scadenza e account). */

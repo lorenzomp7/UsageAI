@@ -10,6 +10,7 @@ from .kimi import KimiProvider
 from .mistral import MistralProvider
 from .openrouter import OpenRouterProvider
 from .perplexity import PerplexityProvider
+from .zai import ZaiProvider
 
 PROVIDERS: list[Provider] = [
     ClaudeProvider(),
@@ -22,6 +23,7 @@ PROVIDERS: list[Provider] = [
     MistralProvider(),
     OpenRouterProvider(),
     KimiProvider(),
+    ZaiProvider(),
 ]
 BY_ID = {p.id: p for p in PROVIDERS}
 

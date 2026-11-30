@@ -46,6 +46,7 @@ PROVIDER_NAMES = {
     "mistral": "Mistral",
     "openrouter": "OpenRouter",
     "kimi": "Kimi Code",
+    "zai": "z.ai",
 }
 
 

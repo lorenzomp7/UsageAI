@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from . import storage
 from .core import Window, evaluate, format_reset, pace_text, today_text
 from .critical import most_critical
-from .forecast import forecast_text
+from .forecast import forecast_text, round_pct
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
 from .providers import base as providers_base
@@ -174,7 +174,7 @@ class UsageApp:
         for p in self.providers:
             ws = [w for w in self.windows.get(p.id, []) if not w.is_info]
             if ws:
-                parts.append(f"{p.name} {max(w.utilization for w in ws):.0f}%")
+                parts.append(f"{p.name} {round_pct(max(w.utilization for w in ws))}%")
             elif p.id in self.errors:
                 parts.append(f"{p.name} ⚠")
         if not parts:
@@ -194,7 +194,7 @@ class UsageApp:
                 if w.is_info:
                     lines.append(f"   {w.label}: {w.note}")
                     continue
-                lines.append(f"   {w.label}: {w.utilization:.0f}% · {format_reset(w.resets_at, now)}")
+                lines.append(f"   {w.label}: {round_pct(w.utilization)}% · {format_reset(w.resets_at, now)}")
                 ft = forecast_text(w, now)
                 if ft:
                     lines.append(f"      {ft}")

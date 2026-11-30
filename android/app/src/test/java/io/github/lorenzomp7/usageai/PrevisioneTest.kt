@@ -71,7 +71,7 @@ class PrevisioneTest {
         assertTrue(f.exhausted)
         assertEquals(now, f.runsOutAt)
         assertEquals("Esaurita: torna disponibile al reset di dom 12:00", forecastText(w, now, utc))
-        assertEquals("Esaurita", forecastShort(w, now, utc))
+        assertEquals("Esaurita fino a dom 12:00", forecastShort(w, now, utc))
         assertNull(forecastAlert(w, now, utc))
     }
 
@@ -245,6 +245,76 @@ class PrevisioneTest {
         // con la previsione spenta torna l'avviso sul ritmo
         assertEquals(listOf("claude:seven_day:pace"),
             evaluate(listOf(w), s.copy(forecastEnabled = false), emptyMap(), now, utc).first.map { it.key })
+    }
+
+    @Test fun paceAndForecastOverSeveralChecks() {
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
+        val reset = now.plus(Duration.ofDays(5))                                             // settimana iniziata 2 giorni fa
+        var st: Map<String, WindowState> = emptyMap()
+        fun check(util: Double, at: Instant): List<String> {
+            val (a, s2) = evaluate(listOf(week(util, reset)), s, st, at, utc)
+            st = s2
+            return a.map { it.key }
+        }
+        assertEquals(listOf("claude:seven_day:forecast"), check(40.0, now))                // 140% al reset
+        assertTrue(st.getValue("claude:seven_day").paceNotified)
+        assertTrue(check(45.0, now.plus(Duration.ofHours(6))).isEmpty())                   // ancora avanti di 13 punti: niente ritmo
+        assertTrue(check(55.0, now.plus(Duration.ofDays(2))).isEmpty())                     // rientro (ideale 57%)
+        assertFalse(st.getValue("claude:seven_day").paceNotified)
+        val before = st
+        assertEquals(listOf("claude:seven_day:pace"), check(85.0, now.plus(Duration.ofDays(3))))   // secondo sforamento
+        val text = evaluate(listOf(week(85.0, reset)), s, before, now.plus(Duration.ofDays(3)), utc).first.single().text
+        assertTrue(text, text.startsWith("Hai usato l'85%, a ritmo costante saresti al 71%."))
+    }
+
+    @Test fun noForecastWhenPaceAlreadyWarnedInSameOverrun() {
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
+        val reset = now.plus(Duration.ofDays(6)).plus(Duration.ofHours(12))                  // passate 12 ore: niente previsione
+        var st: Map<String, WindowState> = emptyMap()
+        fun check(util: Double, at: Instant): List<String> {
+            val (a, s2) = evaluate(listOf(week(util, reset)), s, st, at, utc)
+            st = s2
+            return a.map { it.key }
+        }
+        assertEquals(listOf("claude:seven_day:pace"), check(25.0, now))
+        assertTrue(check(30.0, now.plus(Duration.ofHours(12))).isEmpty())                   // 210% al reset, stesso sforamento
+        assertFalse(st.getValue("claude:seven_day").forecastNotified)
+        assertTrue(check(32.0, now.plus(Duration.ofDays(2))).isEmpty())                     // rientro
+        assertEquals(listOf("claude:seven_day:forecast"), check(70.0, now.plus(Duration.ofDays(3))))   // nuovo sforamento
+    }
+
+    @Test fun otherAlertsUseArticles() {
+        val s = AlertSettings(thresholdsLong = emptyList(), forecastEnabled = false, dailyEnabled = false, paceMargin = 5)
+        val t1 = evaluate(listOf(week(80.0, now.plus(Duration.ofDays(2)))), s, emptyMap(), now, utc).first[0].text
+        assertTrue(t1, t1.startsWith("Hai usato l'80%, a ritmo costante saresti al 71%."))
+        val early = now.plus(Duration.ofDays(7)).minus(Duration.ofSeconds(13 * 3600 + 26 * 60 + 24))   // ideale esattamente 8%
+        val t2 = evaluate(listOf(week(20.0, early)), s, emptyMap(), now, utc).first[0].text
+        assertTrue(t2, t2.startsWith("Hai usato il 20%, a ritmo costante saresti all'8%."))
+        val ds = AlertSettings(thresholdsLong = emptyList(), paceEnabled = false, forecastEnabled = false)
+        val ws = mapOf("claude:seven_day" to WindowState(resetsAt = now.plus(Duration.ofDays(2)).toString(),
+            day = "2026-11-27", dayStart = 60.0, lastUtil = 60.0))
+        val t3 = evaluate(listOf(week(80.0, now.plus(Duration.ofDays(2)))), ds, ws, now, utc).first[0].text
+        assertTrue(t3, t3.endsWith("Ora sei all'80%."))
+    }
+
+    // ---------- sottotitolo del widget ----------
+
+    @Test fun widgetSubtitleRule() {
+        val today = WindowState(dayStart = 5.0)
+        // esaurita o che finisce prima del reset: sempre la previsione, anche se c'è «oggi»
+        assertEquals("Esaurita fino a dom 12:00", widgetSubtitle(week(100.0, now.plus(Duration.ofDays(2))), today, now, utc))
+        assertEquals("Finisci lun 12:00, prima del reset", widgetSubtitle(week(40.0, now.plus(Duration.ofDays(5))), today, now, utc))
+        assertEquals("Esaurita", widgetSubtitle(week(100.0, null), today, now, utc))
+        // lunghe tranquille: oggi, poi previsione, poi reset
+        assertEquals("Oggi +5,0% su 14,3% al giorno (restano 9,3 punti)",
+            widgetSubtitle(week(10.0, now.plus(Duration.ofDays(4))), today, now, utc))
+        assertEquals("Arrivi al reset con circa il 23%", widgetSubtitle(week(10.0, now.plus(Duration.ofDays(4))), null, now, utc))
+        assertEquals("reset ven 04/12 00:00 (tra 6 g 12 h)",
+            widgetSubtitle(week(5.0, now.plus(Duration.ofDays(6)).plus(Duration.ofHours(12))), null, now, utc))
+        // sessioni: previsione solo se finisce prima o è esaurita, altrimenti il reset
+        assertEquals("reset ven 13:00 (tra 1 h 0 min)", widgetSubtitle(session(10.0, now.plus(Duration.ofHours(1))), null, now, utc))
+        assertEquals("Finisci ven 12:30, prima del reset", widgetSubtitle(session(80.0, now.plus(Duration.ofHours(3))), null, now, utc))
+        assertEquals("Esaurita fino a ven 13:00", widgetSubtitle(session(100.0, now.plus(Duration.ofHours(1))), null, now, utc))
     }
 
     // ---------- bordi ----------

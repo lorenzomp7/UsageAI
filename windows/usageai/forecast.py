@@ -10,7 +10,7 @@ import math
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
-from .core import PROVIDER_NAMES, Alert, Settings, Window
+from .core import PROVIDER_NAMES, Alert, Settings, Window, pct_al, pct_articolo, round_pct  # noqa: F401 (anche per chi importa da qui)
 
 OWN, SERVICE = "own", "service"
 # Sotto questa percentuale l'avviso «finisci prima del reset» non scatta.
@@ -23,36 +23,6 @@ _TIGHT_PCT = 90
 _DATE_FROM_S = 6 * 24 * 3600
 _DAYS = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
 _MS = timedelta(milliseconds=1)
-
-
-# ---------- numeri e articoli ----------
-
-def round_pct(v: float) -> int:
-    """Intero più vicino, .5 per eccesso (come roundPct in Forecast.kt; round() di Python arrotonda al pari)."""
-    return math.floor(v + 0.5)
-
-
-def _reads_with_vowel(n: int) -> bool:
-    """Vero se il numero, letto in italiano, comincia per vocale: uno, otto, undici, ottanta…, ottocento…"""
-    if n >= 1000:
-        return n // 1000 != 1 and _reads_with_vowel(n // 1000)   # mille: consonante; ottomila: vocale
-    if n >= 100:
-        return n // 100 == 8                                       # cento, duecento…: consonante; ottocento: vocale
-    return n in (1, 8, 11) or 80 <= n <= 89
-
-
-def pct_articolo(n: int) -> str:
-    """Percentuale con l'articolo: «lo 0%», «l'8%», «l'11%», «l'80%», «il 23%». Come pctArticolo in Forecast.kt."""
-    if n == 0:
-        return "lo 0%"
-    return f"l'{n}%" if n > 0 and _reads_with_vowel(n) else f"il {n}%"
-
-
-def pct_al(n: int) -> str:
-    """Percentuale con la preposizione «a»: «allo 0%», «all'80%», «al 23%». Come pctAl in Forecast.kt."""
-    if n == 0:
-        return "allo 0%"
-    return f"all'{n}%" if n > 0 and _reads_with_vowel(n) else f"al {n}%"
 
 
 @dataclass(frozen=True)
@@ -78,8 +48,9 @@ def forecast(w: Window, now: datetime) -> Forecast | None:
     if w.vendor_at_reset is not None:
         p = w.vendor_at_reset
         runs = None
-        if p > 100 and p > util:
-            runs = now + timedelta(milliseconds=round((100.0 - util) * remaining_ms / (p - util)))
+        ms = (100.0 - util) * remaining_ms / (p - util) if p > util else math.nan
+        if p > 100 and p > util and math.isfinite(ms):
+            runs = now + timedelta(milliseconds=math.floor(ms + 0.5))   # come roundToLong in Forecast.kt
         return Forecast(p, runs, source=SERVICE)
     if not w.length:
         return None
@@ -93,7 +64,9 @@ def forecast(w: Window, now: datetime) -> Forecast | None:
     at_reset = util * length_ms / elapsed_ms
     runs = None
     if at_reset > 100 and util > 0:
-        runs = now + timedelta(milliseconds=round((100.0 - util) * elapsed_ms / util))
+        ms = (100.0 - util) * elapsed_ms / util
+        if math.isfinite(ms):
+            runs = now + timedelta(milliseconds=math.floor(ms + 0.5))   # come roundToLong in Forecast.kt
     return Forecast(at_reset, runs)
 
 
@@ -169,7 +142,7 @@ def forecast_short(w: Window, now: datetime, tz=None) -> str | None:
     if f is None:
         return None
     if f.exhausted:
-        return "Esaurita"
+        return f"Esaurita fino a {_day_time(w.resets_at, now, tz)}"
     if f.runs_out_at is not None:
         return f"Finisci {_day_time(f.runs_out_at, now, tz)}, prima del reset"
     if f.at_reset is not None:

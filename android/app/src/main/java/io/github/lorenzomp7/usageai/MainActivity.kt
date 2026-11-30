@@ -132,7 +132,7 @@ class MainActivity : Activity() {
         tLongField = field("es. 50, 75, 90").also { col.addView(indent(it)) }
         col.addView(indent(text("Più soglie separate da virgola.", 12f, dim = 0.6f)))
         paceBox = check("Avviso sul ritmo: periodo lungo consumato più veloce del tempo passato")
-        col.addView(indent(text("…oltre quanti punti di anticipo", 14f)))
+        col.addView(indent(text("…oltre quanti punti di anticipo (vale anche per la Previsione)", 14f)))
         marginField = field("10").also { col.addView(indent(it)) }
         forecastBox = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (periodi lunghi)")
         dailyBox = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)")

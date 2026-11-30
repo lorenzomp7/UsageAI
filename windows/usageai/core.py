@@ -4,6 +4,7 @@ Niente rete, niente interfaccia: tutto qui è testabile da solo.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
@@ -97,6 +98,41 @@ class Alert:
     text: str
 
 
+# ---------- numeri e articoli (come Forecast.kt) ----------
+
+def round_pct(v: float) -> int:
+    """Intero più vicino, .5 per eccesso (come roundPct in Forecast.kt; round() di Python arrotonda al pari).
+
+    Valori non finiti come Double.toInt() di Kotlin: NaN → 0, ±infinito → limiti di Int.
+    """
+    if not math.isfinite(v):
+        return 0 if math.isnan(v) else (2**31 - 1 if v > 0 else -(2**31))
+    return math.floor(v + 0.5)
+
+
+def _reads_with_vowel(n: int) -> bool:
+    """Vero se il numero, letto in italiano, comincia per vocale: uno, otto, undici, ottanta…, ottocento…"""
+    if n >= 1000:
+        return n // 1000 != 1 and _reads_with_vowel(n // 1000)   # mille: consonante; ottomila: vocale
+    if n >= 100:
+        return n // 100 == 8                                       # cento, duecento…: consonante; ottocento: vocale
+    return n in (1, 8, 11) or 80 <= n <= 89
+
+
+def pct_articolo(n: int) -> str:
+    """Percentuale con l'articolo: «lo 0%», «l'8%», «l'11%», «l'80%», «il 23%». Come pctArticolo in Forecast.kt."""
+    if n == 0:
+        return "lo 0%"
+    return f"l'{n}%" if n > 0 and _reads_with_vowel(n) else f"il {n}%"
+
+
+def pct_al(n: int) -> str:
+    """Percentuale con la preposizione «a»: «allo 0%», «all'80%», «al 23%». Come pctAl in Forecast.kt."""
+    if n == 0:
+        return "allo 0%"
+    return f"all'{n}%" if n > 0 and _reads_with_vowel(n) else f"al {n}%"
+
+
 def parse_datetime(value) -> datetime | None:
     if not value or not isinstance(value, str):
         return None
@@ -120,8 +156,8 @@ def window_label(length: timedelta | None) -> str:
     if 27 * 24 <= hours <= 32 * 24:
         return "Mese"
     if hours < 48:
-        return f"Finestra {hours:.0f} ore"
-    return f"Finestra {hours / 24:.0f} giorni"
+        return f"Finestra {round_pct(hours)} ore"
+    return f"Finestra {round_pct(hours / 24)} giorni"
 
 
 def month_before(end: datetime) -> datetime:
@@ -150,10 +186,10 @@ def pace_text(window: Window, now: datetime) -> str | None:
         return None
     diff = window.utilization - exp
     if diff > 2:
-        return f"in anticipo di {diff:.0f} punti sul ritmo (ideale {exp:.0f}%)"
+        return f"in anticipo di {round_pct(diff)} punti sul ritmo (ideale {round_pct(exp)}%)"
     if diff < -2:
-        return f"margine di {-diff:.0f} punti sul ritmo (ideale {exp:.0f}%)"
-    return f"in linea con il ritmo (ideale {exp:.0f}%)"
+        return f"margine di {round_pct(-diff)} punti sul ritmo (ideale {round_pct(exp)}%)"
+    return f"in linea con il ritmo (ideale {round_pct(exp)}%)"
 
 
 def _same_window(old_iso: str | None, new: datetime | None) -> bool:
@@ -260,11 +296,13 @@ def evaluate(windows: list[Window], settings: Settings,
             top = crossed[-1]
             alerts.append(Alert(
                 key=w.key,
-                title=f"{w.full_label}: {w.utilization:.0f}% (soglia {top}%)",
+                title=f"{w.full_label}: {round_pct(w.utilization)}% (soglia {top}%)",
                 text=format_reset(w.resets_at, now),
             ))
             ws.notified = sorted(set(ws.notified) | set(crossed))
 
+        # Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo): la previsione non si aggiunge.
+        pace_already_notified = settings.pace_enabled and ws.pace_notified
         pace_alert = None
         if w.is_long and settings.pace_enabled:
             exp = expected_utilization(w, now)
@@ -275,21 +313,23 @@ def evaluate(windows: list[Window], settings: Settings,
                     pace_alert = Alert(
                         key=w.key + ":pace",
                         title=f"{w.full_label}: stai andando troppo veloce",
-                        text=(f"Hai usato il {w.utilization:.0f}%, a ritmo costante saresti al "
-                              f"{exp:.0f}%. {format_reset(w.resets_at, now)}"),
+                        text=(f"Hai usato {pct_articolo(round_pct(w.utilization))}, a ritmo costante saresti "
+                              f"{pct_al(round_pct(exp))}. {format_reset(w.resets_at, now)}"),
                     )
                     ws.pace_notified = True
                 elif ahead <= 0:
                     ws.pace_notified = False   # tornato in linea: l'avviso si riarma
 
         # Previsione di esaurimento (mod. 1): solo oltre 100% + il margine del ritmo.
+        # Quando parte, segna come avvisato anche il ritmo: si riarma quando torni in linea.
         fa = None
-        if settings.forecast_enabled and w.is_long and not ws.forecast_notified:
+        if settings.forecast_enabled and w.is_long and not ws.forecast_notified and not pace_already_notified:
             from .forecast import forecast_alert   # qui dentro: forecast.py importa da core
             fa = forecast_alert(w, now, tz, settings.pace_margin)
             if fa is not None:
                 ws.forecast_notified = True
-        # Niente doppioni: se scattano insieme, parte solo la previsione (il ritmo resta segnato come avvisato).
+                ws.pace_notified = True
+        # Niente doppioni: se scattano insieme, parte solo la previsione.
         if pace_alert is not None and fa is None:
             alerts.append(pace_alert)
         if fa is not None:
@@ -303,7 +343,7 @@ def evaluate(windows: list[Window], settings: Settings,
                 key=w.key + ":day",
                 title=f"{w.full_label}: superata la quota di oggi",
                 text=(f"Oggi hai usato {fmt_pct(used)} punti, la quota giornaliera è {fmt_pct(quota)}% "
-                      f"(100% / {w.length / timedelta(days=1):.0f} giorni). Ora sei al {w.utilization:.0f}%."),
+                      f"(100% / {round_pct(w.length / timedelta(days=1))} giorni). Ora sei {pct_al(round_pct(w.utilization))}."),
             ))
             ws.day_notified = True
 

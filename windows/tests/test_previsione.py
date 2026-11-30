@@ -3,6 +3,8 @@
 Stessi casi di android/app/src/test/.../PrevisioneTest.kt.
 """
 import json
+import math
+import os
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -69,7 +71,7 @@ def test_exhausted():
     f = forecast(w, NOW)
     assert f.exhausted and f.runs_out_at == NOW
     assert forecast_text(w, NOW, UTC) == "Esaurita: torna disponibile al reset di dom 12:00"
-    assert forecast_short(w, NOW, UTC) == "Esaurita"
+    assert forecast_short(w, NOW, UTC) == "Esaurita fino a dom 12:00"
     assert forecast_alert(w, NOW, UTC) is None
 
 
@@ -159,6 +161,59 @@ def test_pace_and_forecast_together_give_one_alert():
     assert [a.key for a in alerts] == ["claude:seven_day:pace"]
 
 
+def test_pace_and_forecast_over_several_checks():
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    reset = NOW + timedelta(days=5)                                         # settimana iniziata 2 giorni fa
+
+    def check(util, at, state):
+        alerts, state = evaluate([week(util, reset)], s, state, at, UTC)
+        return [a.key for a in alerts], state
+
+    keys, st = check(40.0, NOW, {})                                         # 140% al reset
+    assert keys == ["claude:seven_day:forecast"] and st["claude:seven_day"].pace_notified
+    keys, st = check(45.0, NOW + timedelta(hours=6), st)                    # ancora avanti di 13 punti: niente ritmo
+    assert keys == []
+    keys, st = check(55.0, NOW + timedelta(days=2), st)                     # rientro (ideale 57%): il ritmo si riarma
+    assert keys == [] and not st["claude:seven_day"].pace_notified
+    keys, st = check(85.0, NOW + timedelta(days=3), st)                     # secondo sforamento: ritmo
+    assert keys == ["claude:seven_day:pace"]
+    assert "Hai usato l'85%, a ritmo costante saresti al 71%." in evaluate(
+        [week(85.0, reset)], s, {"claude:seven_day": replace(st["claude:seven_day"], pace_notified=False)},
+        NOW + timedelta(days=3), UTC)[0][0].text
+
+
+def test_no_forecast_when_pace_already_warned_in_same_overrun():
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    reset = NOW + timedelta(days=6, hours=12)                               # passate 12 ore: niente previsione
+
+    def check(util, at, state):
+        alerts, state = evaluate([week(util, reset)], s, state, at, UTC)
+        return [a.key for a in alerts], state
+
+    keys, st = check(25.0, NOW, {})
+    assert keys == ["claude:seven_day:pace"]
+    keys, st = check(30.0, NOW + timedelta(hours=12), st)                   # 210% al reset, ma stesso sforamento
+    assert keys == [] and not st["claude:seven_day"].forecast_notified
+    keys, st = check(32.0, NOW + timedelta(days=2), st)                     # rientro
+    assert keys == []
+    keys, st = check(70.0, NOW + timedelta(days=3), st)                     # nuovo sforamento: la previsione
+    assert keys == ["claude:seven_day:forecast"]
+
+
+def test_other_alerts_use_articles():
+    s = Settings(thresholds_long=[], forecast_enabled=False, daily_enabled=False, pace_margin=5)
+    alerts, _ = evaluate([week(80.0, NOW + timedelta(days=2))], s, {}, NOW, UTC)   # ideale 71%
+    assert alerts[0].text.startswith("Hai usato l'80%, a ritmo costante saresti al 71%.")
+    early = NOW + timedelta(days=7) - timedelta(hours=13, minutes=26, seconds=24)  # ideale esattamente 8%
+    alerts, _ = evaluate([week(20.0, early)], s, {}, NOW, UTC)
+    assert alerts[0].text.startswith("Hai usato il 20%, a ritmo costante saresti all'8%.")
+    s = Settings(thresholds_long=[], pace_enabled=False, forecast_enabled=False)
+    ws = {"claude:seven_day": WindowState(resets_at=(NOW + timedelta(days=2)).isoformat(), day=NOW.date().isoformat(),
+                                          day_start=60.0, last_util=60.0)}
+    alerts, _ = evaluate([week(80.0, NOW + timedelta(days=2))], s, ws, NOW, UTC)
+    assert alerts[0].text.endswith("Ora sei all'80%.")
+
+
 # ---------- bordi ----------
 
 def test_edge_first_10_percent_and_15_minutes():
@@ -201,6 +256,8 @@ def test_articles():
 
 def test_rounding_half_up_like_android():
     assert [round_pct(x) for x in (78.5, 0.5, 2.5, 22.5, 78.49)] == [79, 1, 3, 23, 78]
+    # valori non finiti come Double.toInt() di Kotlin, senza eccezioni
+    assert [round_pct(x) for x in (math.nan, math.inf, -math.inf)] == [0, 2**31 - 1, -(2**31)]
     own = week(39.25, NOW + timedelta(days=3, hours=12))                    # 78,5% al reset
     assert forecast(own, NOW).at_reset == 78.5
     assert forecast_text(own, NOW, UTC).endswith("con circa il 79%: nessun problema")
@@ -231,10 +288,12 @@ def test_date_from_six_days():
 
 
 def _rome():
+    from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
     try:
-        from zoneinfo import ZoneInfo
         return ZoneInfo("Europe/Rome")
-    except Exception:                       # Windows senza il pacchetto tzdata
+    except ZoneInfoNotFoundError:           # Windows senza il pacchetto tzdata
+        if os.environ.get("CI"):
+            pytest.fail("fuso Europe/Rome non disponibile: in CI serve il pacchetto tzdata")
         pytest.skip("fuso Europe/Rome non disponibile")
 
 

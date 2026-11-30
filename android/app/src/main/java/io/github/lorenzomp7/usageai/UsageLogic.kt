@@ -168,7 +168,7 @@ private fun sameWindow(oldIso: String?, new: Instant?): Boolean {
     return abs(Duration.between(old, new).toMillis()) <= NEW_WINDOW_TOLERANCE.toMillis()
 }
 
-private fun pct(v: Double) = v.roundToInt().toString()
+private fun pct(v: Double) = roundPct(v).toString()
 
 private const val MIN_DAYS_FOR_DAILY_QUOTA = 2.0
 
@@ -244,6 +244,8 @@ fun evaluate(
             ws = ws.copy(notified = (ws.notified + crossed).toSortedSet().toList())
         }
 
+        // Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo): la previsione non si aggiunge.
+        val paceAlreadyNotified: Boolean = settings.paceEnabled && ws.paceNotified
         var paceAlert: Alert? = null
         if (w.isLong && settings.paceEnabled) {
             val exp = expectedUtilization(w, now)
@@ -253,8 +255,8 @@ fun evaluate(
                     paceAlert = Alert(
                         key = w.key + ":pace",
                         title = "${w.fullLabel}: stai andando troppo veloce",
-                        text = "Hai usato il ${pct(w.utilization)}%, a ritmo costante saresti al " +
-                            "${pct(exp)}%. ${formatReset(w.resetsAt, now)}",
+                        text = "Hai usato ${pctArticolo(roundPct(w.utilization))}, a ritmo costante saresti " +
+                            "${pctAl(roundPct(exp))}. ${formatReset(w.resetsAt, now)}",
                     )
                     ws = ws.copy(paceNotified = true)
                 } else if (ahead <= 0) {
@@ -264,12 +266,13 @@ fun evaluate(
         }
 
         // Previsione di esaurimento (mod. 1): solo oltre 100% + il margine del ritmo.
+        // Quando parte, segna come avvisato anche il ritmo: si riarma quando torni in linea.
         var forecastA: Alert? = null
-        if (settings.forecastEnabled && w.isLong && !ws.forecastNotified) {
+        if (settings.forecastEnabled && w.isLong && !ws.forecastNotified && !paceAlreadyNotified) {
             forecastA = forecastAlert(w, now, zone, settings.paceMargin)
-            if (forecastA != null) ws = ws.copy(forecastNotified = true)
+            if (forecastA != null) ws = ws.copy(forecastNotified = true, paceNotified = true)
         }
-        // Niente doppioni: se scattano insieme, parte solo la previsione (il ritmo resta segnato come avvisato).
+        // Niente doppioni: se scattano insieme, parte solo la previsione.
         if (paceAlert != null && forecastA == null) alerts += paceAlert
         if (forecastA != null) alerts += forecastA
 
@@ -281,7 +284,7 @@ fun evaluate(
                 key = w.key + ":day",
                 title = "${w.fullLabel}: superata la quota di oggi",
                 text = "Oggi hai usato ${fmtPct(used)} punti, la quota giornaliera è ${fmtPct(quota)}% " +
-                    "(100% / $days giorni). Ora sei al ${pct(w.utilization)}%.",
+                    "(100% / $days giorni). Ora sei ${pctAl(roundPct(w.utilization))}.",
             )
             ws = ws.copy(dayNotified = true)
         }

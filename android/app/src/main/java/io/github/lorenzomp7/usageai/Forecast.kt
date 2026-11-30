@@ -84,9 +84,8 @@ fun forecast(w: UsageWindow, now: Instant): Forecast? {
     }
     val p: Double? = w.vendorAtReset
     if (p != null) {
-        val runsOut: Instant? = if (p > 100.0 && p > util) {
-            now.plusMillis(((100.0 - util) * remainingMs / (p - util)).roundToLong())
-        } else null
+        val ms: Double = (100.0 - util) * remainingMs / (p - util)
+        val runsOut: Instant? = if (p > 100.0 && p > util && ms.isFinite()) now.plusMillis(ms.roundToLong()) else null
         return Forecast(atReset = p, runsOutAt = runsOut, source = ForecastSource.SERVICE)
     }
 
@@ -98,7 +97,8 @@ fun forecast(w: UsageWindow, now: Instant): Forecast? {
     if (elapsedMs < minimum) return null
     val atReset: Double = util * lengthMs / elapsedMs
     val runsOut: Instant? = if (atReset > 100.0 && util > 0.0) {
-        now.plusMillis(((100.0 - util) * elapsedMs / util).roundToLong())
+        val ms: Double = (100.0 - util) * elapsedMs / util
+        if (ms.isFinite()) now.plusMillis(ms.roundToLong()) else null
     } else null
     return Forecast(atReset = atReset, runsOutAt = runsOut)
 }
@@ -177,11 +177,27 @@ fun forecastShort(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefa
     val runsOut: Instant? = f.runsOutAt
     val atReset: Double? = f.atReset
     return when {
-        f.exhausted -> "Esaurita"
+        f.exhausted -> w.resetsAt?.let { "Esaurita fino a ${dayTime(it, now, zone)}" } ?: "Esaurita"
         runsOut != null -> "Finisci ${dayTime(runsOut, now, zone)}, prima del reset"
         atReset != null -> "Arrivi al reset con circa ${pctArticolo(roundPct(atReset))}"
         else -> "Arrivi al reset"
     }
+}
+
+/**
+ * Sottotitolo di una riga del widget. Regola unica: esaurita o che finisce prima del reset → la previsione
+ * breve («Esaurita fino a ven 17:00», «Finisci gio 16:00, prima del reset»); altrimenti per i periodi lunghi
+ * «oggi…», poi la previsione, poi il reset; per le sessioni il reset.
+ */
+fun widgetSubtitle(w: UsageWindow, ws: WindowState?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+    val f: Forecast? = forecast(w, now)
+    if (w.utilization >= 100.0 || f?.runsOutAt != null) {
+        return forecastShort(w, now, zone) ?: if (w.utilization >= 100.0) "Esaurita" else formatReset(w.resetsAt, now, zone)
+    }
+    if (!w.isLong) return formatReset(w.resetsAt, now, zone)
+    return todayText(w, ws)?.replaceFirstChar { it.uppercase() }
+        ?: forecastShort(w, now, zone)
+        ?: formatReset(w.resetsAt, now, zone)
 }
 
 /**

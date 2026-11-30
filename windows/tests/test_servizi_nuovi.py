@@ -404,3 +404,64 @@ def test_decodifica_grpc_prints_tree(tmp_path, capsys):
     bad = tmp_path / "rotto.grpc.json"
     bad.write_text("{}", encoding="utf-8")
     assert decodifica_grpc.main([str(bad)]) == 1
+
+
+# ---------------- Impostazioni di Windows (mod. 14 e 52) ----------------
+
+def _open_and_save(monkeypatch, start, edit=None):
+    """Apre le Impostazioni, cambia eventualmente un campo e preme «Salva». Restituisce (salvate, errori)."""
+    tk = pytest.importorskip("tkinter")
+    from usageai import settings_ui
+    from usageai.providers import PROVIDERS
+    found, errors, saved = {}, [], []
+    real_button, real_entry, real_tk = settings_ui.ttk.Button, settings_ui.ttk.Entry, settings_ui.tk.Tk
+    entries = []
+
+    def spy_button(*args, **kwargs):
+        if kwargs.get("text") == "Salva":
+            found["save"] = kwargs["command"]
+        return real_button(*args, **kwargs)
+
+    class SpyEntry(real_entry):   # classe e non funzione: Combobox chiama Entry.__init__
+        def __init__(self, *args, **kwargs):
+            entries.append(kwargs.get("textvariable"))
+            real_entry.__init__(self, *args, **kwargs)
+
+    class AutoSaveTk(real_tk):
+        def mainloop(self, n=0):
+            def go():
+                if edit:
+                    edit(entries)
+                found["save"]()
+                if not saved:
+                    self.destroy()
+            self.after(100, go)
+            super().mainloop(n)
+
+    monkeypatch.setattr(settings_ui.ttk, "Button", spy_button)
+    monkeypatch.setattr(settings_ui.ttk, "Entry", SpyEntry)
+    monkeypatch.setattr(settings_ui.tk, "Tk", AutoSaveTk)
+    monkeypatch.setattr(settings_ui.messagebox, "showerror", lambda title, msg, **k: errors.append(msg))
+    try:
+        settings_ui.open_settings(start, PROVIDERS, {"claude": True}, {}, autostart=False,
+                                  on_save=lambda s, c, a: saved.append(s), _autoclose_ms=5000)
+    except tk.TclError as e:  # nessun display (Linux senza X)
+        pytest.skip(f"nessun display: {e}")
+    return saved, errors
+
+
+def test_settings_window_keeps_balance_and_expiry(monkeypatch):
+    from usageai.core import Settings
+    saved, errors = _open_and_save(monkeypatch, Settings(expiry_alerts_enabled=True, balance_low=2.5))
+    assert errors == [] and len(saved) == 1
+    assert saved[0].expiry_alerts_enabled is True and saved[0].balance_low == 2.5
+
+
+def test_settings_window_rejects_bad_balance(monkeypatch):
+    from usageai.core import Settings
+
+    def edit(entries):
+        (var,) = [v for v in entries if v is not None and v.get() == "2,5"]
+        var.set("abc")
+    saved, errors = _open_and_save(monkeypatch, Settings(balance_low=2.5), edit)
+    assert saved == [] and errors == ["Saldo basso: un numero da 0 a 10000"]

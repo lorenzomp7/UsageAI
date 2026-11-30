@@ -151,6 +151,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                       "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
+    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity)", settings.expiry_alerts_enabled)   # mod. 52
     balance_low = entry("Saldo prepagato basso sotto (DeepSeek)", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
@@ -240,6 +241,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 work_days=wd_values[wd_labels.index(work_days_var.get())] if work_days_var.get() in wd_labels else 7,
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
+                expiry_alerts_enabled=expiry_var.get(),   # mod. 52
                 balance_low=_decimal(balance_low.get()),   # mod. 14
                 reset_alerts_enabled=reset_var.get(),
                 unused_alerts_enabled=unused_var.get(),

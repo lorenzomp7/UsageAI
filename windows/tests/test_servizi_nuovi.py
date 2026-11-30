@@ -206,3 +206,90 @@ def test_low_balance_row_has_warning_in_menu(tmp_path, monkeypatch):
 def test_deepseek_names_and_diagnostics():
     assert PROVIDER_NAMES["deepseek"] == "DeepSeek" and BY_ID["deepseek"].name == "DeepSeek"
     assert diag.servizio("https://api.deepseek.com/user/balance") == "deepseek"
+
+
+# ---------------- Crediti in scadenza (mod. 52) ----------------
+
+NOW52 = datetime(2026, 12, 3, 5, tzinfo=timezone.utc)
+
+
+def expiring(exp: datetime) -> Window:
+    return Window("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, None, None,
+                  note="4,20 $ scadono il 05/12", expires_at=exp)
+
+
+def test_expiry_alert_within_72_hours():
+    exp = datetime(2026, 12, 5, 10, tzinfo=timezone.utc)   # tra 2 g 5 h
+    alerts, notified = saldi.expiry_alerts([expiring(exp)], NOW52, True, set())
+    (a,) = alerts
+    assert a.title == "Perplexity: crediti in scadenza"
+    assert a.text == "4,20 $ scadono il 05/12 (tra 2 g 5 h). Usali prima che scadano."
+    assert a.key == f"perplexity:expiring:{int(exp.timestamp())}" and not a.critical
+    assert notified == {a.key}
+    assert saldi.expiry_alerts([expiring(exp)], NOW52 + timedelta(minutes=15), True, notified)[0] == []   # una sola volta
+
+
+def test_expiry_alert_boundaries():
+    assert len(saldi.expiry_alerts([expiring(NOW52 + timedelta(hours=72))], NOW52, True, set())[0]) == 1
+    assert saldi.expiry_alerts([expiring(NOW52 + timedelta(hours=73))], NOW52, True, set())[0] == []
+    assert saldi.expiry_alerts([expiring(NOW52 + timedelta(hours=10))], NOW52, False, set())[0] == []
+    assert saldi.expiry_alert(expiring(NOW52 - timedelta(seconds=1)), NOW52, set()) is None
+    from dataclasses import replace
+    assert saldi.expiry_alert(replace(expiring(NOW52 + timedelta(hours=1)), note=None), NOW52, set()) is None
+
+
+def test_expired_keys_leave_the_set():
+    old = f"perplexity:expiring:{int((NOW52 - timedelta(minutes=1)).timestamp())}"
+    future = f"perplexity:expiring:{int((NOW52 + timedelta(days=10)).timestamp())}"
+    alerts, kept = saldi.expiry_alerts([expiring(NOW52 - timedelta(minutes=1))], NOW52, True, {old, future, "rotta"})
+    assert alerts == [] and kept == {future}
+    assert saldi.expiry_alerts([], NOW52, False, {old, future})[1] == {future}   # anche da spento
+
+
+def test_in_text_formats():
+    assert saldi.in_text(NOW52 + timedelta(minutes=90), NOW52) == "tra 1 h 30 min"
+    assert saldi.in_text(NOW52 + timedelta(minutes=10), NOW52) == "tra 10 min"
+    assert saldi.in_text(NOW52 + timedelta(hours=5), NOW52) == "tra 5 h"
+    assert saldi.in_text(NOW52 + timedelta(days=3), NOW52) == "tra 3 g"
+    assert saldi.in_text(NOW52 + timedelta(hours=53, seconds=59), NOW52) == "tra 2 g 5 h"
+
+
+def test_perplexity_expiring_row_carries_expiry():
+    from usageai.providers import perplexity
+    exp = int((NOW52 + timedelta(days=2)).timestamp())
+    data = {"credit_grants": [{"type": "recurring", "amount_cents": 1000},
+                              {"type": "promotional", "amount_cents": 420, "expires_at_ts": exp}],
+            "total_usage_cents": 100}
+    ws = perplexity.parse(data, now=NOW52)
+    (row,) = [w for w in ws if w.key == "perplexity:expiring"]
+    assert row.expires_at == ts(exp) and row.note.startswith("4,20 $ scadono il ")
+    assert len(saldi.expiry_alerts(ws, NOW52, True, set())[0]) == 1
+
+
+def test_expiry_setting_is_saved(tmp_path, monkeypatch):
+    from usageai.core import Settings
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    storage.save_settings(Settings(expiry_alerts_enabled=True, balance_low=2.5))
+    s = storage.load_settings()
+    assert s.expiry_alerts_enabled is True and s.balance_low == 2.5
+    assert Settings().expiry_alerts_enabled is False and Settings().balance_low == 5.0
+
+
+def test_app_notifies_expiring_credits_once(tmp_path, monkeypatch):
+    from test_app import FakeProvider, setup
+    now = datetime.now(timezone.utc)
+    row = Window("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, None, None,
+                 note="4,20 $ scadono il 05/12", expires_at=now + timedelta(days=2))
+    a, tray = setup(tmp_path, monkeypatch, [FakeProvider("perplexity", "Perplexity", [row])], {"perplexity": "c"})
+    a.check_once()
+    assert not [t for t, _ in tray.notes if "scadenza" in t]   # spento di default
+    a.settings.expiry_alerts_enabled = True
+    a.check_once()
+    a.check_once()
+    assert [t for t, _ in tray.notes if "scadenza" in t] == ["Perplexity: crediti in scadenza"]
+    assert a.caches["perplexity"]["expiry_notified"] == [f"perplexity:expiring:{int(row.expires_at.timestamp())}"]
+    # dopo un riavvio l'insieme salvato evita il doppione
+    b, tray2 = setup(tmp_path, monkeypatch, [FakeProvider("perplexity", "Perplexity", [row])], {"perplexity": "c"})
+    b.settings.expiry_alerts_enabled = True
+    b.check_once()
+    assert not [t for t, _ in tray2.notes if "scadenza" in t]

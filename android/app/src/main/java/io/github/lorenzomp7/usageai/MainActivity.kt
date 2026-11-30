@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var quietBox: CheckBox                  // mod. 38
     private lateinit var quietStartField: EditText
     private lateinit var quietEndField: EditText
+    private lateinit var expiryBox: CheckBox                 // mod. 52
     private lateinit var balanceLowField: EditText           // mod. 14
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
@@ -209,6 +210,7 @@ class MainActivity : Activity() {
         col.addView(indent(text("Alle ore (0-23)", 14f)))
         quietEndField = field("7").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
         col.addView(indent(text("Gli avvisi della notte arrivano tutti insieme alla fine.", 12f, dim = 0.6f)))
+        expiryBox = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity)")   // mod. 52
         col.addView(indent(text("Saldo prepagato basso sotto (DeepSeek, nella valuta del saldo)", 14f)))
         balanceLowField = field("5").apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }.also { col.addView(indent(it)) }
         col.addView(button("Salva impostazioni") { saveSettings() })
@@ -353,6 +355,7 @@ class MainActivity : Activity() {
             quietStartField.setText(q.startHour.toString())
             quietEndField.setText(q.endHour.toString())
         }
+        expiryBox.isChecked = SaldiPrefs.expiryAlertOn(this)   // mod. 52
         balanceLowField.setText(SaldiPrefs.lowThresholdText(this))   // mod. 14
     }
 
@@ -401,6 +404,7 @@ class MainActivity : Activity() {
             store.backgroundEnabled = backgroundBox.isChecked
             store.quietHours = QuietHours(quietBox.isChecked, quietStart, quietEnd)
             SaldiPrefs.setLowThreshold(this, balanceLow)   // mod. 14
+            SaldiPrefs.setExpiryAlertOn(this, expiryBox.isChecked)   // mod. 52
             UsageWorker.applySetting(this)
             ResetAlarm.update(this)
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()

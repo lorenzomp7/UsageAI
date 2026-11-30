@@ -475,7 +475,8 @@ object Parsers {
             val amount = expiring.filter { it.first == exp }.sumOf { it.second }
             val z = Instant.ofEpochSecond(exp.toLong()).atZone(java.time.ZoneId.systemDefault())
             out += UsageWindow("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, null, null,
-                note = "${"%.2f".format(java.util.Locale.US, amount / 100).replace('.', ',')} $ scadono il %02d/%02d".format(z.dayOfMonth, z.monthValue))
+                note = "${"%.2f".format(java.util.Locale.US, amount / 100).replace('.', ',')} $ scadono il %02d/%02d".format(z.dayOfMonth, z.monthValue),
+                expiresAt = Instant.ofEpochSecond(exp.toLong()))   // mod. 52: per l'avviso 3 giorni prima
         }
         return out
     }

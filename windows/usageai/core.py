@@ -100,6 +100,7 @@ class Settings:
     forecast_enabled: bool = True        # mod. 1: avviso «finisci prima del reset»
     reset_alerts_enabled: bool = False   # mod. 4: avviso di reset avvenuto (spento di default)
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
+    expiry_alerts_enabled: bool = False   # mod. 52: avviso 3 giorni prima della scadenza dei crediti
     balance_low: float = 5.0             # mod. 14: sotto questa cifra il saldo è «basso»
     unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
     unused_long_hours: int = 12

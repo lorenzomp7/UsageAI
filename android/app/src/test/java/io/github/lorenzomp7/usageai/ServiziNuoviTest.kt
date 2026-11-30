@@ -173,4 +173,60 @@ class ServiziNuoviTest {
         assertEquals("DeepSeek", PROVIDER_NAMES["deepseek"])
         assertEquals("deepseek", serviceOfUrl("https://api.deepseek.com/user/balance"))
     }
+
+    // ---------------- Crediti in scadenza (mod. 52) ----------------
+
+    private val now52: Instant = Instant.parse("2026-12-03T05:00:00Z")
+
+    private fun expiring(exp: Instant) = UsageWindow("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, null, null,
+        note = "4,20 $ scadono il 05/12", expiresAt = exp)
+
+    @Test fun expiryAlertWithin72Hours() {
+        val exp = Instant.parse("2026-12-05T10:00:00Z")   // tra 2 g 5 h
+        val (alerts, notified) = expiryAlerts(listOf(expiring(exp)), now52, true, emptySet())
+        val a = alerts.single()
+        assertEquals("Perplexity: crediti in scadenza", a.title)
+        assertEquals("4,20 $ scadono il 05/12 (tra 2 g 5 h). Usali prima che scadano.", a.text)
+        assertEquals("perplexity:expiring:${exp.epochSecond}", a.key)
+        assertFalse(a.critical)
+        assertEquals(setOf(a.key), notified)
+        // una sola volta
+        assertTrue(expiryAlerts(listOf(expiring(exp)), now52.plusSeconds(900), true, notified).first.isEmpty())
+    }
+
+    @Test fun expiryAlertBoundaries() {
+        assertEquals(1, expiryAlerts(listOf(expiring(now52.plus(Duration.ofHours(72)))), now52, true, emptySet()).first.size)
+        assertTrue(expiryAlerts(listOf(expiring(now52.plus(Duration.ofHours(73)))), now52, true, emptySet()).first.isEmpty())
+        assertTrue(expiryAlerts(listOf(expiring(now52.plus(Duration.ofHours(10)))), now52, false, emptySet()).first.isEmpty())
+        assertNull(expiryAlert(expiring(now52.minusSeconds(1)), now52, emptySet()))
+        // una finestra normale (non informativa) non dà mai questo avviso
+        assertNull(expiryAlert(expiring(now52.plusSeconds(3600)).copy(note = null), now52, emptySet()))
+    }
+
+    @Test fun expiredKeysLeaveTheSet() {
+        val old = "perplexity:expiring:${now52.minusSeconds(60).epochSecond}"
+        val future = "perplexity:expiring:${now52.plus(Duration.ofDays(10)).epochSecond}"
+        val (alerts, kept) = expiryAlerts(listOf(expiring(now52.minusSeconds(60))), now52, true, setOf(old, future, "rotta"))
+        assertTrue(alerts.isEmpty())
+        assertEquals(setOf(future), kept)
+        assertEquals(setOf(future), expiryAlerts(emptyList(), now52, false, setOf(old, future)).second)   // anche da spento
+    }
+
+    @Test fun inTextFormats() {
+        assertEquals("tra 1 h 30 min", inText(now52.plus(Duration.ofMinutes(90)), now52))
+        assertEquals("tra 10 min", inText(now52.plus(Duration.ofMinutes(10)), now52))
+        assertEquals("tra 5 h", inText(now52.plus(Duration.ofHours(5)), now52))
+        assertEquals("tra 3 g", inText(now52.plus(Duration.ofDays(3)), now52))
+        assertEquals("tra 2 g 5 h", inText(now52.plus(Duration.ofHours(53)).plusSeconds(59), now52))
+    }
+
+    @Test fun perplexityExpiringRowCarriesExpiry() {
+        val exp = now52.plus(Duration.ofDays(2)).epochSecond
+        val json = """{"credit_grants":[{"type":"recurring","amount_cents":1000},
+            {"type":"promotional","amount_cents":420,"expires_at_ts":$exp}],"total_usage_cents":100}"""
+        val row = Parsers.perplexity(json, now52).single { it.key == "perplexity:expiring" }
+        assertEquals(Instant.ofEpochSecond(exp), row.expiresAt)
+        assertTrue(row.note!!.startsWith("4,20 $ scadono il "))
+        assertEquals(1, expiryAlerts(Parsers.perplexity(json, now52), now52, true, emptySet()).first.size)
+    }
 }

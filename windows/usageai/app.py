@@ -166,6 +166,7 @@ class UsageApp:
         fresh = statusline.merge_into_app(self, fresh, now)   # mod. 9
         self.last_check = now
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
+        alerts = alerts + saldi.avvisi(self, now)   # mod. 52
         storage.save_state(self.state, self.caches)
         self.deliver(alerts, now)   # mod. 5, 38
         return alerts

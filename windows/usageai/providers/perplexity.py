@@ -85,7 +85,8 @@ def parse(data: dict, now: datetime | None = None) -> list[Window]:
         amount = sum(a for e, a in expiring if e == exp)
         when = from_epoch(exp)
         out.append(Window("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, None, None,
-                          note=f"{amount / 100:.2f} $ scadono il {when.astimezone():%d/%m}".replace(".", ",")))
+                          note=f"{amount / 100:.2f} $ scadono il {when.astimezone():%d/%m}".replace(".", ","),
+                          expires_at=when))   # mod. 52: per l'avviso 3 giorni prima
     return out
 
 

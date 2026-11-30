@@ -1,5 +1,8 @@
 package io.github.lorenzomp7.usageai
 
+import java.time.Duration
+import java.time.Instant
+
 /**
  * Saldi prepagati (mod. 14) e crediti in scadenza (mod. 52): logica pura, senza Android.
  * È la stessa dell'app Windows: windows/usageai/saldi.py.
@@ -14,3 +17,48 @@ fun moneyText(v: Double, currency: String): String {
 
 /** Saldo sotto la soglia (nella valuta del saldo): la riga diventa arancione (Android) o ha «⚠» (Windows). */
 fun isLowBalance(w: UsageWindow, threshold: Double): Boolean = w.amount != null && w.amount < threshold
+
+/** Tempo che manca a [target]: «tra 2 g 5 h», «tra 5 h 10 min», «tra 10 min» (minuti per difetto). */
+fun inText(target: Instant, now: Instant): String {
+    val minutes: Long = maxOf(0L, Duration.between(now, target).toMinutes())
+    val d: Long = minutes / 1440
+    val h: Long = minutes % 1440 / 60
+    val m: Long = minutes % 60
+    return when {
+        d > 0 -> if (h > 0) "tra $d g $h h" else "tra $d g"
+        h > 0 -> if (m > 0) "tra $h h $m min" else "tra $h h"
+        else -> "tra $m min"
+    }
+}
+
+/** Mod. 52: l'avviso dei crediti in scadenza arriva quando mancano al massimo 72 ore (3 giorni). */
+const val EXPIRY_ALERT_HOURS = 72L
+
+/**
+ * Avviso per una riga informativa con una scadenza ([UsageWindow.expiresAt], oggi i crediti di Perplexity):
+ * scadenza nel futuro e a [EXPIRY_ALERT_HOURS] ore o meno, non ancora avvisata. La chiave dell'avviso è
+ * «<chiave della riga>:<scadenza in secondi>», la stessa che finisce nell'insieme [notified].
+ */
+fun expiryAlert(w: UsageWindow, now: Instant, notified: Set<String>): Alert? {
+    val exp: Instant = w.expiresAt ?: return null
+    if (!w.isInfo || !exp.isAfter(now) || exp.isAfter(now.plus(Duration.ofHours(EXPIRY_ALERT_HOURS)))) return null
+    val key = "${w.key}:${exp.epochSecond}"
+    if (key in notified) return null
+    val name: String = PROVIDER_NAMES[w.provider] ?: w.provider
+    return Alert(key, "$name: ${w.label.replaceFirstChar { it.lowercase() }}",
+        "${w.note} (${inText(exp, now)}). Usali prima che scadano.")
+}
+
+/**
+ * Avvisi dei crediti in scadenza di un controllo e nuovo insieme delle chiavi già avvisate. Le chiavi con la
+ * scadenza passata escono dall'insieme anche con l'avviso spento; spento = nessun avviso.
+ */
+fun expiryAlerts(windows: List<UsageWindow>, now: Instant, enabled: Boolean, notified: Set<String>): Pair<List<Alert>, Set<String>> {
+    val kept: Set<String> = notified.filter { k ->
+        val exp: Long? = k.substringAfterLast(':').toLongOrNull()
+        exp != null && exp > now.epochSecond
+    }.toSet()
+    if (!enabled) return emptyList<Alert>() to kept
+    val alerts: List<Alert> = windows.mapNotNull { expiryAlert(it, now, kept) }.distinctBy { it.key }
+    return alerts to (kept + alerts.map { it.key })
+}

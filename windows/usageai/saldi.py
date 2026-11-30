@@ -4,7 +4,9 @@
 """
 from __future__ import annotations
 
-from .core import Window
+from datetime import datetime, timedelta
+
+from .core import PROVIDER_NAMES, Alert, Window
 
 
 def money_text(v: float, currency: str) -> str:
@@ -17,3 +19,63 @@ def money_text(v: float, currency: str) -> str:
 def is_low_balance(w: Window, threshold: float) -> bool:
     """Saldo sotto la soglia (nella valuta del saldo): nel menu la riga ha «⚠»."""
     return w.amount is not None and w.amount < threshold
+
+
+def in_text(target: datetime, now: datetime) -> str:
+    """Tempo che manca a target: «tra 2 g 5 h», «tra 5 h 10 min», «tra 10 min» (minuti per difetto)."""
+    minutes = max(0, int((target - now).total_seconds() // 60))
+    d, h, m = minutes // 1440, minutes % 1440 // 60, minutes % 60
+    if d > 0:
+        return f"tra {d} g {h} h" if h > 0 else f"tra {d} g"
+    if h > 0:
+        return f"tra {h} h {m} min" if m > 0 else f"tra {h} h"
+    return f"tra {m} min"
+
+
+# Mod. 52: l'avviso dei crediti in scadenza arriva quando mancano al massimo 72 ore (3 giorni).
+EXPIRY_ALERT_HOURS = 72
+
+
+def expiry_alert(w: Window, now: datetime, notified: set[str]) -> Alert | None:
+    """Avviso per una riga informativa con una scadenza (oggi i crediti di Perplexity): scadenza nel futuro
+    e a EXPIRY_ALERT_HOURS ore o meno, non ancora avvisata. Chiave: «<chiave della riga>:<scadenza in secondi>»."""
+    exp = w.expires_at
+    if exp is None or not w.is_info or exp <= now or exp > now + timedelta(hours=EXPIRY_ALERT_HOURS):
+        return None
+    key = f"{w.key}:{int(exp.timestamp())}"
+    if key in notified:
+        return None
+    name = PROVIDER_NAMES.get(w.provider, w.provider)
+    label = w.label[:1].lower() + w.label[1:]
+    return Alert(key=key, title=f"{name}: {label}", text=f"{w.note} ({in_text(exp, now)}). Usali prima che scadano.")
+
+
+def expiry_alerts(windows: list[Window], now: datetime, enabled: bool,
+                  notified: set[str]) -> tuple[list[Alert], set[str]]:
+    """Avvisi di un controllo e nuovo insieme delle chiavi già avvisate. Le chiavi con la scadenza passata
+    escono dall'insieme anche con l'avviso spento; spento = nessun avviso."""
+    def still_valid(k: str) -> bool:
+        tail = k.rsplit(":", 1)[-1]
+        return tail.isdigit() and int(tail) > now.timestamp()
+    kept = {k for k in notified if isinstance(k, str) and still_valid(k)}
+    if not enabled:
+        return [], kept
+    alerts: list[Alert] = []
+    for w in windows:
+        a = expiry_alert(w, now, kept)
+        if a is not None and all(x.key != a.key for x in alerts):
+            alerts.append(a)
+    return alerts, kept | {a.key for a in alerts}
+
+
+def avvisi(app, now: datetime) -> list[Alert]:
+    """Avvisi dei crediti in scadenza per l'app Windows. Le chiavi già avvisate stanno nella cache di
+    Perplexity (state.json), che l'app salva subito dopo."""
+    cache = app.caches.setdefault("perplexity", {})
+    saved = cache.get("expiry_notified")
+    notified = {k for k in saved if isinstance(k, str)} if isinstance(saved, list) else set()
+    windows = [w for ws in app.windows.values() for w in ws]
+    alerts, new = expiry_alerts(windows, now, app.settings.expiry_alerts_enabled, notified)
+    if new or "expiry_notified" in cache:
+        cache["expiry_notified"] = sorted(new)
+    return alerts

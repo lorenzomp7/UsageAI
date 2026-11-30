@@ -61,10 +61,11 @@ cookie, email e identificativi in `%APPDATA%\UsageAI\registrazioni` (una al gior
 Servono a leggere i campi non documentati (previsione di Claude, ricerche di Perplexity…) su dati veri. Niente esce
 dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salvate») e si spegne in Impostazioni.
 
-## Riquadro rapido e widget ad anello (solo Android)
+## Riquadro e widget (solo Android)
 
 - **Riquadro nelle Impostazioni rapide**: apri le Impostazioni rapide → matita (Modifica) → trascina «UsageAI» fra i riquadri attivi. Mostra la % della finestra più critica fra i servizi attivi e il nome del servizio, ad esempio «72% · Claude». Un tocco avvia un controllo e il valore si aggiorna in pochi secondi (senza connessione mostra «In attesa di rete»); la pressione lunga apre l'app. Il riquadro è acceso se una finestra ha raggiunto la sua soglia più bassa (sessioni brevi o periodi lunghi, se quelle soglie sono attive).
 - **Widget «UsageAI · servizio» (2×2)**: quando lo aggiungi nella Home scegli il servizio (fra quelli configurati e accesi) e la finestra, oppure «la più critica». Mostra il servizio, la finestra, un anello colorato con la % al centro (verde sotto il 60%, arancione fino all'85%, poi rosso) e il reset sotto; un tocco aggiorna. Per cambiare servizio o finestra: pressione lunga sul widget → Modifica. Puoi aggiungerne più di uno, ad esempio uno per Claude e uno per Codex. Se il servizio viene spento o la credenziale tolta, il widget lo dice e un tocco riapre la scelta.
+  - **«Il più critico fra tutti i servizi»** è la prima voce della scelta: il widget mostra sempre la finestra più critica, di qualunque servizio, e cambia servizio da solo quando un altro supera il primo. Sotto l'anello ci sono il servizio e il reset, ad esempio «Claude» e «reset tra 3h20».
 
 ## Scaricare le app
 

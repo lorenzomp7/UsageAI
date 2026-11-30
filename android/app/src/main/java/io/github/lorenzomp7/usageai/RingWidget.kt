@@ -17,8 +17,8 @@ import java.time.Instant
 import kotlin.math.roundToInt
 
 /**
- * Widget 2×2 «UsageAI · servizio» (mod. 23): un solo servizio con anello percentuale.
- * Il servizio e la finestra si scelgono in RingWidgetConfigActivity; un tocco aggiorna.
+ * Widget 2×2 «UsageAI · servizio» (mod. 23): un solo servizio con anello percentuale, oppure
+ * il più critico fra tutti i servizi (mod. 63). Si sceglie in RingWidgetConfigActivity; un tocco aggiorna.
  */
 class RingWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -64,6 +64,12 @@ class RingWidget : AppWidgetProvider() {
                 return
             }
 
+            if (provider == RING_ANY) {
+                // mod. 63: niente controlli su credenziale e servizio acceso, lastWindows ha solo i servizi attivi.
+                renderAny(context, manager, views, id, side)
+                return
+            }
+
             val store = Store(context)
             val name = PROVIDER_NAMES[provider] ?: provider
             if (!store.hasCredential(provider)) {
@@ -92,6 +98,31 @@ class RingWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.ring_sub, ringSub(w, now))
                 views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, w.utilization, pct))
                 views.setContentDescription(R.id.ring_image, "$service, ${w.label}: $pct")
+            }
+            views.setOnClickPendingIntent(R.id.ring_root, refreshIntent(context, id))
+            manager.updateAppWidget(id, views)
+        }
+
+        /** Modalità «il più critico fra tutti i servizi» (mod. 63): il servizio mostrato cambia da solo. */
+        private fun renderAny(context: Context, manager: AppWidgetManager, views: RemoteViews, id: Int, side: Int) {
+            val store = Store(context)
+            val now = Instant.now()
+            val w = ringPickAny(store.lastWindows, now)
+            // «⚠» come per il servizio singolo: l'ultimo controllo di quel servizio non è andato a buon fine.
+            val title = if (w != null && w.provider in store.errors) "⚠ Il più critico" else "Il più critico"
+            views.setTextViewText(R.id.ring_label, title)
+            if (w == null) {
+                views.setTextViewText(R.id.ring_window, "")
+                views.setTextViewText(R.id.ring_sub, RingTexts.TAP_REFRESH)
+                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0, "–"))
+                views.setContentDescription(R.id.ring_image, "Il più critico: nessun dato")
+            } else {
+                val pct = pctLabel(w.utilization)
+                val name = PROVIDER_NAMES[w.provider] ?: w.provider
+                views.setTextViewText(R.id.ring_window, w.label)
+                views.setTextViewText(R.id.ring_sub, ringSubAny(w, now))
+                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, w.utilization, pct))
+                views.setContentDescription(R.id.ring_image, "Il più critico: $name, ${w.label}: $pct")
             }
             views.setOnClickPendingIntent(R.id.ring_root, refreshIntent(context, id))
             manager.updateAppWidget(id, views)
@@ -174,7 +205,7 @@ object RingConfig {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** Servizio scelto, o null se il widget non è ancora configurato. */
+    /** Servizio scelto ([RING_ANY] = il più critico fra tutti), o null se il widget non è ancora configurato. */
     fun provider(context: Context, id: Int): String? = prefs(context).getString("ring_${id}_provider", null)
 
     /** Chiave della finestra scelta; vuota = la più critica. */

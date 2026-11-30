@@ -121,3 +121,22 @@ fun ringColor(util: Double): Int = when {
 
 /** Ampiezza dell'arco in gradi: 360 × utilizzo/100, fra 0 e 360. */
 fun ringSweep(util: Double): Float = (360.0 * (util / 100.0).coerceIn(0.0, 1.0)).toFloat()
+
+// ---------- mod. 63: widget 2×2 «il più critico fra tutti i servizi» ----------
+
+/** Valore di RingConfig.provider per «il più critico fra tutti i servizi» (mod. 63). */
+const val RING_ANY = "*"
+
+/** Finestra del 2×2 in modalità «il più critico»: la più critica fra tutti i servizi (Critical.kt), o null. */
+fun ringPickAny(windows: List<UsageWindow>, now: Instant): UsageWindow? = mostCritical(windows, now)
+
+/**
+ * Riga sotto l'anello in modalità «il più critico»: il servizio e quando arriva il reset, perché la finestra
+ * può cambiare servizio da un controllo all'altro. Es. «Claude\nreset tra 3h20», «Claude · esaurita\nven 09:00».
+ */
+fun ringSubAny(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+    val name = PROVIDER_NAMES[w.provider] ?: w.provider
+    val reason = criticalReason(w, now)
+    return if (reason != null) "$name · ${shortReason(reason)}\n${compactWhen(w.resetsAt, now, zone) ?: ""}".trim()
+    else "$name\n${compactReset(w.resetsAt, now, zone)}"
+}

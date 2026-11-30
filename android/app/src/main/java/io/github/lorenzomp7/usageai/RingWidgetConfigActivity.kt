@@ -16,14 +16,17 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Scelta del servizio e della finestra per un widget ad anello (mod. 23).
+ * Scelta del servizio e della finestra per un widget ad anello (mod. 23), oppure «il più critico
+ * fra tutti i servizi» (mod. 63).
  * Si apre quando il widget viene aggiunto (APPWIDGET_CONFIGURE) e con pressione lunga → Modifica.
  */
 class RingWidgetConfigActivity : Activity() {
     private var widgetId = AppWidgetManager.INVALID_APPWIDGET_ID
     private lateinit var store: Store
     private lateinit var windowGroup: RadioGroup
-    /** id del RadioButton → id del servizio / chiave della finestra ("" = la più critica). */
+    private lateinit var windowTitle: TextView
+    private lateinit var anyNote: TextView
+    /** id del RadioButton → id del servizio (RING_ANY = il più critico fra tutti) / chiave della finestra ("" = la più critica). */
     private val serviceIds = mutableMapOf<Int, String>()
     private val windowKeys = mutableMapOf<Int, String>()
     private var chosenService: String? = null
@@ -105,31 +108,37 @@ class RingWidgetConfigActivity : Activity() {
         }
 
         // Scelta iniziale: quella in corso prima di una rotazione, poi quella salvata, poi il primo servizio.
+        // La prima voce (mod. 63) è «il più critico fra tutti i servizi».
         val restoredService = saved?.getString(STATE_SERVICE)
-        val initial = services.firstOrNull { it.id == restoredService }
-            ?: services.firstOrNull { it.id == savedService }
-            ?: services.first()
+        val choices = listOf(RING_ANY to "Il più critico fra tutti i servizi") + services.map { it.id to it.name }
+        val initial = choices.firstOrNull { it.first == restoredService }?.first
+            ?: choices.firstOrNull { it.first == savedService }?.first
+            ?: services.first().id
         val initialWindow = when {
-            restoredService == initial.id -> saved?.getString(STATE_WINDOW) ?: ""
-            savedService == initial.id -> RingConfig.window(this, widgetId)
+            restoredService == initial -> saved?.getString(STATE_WINDOW) ?: ""
+            savedService == initial -> RingConfig.window(this, widgetId)
             else -> ""
         }
 
         col.addView(section("Scegli il servizio"))
         val serviceGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
-        for (s in services) {
-            val rb = radio(s.name)
-            serviceIds[rb.id] = s.id
+        for ((sid, label) in choices) {
+            val rb = radio(label)
+            serviceIds[rb.id] = sid
             serviceGroup.addView(rb)
-            if (s.id == initial.id) rb.isChecked = true
+            if (sid == initial) rb.isChecked = true
         }
         col.addView(serviceGroup)
 
-        col.addView(section("Quale finestra"))
+        windowTitle = section("Quale finestra")
+        col.addView(windowTitle)
+        anyNote = text("Mostra sempre la finestra più critica, di qualunque servizio.", 13f, dim = 0.8f)
+            .apply { setPadding(0, dp(12), 0, 0) }
+        col.addView(anyNote)
         windowGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         col.addView(windowGroup)
-        chosenService = initial.id
-        fillWindows(initial.id, initialWindow)
+        chosenService = initial
+        fillWindows(initial, initialWindow)
 
         serviceGroup.setOnCheckedChangeListener { _, checkedId ->
             val sid = serviceIds[checkedId] ?: return@setOnCheckedChangeListener
@@ -156,6 +165,15 @@ class RingWidgetConfigActivity : Activity() {
     private fun fillWindows(provider: String, selectedKey: String) {
         windowGroup.removeAllViews()
         windowKeys.clear()
+        // «Il più critico» (mod. 63): niente scelta della finestra, solo la nota.
+        val any = provider == RING_ANY
+        windowTitle.visibility = if (any) View.GONE else View.VISIBLE
+        windowGroup.visibility = if (any) View.GONE else View.VISIBLE
+        anyNote.visibility = if (any) View.VISIBLE else View.GONE
+        if (any) {
+            chosenWindow = ""
+            return
+        }
         val options = mutableListOf("" to "La più critica (consigliato)")
         store.lastWindows.filter { it.provider == provider && !it.isInfo }.forEach { w ->
             options += w.key to "${w.label} (${pctLabel(w.utilization)})"

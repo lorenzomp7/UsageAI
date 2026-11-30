@@ -60,6 +60,11 @@ def load_settings() -> Settings:
             setattr(s, name, raw[name])
     if raw.get("icon_style") in ("numero", "barrette"):   # mod. 31
         s.icon_style = raw["icon_style"]
+    if isinstance(raw.get("cost_enabled"), bool):   # mod. 12
+        s.cost_enabled = raw["cost_enabled"]
+    eur = raw.get("eur_per_usd")
+    if isinstance(eur, (int, float)) and not isinstance(eur, bool) and math.isfinite(eur) and 0.5 <= eur <= 2:
+        s.eur_per_usd = float(eur)
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})

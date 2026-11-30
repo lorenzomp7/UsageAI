@@ -51,6 +51,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
 | Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
+| Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
 
 Come funzionano:
 
@@ -167,6 +168,34 @@ Ogni controllo aggiunge le percentuali lette a un file locale, così si vede com
   diagonale tratteggiata del ritmo costante (con i giorni di uso, il fine settimana resta piatto), la linea di
   «adesso» e le date di inizio e fine. Dopo un reset il periodo nuovo parte vuoto. Per le finestre senza reset o
   durata (es. crediti) si vedono gli ultimi 30 giorni.
+
+## Costo stimato (solo Windows)
+
+Quanto costerebbe alle tariffe delle API l'uso che fai di Claude Code e di Codex con l'abbonamento. **È solo una
+stima: il costo reale è l'abbonamento.** Nel menu: «Oggi ≈ 4,20 € in API · settimana ≈ 18 €» (settimana = ultimi
+7 giorni, oggi compreso); «Costo stimato…» apre la tabella dei 30 giorni (Claude Code, Codex, totale), i modelli
+degli ultimi 7 giorni e i modelli senza prezzo.
+
+- **Cartelle lette**: Claude Code `%CLAUDE_CONFIG_DIR%\projects` (se impostata), `~/.config/claude/projects` e
+  `~/.claude/projects`; Codex `%CODEX_HOME%` (o `~/.codex`), dentro `sessions/` e `archived_sessions/`. Solo i file
+  `*.jsonl`, in sola lettura.
+- **Cosa si legge**: delle righe dei log solo i contatori dei token (ingresso, cache, uscita), il modello e l'ora.
+  **Non si leggono** il testo delle conversazioni, le credenziali, i token o le impostazioni delle CLI, e **niente
+  esce dal PC**. In `%APPDATA%\UsageAI\costi.json` restano i totali per file, giorno e modello (60 giorni) e fin
+  dove ogni file è stato letto: si leggono solo le righe nuove, al massimo 50 MB per passata.
+- **Regole** (da CodexBar e Token View): per Claude le righe ripetute della stessa risposta contano una volta
+  (l'ultima), le richieste incomplete e il modello `<synthetic>` no; per Codex si contano le differenze del totale
+  di ogni sessione, la parte in cache al suo prezzo, e oltre 272K token in ingresso l'ingresso costa il doppio e
+  l'uscita 1,5 volte. I file cancellati da Claude Code restano contati.
+- **Prezzi**: listini ufficiali di Anthropic e OpenAI copiati il 30/11/2026 (`windows/usageai/prezzi.py`, con le
+  fonti). Un modello senza prezzo compare come «prezzo mancante» con i suoi token e non viene mai contato come 0.
+  Limiti: niente prezzo del lungo contesto per Claude (Haiku 5.5 sopra i 100K token costa di più) e le scritture
+  in cache a 1 ora contate come quelle a 5 minuti.
+- **Cambio**: 1 $ = 0,92 € di default, un'approssimazione da cambiare nelle Impostazioni (da 0,5 a 2).
+- **Da confermare**: i nomi dei campi dei log non sono documentati; sono quelli descritti da CodexBar
+  (`message.usage`, `message.model`, `token_count`, `turn_context`…) e i test usano righe costruite. Se con log
+  veri i totali restano a 0, mandami una riga di log di Claude Code e una di Codex ripulite dal testo.
+- Si spegne con «Costo stimato dai log di Claude Code e Codex» nelle Impostazioni: da spento non legge nulla.
 
 ## Registro diagnostico
 

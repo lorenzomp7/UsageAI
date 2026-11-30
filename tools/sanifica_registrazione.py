@@ -58,7 +58,9 @@ def richiesta(entry: dict) -> dict:
     nomi: list[str] = []
     cookie: list[str] = []
     for h in req.get("headers") or []:
-        nome = str((h or {}).get("name") or "").strip()
+        if not isinstance(h, dict):   # voce rovinata (stringa, numero, null): si salta
+            continue
+        nome = str(h.get("name") or "").strip()
         if nome and nome.lower() not in (n.lower() for n in nomi):
             nomi.append(nome)
         if nome.lower() == "cookie":
@@ -67,7 +69,9 @@ def richiesta(entry: dict) -> dict:
                 if c and c not in cookie:
                     cookie.append(c)
     for c in req.get("cookies") or []:
-        nome = str((c or {}).get("name") or "").strip()
+        if not isinstance(c, dict):
+            continue
+        nome = str(c.get("name") or "").strip()
         if nome and nome not in cookie:
             cookie.append(nome)
     if nomi:

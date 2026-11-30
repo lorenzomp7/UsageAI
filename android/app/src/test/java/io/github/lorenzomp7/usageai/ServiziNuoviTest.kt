@@ -92,6 +92,29 @@ class ServiziNuoviTest {
         assertNull(ws[1].length)
     }
 
+    @Test fun zaiBadNumberUnitOrResetAreIgnored() {
+        // number solo intero da 1 a 1.000.000, unit solo intero, nextResetTime solo prima dell'anno 3000:
+        // altrimenti durata o reset ignoti, mai un'eccezione (ArithmeticException). Stessi casi di Windows.
+        fun one(fields: String): UsageWindow =
+            Parsers.zai("""{"data":{"limits":[{"type":"TOKENS_LIMIT","percentage":30,$fields}]}}""", Instant.EPOCH).single()
+        assertEquals(Duration.ofHours(1_000_000), one(""""unit":3,"number":1000000""").length)
+        for (bad in listOf("0", "-1", "1000001", "1000000000000000000", "1e300", "1" + "0".repeat(400), "2.5", "\"2.5\"", "true")) {
+            val w = one(""""unit":3,"number":$bad""")
+            assertNull(bad, w.length); assertEquals(bad, "zai:limit:0", w.key)
+        }
+        for (bad in listOf("3.5", "\"3.5\"", "1" + "0".repeat(30), "true")) assertNull(bad, one(""""unit":$bad,"number":5""").length)
+        assertEquals(Duration.ofHours(5), one(""""unit":3.0,"number":"5"""").length)   // interi scritti come 3.0 o "5"
+        val year3000 = 32_503_680_000_000L
+        assertEquals(Instant.parse("3000-01-01T00:00:00Z"), one(""""unit":6,"number":1,"nextResetTime":$year3000""").resetsAt)
+        for (bad in listOf("${year3000 + 1}", "100000000000000000000", "1e300", "1" + "0".repeat(400))) {
+            assertNull(bad, one(""""unit":6,"number":1,"nextResetTime":$bad""").resetsAt)
+        }
+        // segnaposto del mese MCP solo con interi
+        val ws = Parsers.zai("""{"data":{"limits":[{"type":"TIME_LIMIT","unit":5.5,"number":1,"percentage":1},
+            {"type":"TOKENS_LIMIT","unit":3,"number":5,"percentage":1}]}}""", Instant.EPOCH)
+        assertNull(ws.last().length)
+    }
+
     @Test fun zaiEmptyOrRefusedIsAnError() {
         val e = assertThrows<ApiException> { Parsers.zai("""{"success":true,"data":{"limits":[]}}""", Instant.EPOCH) }
         assertEquals("z.ai non riporta limiti per questa chiave (serve il GLM Coding Plan).", e.message)

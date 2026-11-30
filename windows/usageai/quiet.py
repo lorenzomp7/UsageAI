@@ -53,7 +53,8 @@ def route(alerts: list, queue: list[dict], now: datetime, settings, tz=None, win
     Nelle ore di silenzio passano solo gli avvisi critici; gli altri vanno in coda (stessa chiave:
     vince l'ultimo). Fuori dal silenzio passano tutti e la coda si svuota nel terzo elemento,
     da cui nasce il riassunto. Ogni elemento della coda è {"key", "title", "text", "at" (secondi),
-    "window", "resets_at"}: la finestra dell'avviso e il suo reset, presi da windows (None se non c'è).
+    "window", "resets_at", "expires_at"}: la finestra dell'avviso, il suo reset e la scadenza dei crediti
+    (mod. 52), presi da windows (None se non c'è).
     """
     kept = _fresh(queue, now)
     if not (settings.quiet_enabled and is_quiet(now, settings.quiet_start, settings.quiet_end, tz)):
@@ -66,17 +67,20 @@ def route(alerts: list, queue: list[dict], now: datetime, settings, tz=None, win
         nxt = [e for e in nxt if e["key"] != a.key]
         nxt.append({"key": a.key, "title": a.title, "text": a.text, "at": now.timestamp(),
                     "window": w.key if w is not None else None,
-                    "resets_at": w.resets_at.isoformat() if w is not None and w.resets_at else None})
+                    "resets_at": w.resets_at.isoformat() if w is not None and w.resets_at else None,
+                    "expires_at": w.expires_at.isoformat() if w is not None and w.expires_at else None})
     return [a for a in alerts if a.critical], nxt, []
 
 
 def drop_stale(items: list[dict], now: datetime) -> list[dict]:
     """Gli avvisi usciti dalla coda che valgono ancora: si scartano quelli il cui reset è già passato
-    (la finestra è cambiata, l'avviso non è più vero). Su Windows non c'è «Silenzia fino al reset»."""
+    (la finestra è cambiata, l'avviso non è più vero) e i crediti in scadenza già scaduti (mod. 52).
+    Su Windows non c'è «Silenzia fino al reset»."""
     out = []
     for e in items:
         reset = parse_datetime(e.get("resets_at"))
-        if reset is None or reset > now:
+        expires = parse_datetime(e.get("expires_at"))
+        if (reset is None or reset > now) and (expires is None or expires > now):
             out.append(e)
     return out
 
@@ -112,8 +116,9 @@ def load_queue(folder: Path) -> list[dict]:
         text = e.get("text") if isinstance(e.get("text"), str) else ""
         window = e.get("window") if isinstance(e.get("window"), str) else None
         resets_at = e.get("resets_at") if isinstance(e.get("resets_at"), str) else None
+        expires_at = e.get("expires_at") if isinstance(e.get("expires_at"), str) else None
         out.append({"key": key, "title": title, "text": text, "at": float(at), "window": window,
-                    "resets_at": resets_at})
+                    "resets_at": resets_at, "expires_at": expires_at})
     return out
 
 

@@ -68,12 +68,22 @@ def expiry_alerts(windows: list[Window], now: datetime, enabled: bool,
     return alerts, kept | {a.key for a in alerts}
 
 
+# Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio): le chiavi già avvisate sopravvivono al
+# cambio della credenziale di Perplexity, che svuota solo caches["perplexity"] (come SaldiPrefs su Android).
+SALDI_CACHE = "saldi"
+
+
 def avvisi(app, now: datetime) -> list[Alert]:
-    """Avvisi dei crediti in scadenza per l'app Windows. Le chiavi già avvisate stanno nella cache di
-    Perplexity (state.json), che l'app salva subito dopo."""
-    cache = app.caches.setdefault("perplexity", {})
+    """Avvisi dei crediti in scadenza per l'app Windows. Le chiavi già avvisate stanno in caches["saldi"]
+    (state.json), che l'app salva subito dopo; quelle salvate da versioni precedenti nella cache di Perplexity
+    si spostano lì."""
+    cache = app.caches.setdefault(SALDI_CACHE, {})
     saved = cache.get("expiry_notified")
     notified = {k for k in saved if isinstance(k, str)} if isinstance(saved, list) else set()
+    old = app.caches.get("perplexity")
+    if isinstance(old, dict) and "expiry_notified" in old:   # versione precedente: chiavi nella cache di Perplexity
+        legacy = old.pop("expiry_notified")
+        notified |= {k for k in legacy if isinstance(k, str)} if isinstance(legacy, list) else set()
     windows = [w for ws in app.windows.values() for w in ws]
     alerts, new = expiry_alerts(windows, now, app.settings.expiry_alerts_enabled, notified)
     if new or "expiry_notified" in cache:

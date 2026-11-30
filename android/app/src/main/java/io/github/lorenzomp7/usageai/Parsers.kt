@@ -739,6 +739,11 @@ object Parsers {
     // ---------------- z.ai (mod. 13) ----------------
 
     private const val ZAI_PATH = "/api/monitor/usage/quota/limit"
+    private const val ZAI_MAX_NUMBER = 1_000_000L            // number oltre questo: durata ignota (niente overflow)
+    private const val ZAI_MAX_RESET_MS = 32_503_680_000_000.0   // 3000-01-01T00:00:00Z: oltre, non è un'ora vera
+
+    /** Un numero intero (anche 5.0 o "5"), altrimenti null: unit e number di z.ai valgono solo se interi. */
+    private fun JsonElement?.integer(): Long? = num()?.takeIf { it == Math.floor(it) && Math.abs(it) < 1e18 }?.toLong()
 
     /** (url completo, chiave). «cn:» davanti alla chiave: piattaforma cinese open.bigmodel.cn, stesso percorso. */
     fun zaiTarget(credential: String): Pair<String, String> {
@@ -753,8 +758,10 @@ object Parsers {
      * - TOKENS_LIMIT e CREDIT_LIMIT sono le finestre del Coding Plan, TIME_LIMIT gli strumenti MCP;
      * - con «usage» > 0 la % viene da currentValue/remaining, altrimenti da «percentage»;
      * - durata = number × unità (1 giorno, 3 ora, 5 minuto, 6 settimana); unità ignota → durata ignota;
+     *   unit e number valgono solo se interi (come CodexBar), number solo da 1 a 1.000.000;
      *   TIME_LIMIT con unità 5 e number 1 è il segnaposto del mese degli strumenti MCP (30 giorni, come CodexBar);
-     * - nextResetTime in millisecondi; il reset della finestra di 5 ore oltre 5 h e 1 min da [now] si scarta.
+     * - nextResetTime in millisecondi, solo prima dell'anno 3000 (oltre: reset ignoto); il reset della finestra
+     *   di 5 ore oltre 5 h e 1 min da [now] si scarta.
      * L'indirizzo non è documentato da z.ai: è quello che usa CodexBar.
      */
     fun zai(json: String, now: Instant = Instant.now()): List<UsageWindow> {
@@ -765,7 +772,7 @@ object Parsers {
             throw ApiException(noPlan + (msg?.let { " Messaggio di z.ai: «$it»." } ?: ""))
         }
         val limits = root["data"].obj()?.get("limits") as? JsonArray ?: throw ApiException("Risposta di z.ai cambiata.")
-        val minutesPerUnit = mapOf(1 to 1440L, 3 to 60L, 5 to 1L, 6 to 10080L)
+        val minutesPerUnit = mapOf(1L to 1440L, 3L to 60L, 5L to 1L, 6L to 10080L)
         val five = Duration.ofHours(5)
         data class Lim(val idx: Int, val mcp: Boolean, val pct: Double, val length: Duration?, val reset: Instant?)
         val found = limits.mapIndexedNotNull { idx, e ->
@@ -782,15 +789,16 @@ object Parsers {
                 if (used != null) pct = used.coerceIn(0.0, usage) / usage * 100
             }
             if (pct == null) return@mapIndexedNotNull null
-            val unit = o["unit"].num()?.toInt()
-            val number = o["number"].num()?.toLong()
+            val unit = o["unit"].integer()
+            val number = o["number"].integer()
             val length = when {
-                mcp && unit == 5 && number == 1L -> Duration.ofDays(30)
-                number != null && number > 0 && unit != null && unit in minutesPerUnit ->
+                mcp && unit == 5L && number == 1L -> Duration.ofDays(30)
+                number != null && number in 1..ZAI_MAX_NUMBER && unit != null && unit in minutesPerUnit ->
                     Duration.ofMinutes(number * minutesPerUnit.getValue(unit))
                 else -> null
             }
-            var reset = o["nextResetTime"].num()?.takeIf { it > 0 }?.let { Instant.ofEpochMilli(it.toLong()) }
+            var reset = o["nextResetTime"].num()?.takeIf { it > 0 && it <= ZAI_MAX_RESET_MS }
+                ?.let { Instant.ofEpochMilli(it.toLong()) }
             if (!mcp && length == five && reset != null && reset.isAfter(now.plus(five).plusSeconds(60))) reset = null
             Lim(idx, mcp, pct.coerceIn(0.0, 100.0), length, reset)
         }

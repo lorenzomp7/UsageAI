@@ -9,8 +9,10 @@ senza codice copiato:
 - TOKENS_LIMIT e CREDIT_LIMIT sono le finestre del Coding Plan, TIME_LIMIT gli strumenti MCP;
 - con «usage» > 0 la % viene da currentValue/remaining, altrimenti da «percentage»;
 - durata = number × unità (1 giorno, 3 ora, 5 minuto, 6 settimana); unità ignota → durata ignota;
+  unit e number valgono solo se interi (come CodexBar), number solo da 1 a 1.000.000;
   TIME_LIMIT con unità 5 e number 1 è il segnaposto del mese degli strumenti MCP (30 giorni, come CodexBar);
-- nextResetTime in millisecondi; il reset della finestra di 5 ore oltre 5 h e 1 min da adesso si scarta.
+- nextResetTime in millisecondi, solo prima dell'anno 3000 (oltre: reset ignoto); il reset della finestra di
+  5 ore oltre 5 h e 1 min da adesso si scarta.
 Come Parsers.zai in Android.
 """
 from __future__ import annotations
@@ -25,6 +27,14 @@ MINUTES_PER_UNIT = {1: 1440, 3: 60, 5: 1, 6: 10080}
 TYPES = ("TOKENS_LIMIT", "CREDIT_LIMIT", "TIME_LIMIT")
 NO_PLAN = "z.ai non riporta limiti per questa chiave (serve il GLM Coding Plan)."
 FIVE_HOURS = timedelta(hours=5)
+MAX_NUMBER = 1_000_000                 # number oltre questo: durata ignota (niente durate assurde né overflow)
+MAX_RESET_MS = 32_503_680_000_000      # 3000-01-01T00:00:00Z: oltre, nextResetTime non è un'ora vera
+
+
+def _integer(value) -> int | None:
+    """Un numero intero (anche 5.0 o "5"), altrimenti None: unit e number valgono solo se interi."""
+    n = number(value)
+    return int(n) if n is not None and n == int(n) else None
 
 
 def target(credential: str) -> tuple[str, str]:
@@ -36,12 +46,12 @@ def target(credential: str) -> tuple[str, str]:
 
 
 def _length(item: dict, mcp: bool) -> timedelta | None:
-    unit, num = number(item.get("unit")), number(item.get("number"))
+    unit, num = _integer(item.get("unit")), _integer(item.get("number"))
     if mcp and unit == 5 and num == 1:
         return timedelta(days=30)
-    if num is None or num <= 0 or unit is None or int(unit) not in MINUTES_PER_UNIT:
+    if num is None or not 1 <= num <= MAX_NUMBER or unit not in MINUTES_PER_UNIT:
         return None
-    return timedelta(minutes=int(num) * MINUTES_PER_UNIT[int(unit)])
+    return timedelta(minutes=num * MINUTES_PER_UNIT[unit])
 
 
 def parse(data, now: datetime | None = None) -> list[Window]:
@@ -74,7 +84,7 @@ def parse(data, now: datetime | None = None) -> list[Window]:
         length = _length(item, mcp)
         reset = None
         ms = number(item.get("nextResetTime"))
-        if ms is not None and ms > 0:
+        if ms is not None and 0 < ms <= MAX_RESET_MS:
             reset = datetime.fromtimestamp(ms / 1000, tz=timezone.utc)
         if not mcp and length == FIVE_HOURS and reset is not None and reset > now + FIVE_HOURS + timedelta(minutes=1):
             reset = None   # un reset di 5 ore non può essere più lontano di 5 ore: niente correzioni di fuso

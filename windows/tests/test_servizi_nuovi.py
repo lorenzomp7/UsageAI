@@ -104,6 +104,30 @@ def test_zai_unknown_unit_goes_last_without_duration():
     assert ws[1].label == "Limite 1" and ws[1].length is None
 
 
+def test_zai_bad_number_unit_or_reset_are_ignored():
+    """number solo intero da 1 a 1.000.000, unit solo intero, nextResetTime solo prima dell'anno 3000:
+    altrimenti durata o reset ignoti, mai un'eccezione (OverflowError, ValueError)."""
+    def one(**fields):
+        item = {"type": "TOKENS_LIMIT", "percentage": 30, **fields}
+        (w,) = zai.parse({"data": {"limits": [item]}}, now=ts(0))
+        return w
+    assert one(unit=3, number=1_000_000).length == timedelta(hours=1_000_000)
+    for bad in (0, -1, 1_000_001, 10**18, 1e300, 10**400, 2.5, "2.5", True):
+        w = one(unit=3, number=bad)
+        assert w.length is None and w.key == "zai:limit:0", bad
+    for bad in (3.5, "3.5", 10**30, True):
+        assert one(unit=bad, number=5).length is None, bad
+    assert one(unit=3.0, number="5").length == timedelta(hours=5)   # interi scritti come 3.0 o "5"
+    year3000 = 32_503_680_000_000
+    assert one(unit=6, number=1, nextResetTime=year3000).resets_at == datetime(3000, 1, 1, tzinfo=timezone.utc)
+    for bad in (year3000 + 1, 10**20, 1e300, 10**400):
+        assert one(unit=6, number=1, nextResetTime=bad).resets_at is None, bad
+    # segnaposto del mese MCP solo con interi
+    data = {"data": {"limits": [{"type": "TIME_LIMIT", "unit": 5.5, "number": 1, "percentage": 1},
+                                {"type": "TOKENS_LIMIT", "unit": 3, "number": 5, "percentage": 1}]}}
+    assert zai.parse(data, now=ts(0))[-1].length is None
+
+
 def test_zai_empty_or_refused_is_an_error():
     with pytest.raises(ApiError, match=r"^z\.ai non riporta limiti per questa chiave \(serve il GLM Coding Plan\)\.$"):
         zai.parse({"success": True, "data": {"limits": []}}, now=ts(0))
@@ -287,12 +311,63 @@ def test_app_notifies_expiring_credits_once(tmp_path, monkeypatch):
     a.check_once()
     a.check_once()
     assert [t for t, _ in tray.notes if "scadenza" in t] == ["Perplexity: crediti in scadenza"]
-    assert a.caches["perplexity"]["expiry_notified"] == [f"perplexity:expiring:{int(row.expires_at.timestamp())}"]
+    assert a.caches["saldi"]["expiry_notified"] == [f"perplexity:expiring:{int(row.expires_at.timestamp())}"]
+    assert "expiry_notified" not in a.caches.get("perplexity", {})
     # dopo un riavvio l'insieme salvato evita il doppione
     b, tray2 = setup(tmp_path, monkeypatch, [FakeProvider("perplexity", "Perplexity", [row])], {"perplexity": "c"})
     b.settings.expiry_alerts_enabled = True
     b.check_once()
     assert not [t for t, _ in tray2.notes if "scadenza" in t]
+
+
+def test_expiry_notified_survives_a_credential_change(tmp_path, monkeypatch):
+    """Un cookie nuovo di Perplexity tra due controlli svuota la cache del servizio, non le chiavi già avvisate:
+    l'avviso dei crediti in scadenza non torna (come SaldiPrefs su Android)."""
+    import sys
+    import types
+    from test_app import FakeProvider, setup
+    now = datetime.now(timezone.utc)
+    row = Window("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, None, None,
+                 note="4,20 $ scadono il 05/12", expires_at=now + timedelta(days=2))
+    a, tray = setup(tmp_path, monkeypatch, [FakeProvider("perplexity", "Perplexity", [row])], {"perplexity": "c"})
+    a.settings.expiry_alerts_enabled = True
+    a.check_once()
+    assert [t for t, _ in tray.notes if "scadenza" in t] == ["Perplexity: crediti in scadenza"]
+    # l'utente incolla un cookie nuovo nelle Impostazioni: on_save vero, con le stesse impostazioni
+    monkeypatch.setattr(storage, "set_credential", lambda pid, value: None)
+    monkeypatch.setattr(storage, "set_autostart", lambda on: None)
+    monkeypatch.setattr(storage, "autostart_enabled", lambda: False)
+    fake_ui = types.ModuleType("usageai.settings_ui")   # niente tkinter: la finestra «salva» subito
+    fake_ui.open_settings = lambda s, providers, configured, auto, autostart, on_save: on_save(
+        s, {"perplexity": "nuovo"}, False)
+    monkeypatch.setitem(sys.modules, "usageai.settings_ui", fake_ui)
+    a.caches["perplexity"]["altro"] = 1
+    a._settings_thread()
+    assert "perplexity" not in a.caches and "saldi" in a.caches
+    a.check_once()
+    assert [t for t, _ in tray.notes if "scadenza" in t] == ["Perplexity: crediti in scadenza"]
+    # anche dopo un riavvio
+    b, tray2 = setup(tmp_path, monkeypatch, [FakeProvider("perplexity", "Perplexity", [row])], {"perplexity": "c"})
+    b.settings.expiry_alerts_enabled = True
+    b.check_once()
+    assert not [t for t, _ in tray2.notes if "scadenza" in t]
+
+
+def test_expiry_notified_moves_out_of_the_perplexity_cache(tmp_path, monkeypatch):
+    """state.json di una versione precedente: le chiavi nella cache di Perplexity passano in caches["saldi"]."""
+    from test_app import FakeProvider, setup
+    now = datetime.now(timezone.utc)
+    row = Window("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, None, None,
+                 note="4,20 $ scadono il 05/12", expires_at=now + timedelta(days=2))
+    key = f"perplexity:expiring:{int(row.expires_at.timestamp())}"
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    storage.save_state({}, {"perplexity": {"expiry_notified": [key, 3], "altro": 1}})
+    a, tray = setup(tmp_path, monkeypatch, [FakeProvider("perplexity", "Perplexity", [row])], {"perplexity": "c"})
+    a.settings.expiry_alerts_enabled = True
+    a.check_once()
+    assert not [t for t, _ in tray.notes if "scadenza" in t]
+    _, caches = storage.load_state()
+    assert caches["saldi"] == {"expiry_notified": [key]} and caches["perplexity"] == {"altro": 1}
 
 
 # ---------------- Grok gRPC-web, parte A (mod. 53) ----------------
@@ -384,6 +459,51 @@ def test_sanitizer_keeps_request_body_and_only_header_names():
     assert "SEGRETO" not in text and "0f3a8c1e" not in text and "application/grpc-web+proto" in text
     import base64
     assert base64.b64decode(data["richiesta_base64"]) == h("00 00000002 08 01")
+
+
+def test_sanitizer_skips_headers_and_cookies_that_are_not_objects():
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import sanifica_registrazione
+    har = _grpc_har()
+    req = har["log"]["entries"][0]["request"]
+    req["headers"] = ["Cookie: sso=x", None, 3, ["a"], {"name": "Cookie", "value": None}] + req["headers"]
+    req["cookies"] = ["sso", None, {"name": "extra"}]
+    ((_, text),) = sanifica_registrazione.estrai(har)
+    data = json.loads(text)
+    assert data["intestazioni_richiesta"] == ["Cookie", "Content-Type", "x-xai-request-id"]
+    assert data["cookie_richiesta"] == ["sso", "sso-rw", "extra"]
+    assert "SEGRETO" not in text
+
+
+def test_fixture_check_looks_inside_base64_fields(tmp_path):
+    """controlla_fixture decodifica i campi «base64», «richiesta_base64» ecc. e cerca lì gli stessi segreti."""
+    import base64
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import controlla_fixture
+    d = tmp_path / "fixtures" / "grok" / "registrate"
+    d.mkdir(parents=True)
+
+    def b64(raw: bytes) -> str:
+        return base64.b64encode(raw).decode("ascii")
+    secret = b"\x00\x00\x00\x00\x30\x0a\x18mario.rossi@gmail.com\x12\x20sk-ant-sid01-AAAAAAAAAAAAAAAA\xff"
+    (d / "x.grpc.json").write_text(json.dumps({
+        "content_type": "application/grpc-web+proto", "base64": b64(h("00 00000002 08 01")),
+        "richiesta_base64": b64(secret), "altro": {"corpo_base64": b64(b"Bearer abcdefghijklmnop")},
+        "rotto_base64": "%%%non base64%%%", "numero_base64": 3}))
+    (d / "ok.grpc.json").write_text(json.dumps({"base64": b64(h("00 00000008 08 96 01 12 03 61 62 63")),
+                                                "richiesta_base64": b64(b"utente@example.com")}))
+    problemi = controlla_fixture.controlla(tmp_path / "fixtures")
+    assert all("x.grpc.json" in p for p in problemi)
+    assert sorted(p.split(": ", 1)[1] for p in problemi) == [
+        "campo altro.corpo_base64 (decodificato): sembra un header Bearer",
+        "campo richiesta_base64 (decodificato): sembra un email",
+        "campo richiesta_base64 (decodificato): sembra un sessionKey di Claude",
+    ]
+    # nel testo del file non c'è niente: senza la decodifica il controllo non vedeva nulla
+    testo = (d / "x.grpc.json").read_text()
+    assert not any(rx.search(testo) for _, rx in controlla_fixture.CONTROLLI)
 
 
 def test_decodifica_grpc_prints_tree(tmp_path, capsys):

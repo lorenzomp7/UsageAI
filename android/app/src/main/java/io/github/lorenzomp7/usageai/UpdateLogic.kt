@@ -76,7 +76,8 @@ fun digestMatches(expectedHex: String, actualHex: String): Boolean =
 
 /**
  * Firma accettata se l'APK è firmato con il certificato fissato di UsageAI e ha almeno un certificato
- * in comune con l'app installata (impronte SHA-256 dei certificati).
+ * in comune con l'app installata (impronte SHA-256 dei certificati). La chiave è pubblica nella repo:
+ * il controllo scarta file corrotti o sbagliati, non un APK costruito ad arte.
  */
 fun signerAccepted(archive: Set<String>, installed: Set<String>, pinned: String = SIGNING_CERT_SHA256): Boolean {
     val a = archive.map { it.lowercase() }.toSet()

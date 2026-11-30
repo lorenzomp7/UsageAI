@@ -2,9 +2,10 @@
 
 Claude Code, a ogni messaggio, passa al comando della sua barra di stato un JSON su stdin con
 `rate_limits.five_hour` e `rate_limits.seven_day` (`used_percentage` 0-100, `resets_at` in secondi Unix).
-«Collega a Claude Code» (Impostazioni → Claude) registra `UsageAI.exe --statusline` come comando della
-barra in ~/.claude/settings.json, con una copia di sicurezza e il comando di prima salvato a parte:
-UsageAI salva solo le percentuali e gli orari di reset, poi esegue il comando di prima e ne stampa
+«Collega a Claude Code» (Impostazioni → Claude) copia in %APPDATA%\\UsageAI un piccolo exe solo per la
+barra (usageai-barra.exe, senza interfaccia: parte in pochi decimi di secondo) e lo registra come comando
+della barra in ~/.claude/settings.json, con una copia di sicurezza e il comando di prima salvato a parte.
+A ogni chiamata salva solo le percentuali e gli orari di reset, poi esegue il comando di prima e ne stampa
 l'output, così la barra resta quella di prima. «Scollega» rimette tutto com'era.
 
 Non legge mai il login di Claude Code (~/.claude/.credentials.json) né alcun token OAuth.
@@ -18,22 +19,29 @@ import json
 import logging
 import math
 import os
+import re
 import shutil
 import subprocess
 import sys
 import threading
+import time
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from . import storage
-from .core import Window, parse_datetime
+from .core import NEW_WINDOW_TOLERANCE, Window, parse_datetime
 
-RECORD_FILE = "claude-statusline.jsonl"      # in %APPDATA%\UsageAI, al massimo MAX_LINES righe
+RECORD_FILE = "claude-statusline.jsonl"      # in %APPDATA%\UsageAI
 ORIGINAL_FILE = "statusline-originale.json"  # la barra di stato di prima, per «Scollega»
-MAX_LINES = 200
+MAX_LINES = 200          # righe tenute dopo la rotazione (che scatta oltre il doppio)
 RUN_TIMEOUT = 8          # secondi concessi al comando originale
+MIN_REFRESH = 30         # secondi: minimo per un refreshInterval ereditato dalla barra di prima
 FLAG = "--statusline"
+DEPTH_ENV = "USAGEAI_STATUSLINE_DEPTH"       # impedisce che la barra esegua sé stessa all'infinito
+BAR_EXE = "usageai-barra.exe"                # exe piccolo solo per la barra
+BAR_BUNDLE = "barra"                         # cartella dell'exe piccolo dentro UsageAI.exe
+SAFE_PATH = re.compile(r"^[A-Za-z0-9:/._~-]+$")   # funziona senza virgolette in Git Bash e PowerShell
 
 FIVE_HOURS = timedelta(hours=5)
 WEEK = timedelta(days=7)
@@ -46,14 +54,16 @@ _ORDER = {"claude:five_hour": 0, "claude:seven_day": 1}
 
 MSG_LINKED = ("Collegato. Da ora la barra di stato di Claude Code passa i limiti a UsageAI e continua "
               "a mostrare quella di prima. Copia di sicurezza: {backup}")
-MSG_ALREADY = "Già collegato: la barra di stato di Claude Code passa già i limiti a UsageAI."
+MSG_ALREADY = "Già collegato: la barra di stato di Claude Code passa i limiti a UsageAI."
 MSG_UNLINKED = "Scollegato: la barra di stato di Claude Code è tornata com'era."
 MSG_NOT_LINKED = "Non era collegato: niente da cambiare."
 ERR_NO_CLAUDE = "Claude Code non trovato: manca la cartella {folder}."
 ERR_BAD_JSON = "settings.json non è un JSON valido: non lo tocco."
 ERR_NOT_OURS = "La barra di stato attuale non è quella di UsageAI: non la tocco."
-ERR_SPACES = ("Il percorso di UsageAI.exe contiene spazi: spostalo in una cartella senza spazi "
-              "(es. C:/UsageAI) e riprova.")
+ERR_PATH = ("Il percorso di UsageAI contiene spazi o caratteri speciali e Windows non fornisce un nome corto: "
+            "spostalo in una cartella con un percorso semplice (es. C:/UsageAI) e riprova.")
+ERR_NO_ORIGINAL = ("Non trovo la barra di stato salvata da UsageAI ({file}): non tocco settings.json. "
+                   "Per tornare a com'era prima, ripristina a mano la copia di sicurezza {backup}.")
 
 log = logging.getLogger("usageai")
 
@@ -98,20 +108,37 @@ def record_from_input(data: dict, now: datetime) -> dict | None:
 
 
 def append_record(folder: Path, rec: dict, max_lines: int = MAX_LINES) -> None:
-    """Aggiunge una riga al jsonl (una sola scrittura) e lo accorcia a max_lines. Non lancia mai."""
+    """Aggiunge una riga al jsonl (una sola scrittura). Oltre 2 × max_lines righe tiene le ultime max_lines.
+
+    Non lancia mai: più sessioni di Claude Code possono scrivere insieme.
+    """
     try:
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / RECORD_FILE
         line = (json.dumps(rec, separators=(",", ":"), ensure_ascii=True) + "\n").encode("utf-8")
         with open(path, "ab") as f:
             f.write(line)
+        if path.stat().st_size < max_lines * 2 * 60:     # righe da ~120 byte: di sicuro sotto la soglia
+            return
         lines = path.read_bytes().splitlines(keepends=True)
-        if len(lines) > max_lines:
+        if len(lines) > 2 * max_lines:
+            _remove_stale_tmp(folder)
             tmp = folder / f".{RECORD_FILE}.{os.getpid()}.tmp"
             tmp.write_bytes(b"".join(lines[-max_lines:]))
             os.replace(tmp, path)
     except Exception:
         pass
+
+
+def _remove_stale_tmp(folder: Path, older_than: float = 60.0) -> None:
+    """Toglie i .tmp di rotazioni interrotte (processo chiuso a metà)."""
+    limit = time.time() - older_than
+    for tmp in folder.glob(f".{RECORD_FILE}.*.tmp"):
+        try:
+            if tmp.stat().st_mtime < limit:
+                tmp.unlink()
+        except OSError:
+            pass
 
 
 def _valid_record(rec) -> bool:
@@ -163,11 +190,18 @@ def _when(ts: datetime, now: datetime) -> str:
     return f"del {local:%d/%m} alle {local:%H:%M}"
 
 
+def _same_window(a: datetime | None, b: datetime | None) -> bool:
+    if a is None or b is None:
+        return a is None and b is None
+    return abs(a - b) <= NEW_WINDOW_TOLERANCE
+
+
 def merge(session: list[Window] | None, rec: dict | None, session_time: datetime | None,
           now: datetime) -> list[Window]:
     """Unisce i dati del sessionKey (fonte principale) con l'ultimo record della barra.
 
-    - sessionKey riuscito: se il record è più recente, cambia solo % e reset di 5 ore e settimana;
+    - sessionKey riuscito: nella stessa finestra (stesso reset) vale la % più alta, perché dentro una
+      finestra l'uso non scende; se il reset è diverso vince la fonte più recente. Le altre righe restano;
     - sessionKey assente o scaduto: le finestre del record più una riga «Fonte» con la nota.
     """
     if rec is None:
@@ -175,13 +209,22 @@ def merge(session: list[Window] | None, rec: dict | None, session_time: datetime
     rec_time = parse_datetime(rec.get("ts"))
     from_rec = windows_from_record(rec, now)
     if session is not None:
-        if rec_time is None or session_time is None or rec_time <= session_time or not from_rec:
-            return list(session)
+        rec_newer = rec_time is not None and session_time is not None and rec_time > session_time
         by_key = {w.key: w for w in from_rec}
-        out = [replace(w, utilization=by_key[w.key].utilization, resets_at=by_key[w.key].resets_at)
-               if w.key in by_key else w for w in session]
-        have = {w.key for w in session}
-        out += [w for w in from_rec if w.key not in have]
+        out = []
+        for w in session:
+            r = by_key.get(w.key)
+            if r is None:
+                out.append(w)
+            elif _same_window(w.resets_at, r.resets_at):
+                out.append(replace(w, utilization=max(w.utilization, r.utilization)))
+            elif rec_newer:
+                out.append(replace(w, utilization=r.utilization, resets_at=r.resets_at))
+            else:
+                out.append(w)
+        if rec_newer:
+            have = {w.key for w in session}
+            out += [w for w in from_rec if w.key not in have]
         return sorted(out, key=lambda w: _ORDER.get(w.key, 2))
     if not from_rec or rec_time is None:
         return []
@@ -189,30 +232,11 @@ def merge(session: list[Window] | None, rec: dict | None, session_time: datetime
     return from_rec + [Window("claude", "claude:statusline", "Fonte", 0.0, None, None, note=note)]
 
 
-# ---------- collegamento a Claude Code ----------
-
-def is_ours(command) -> bool:
-    """Il comando è `…UsageAI.exe --statusline` (o `python … main.py --statusline` in sviluppo)?"""
-    if not isinstance(command, str):
-        return False
-    parts = command.replace("\\", "/").split()
-    if not parts or parts[-1] != FLAG:
-        return False
-    names = {p.rsplit("/", 1)[-1].lower() for p in parts[:-1]}
-    return "usageai.exe" in names or "main.py" in names
-
-
-def build_command(exe: str, extra: str = FLAG) -> str:
-    """Comando per Git Bash e PowerShell: «/» al posto di «\\», niente virgolette, niente spazi nel percorso."""
-    path = exe.replace("\\", "/")
-    if not path or any(c.isspace() for c in path) or '"' in path or "'" in path:
-        raise ValueError(ERR_SPACES)
-    return f"{path} {extra}"
-
+# ---------- percorsi e comandi ----------
 
 def _short_path(path: str) -> str:
     """Percorso corto 8.3 di Windows (senza spazi), se il sistema lo fornisce."""
-    if sys.platform != "win32" or " " not in path:
+    if sys.platform != "win32":
         return path
     try:
         import ctypes
@@ -223,41 +247,190 @@ def _short_path(path: str) -> str:
         return path
 
 
-def command_for_this_app() -> str:
-    """Il comando da registrare: l'exe di PyInstaller, oppure python.exe + main.py in sviluppo."""
-    if getattr(sys, "frozen", False):
-        return build_command(_short_path(sys.executable))
-    main = Path(__file__).resolve().parent.parent / "main.py"
-    python = build_command(_short_path(sys.executable), "").rstrip()
-    return f"{python} {build_command(_short_path(str(main)))}"
+def _long_path(path: str) -> str:
+    if sys.platform != "win32" or "~" not in path:
+        return path
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(32768)
+        n = ctypes.windll.kernel32.GetLongPathNameW(path, buf, len(buf))
+        return buf.value if 0 < n < len(buf) else path
+    except Exception:
+        return path
 
+
+def _norm_path(p: str) -> str:
+    """Per confrontare percorsi: «/», ~ espansa, nome lungo, minuscole."""
+    p = p.replace("\\", "/")
+    if p == "~" or p.startswith("~/"):
+        p = Path.home().as_posix() + p[1:]
+    return _long_path(p).replace("\\", "/").rstrip("/").lower()
+
+
+def _norm_cmd(command: str) -> list[str]:
+    parts = command.split()
+    return [_norm_path(p) for p in parts[:-1]] + parts[-1:]
+
+
+def build_command(exe: str, extra: str = FLAG) -> str:
+    """Comando per Git Bash e PowerShell: «/» al posto di «\\», solo caratteri sicuri, niente virgolette."""
+    path = exe.replace("\\", "/")
+    if not SAFE_PATH.match(path):
+        raise ValueError(ERR_PATH)
+    return f"{path} {extra}".rstrip()
+
+
+def command_for_path(path: str, extra: str = FLAG) -> str:
+    """Prova il percorso così com'è, poi il nome corto 8.3, poi «~/…» se sta nella cartella dell'utente."""
+    candidates = [path, _short_path(path)]
+    try:
+        rel = Path(path).resolve().relative_to(Path.home().resolve())
+        candidates.append("~/" + rel.as_posix())
+    except (ValueError, OSError):
+        pass
+    for c in candidates:
+        try:
+            return build_command(c, extra)
+        except ValueError:
+            continue
+    raise ValueError(ERR_PATH)
+
+
+def command_for_this_app() -> str:
+    """Il comando dell'app stessa: UsageAI.exe, oppure python.exe + main.py in sviluppo (più lento)."""
+    if getattr(sys, "frozen", False):
+        return command_for_path(sys.executable)
+    main = Path(__file__).resolve().parent.parent / "main.py"
+    return f"{command_for_path(sys.executable, '')} {command_for_path(str(main))}"
+
+
+def _build_id() -> str:
+    try:
+        from . import _build
+        b = getattr(_build, "BUILD", 0)
+        if isinstance(b, int) and b > 0:
+            return str(b)
+    except Exception:
+        pass
+    return "sviluppo"
+
+
+def bundled_bar() -> Path | None:
+    """La cartella dell'exe piccolo dentro UsageAI.exe (PyInstaller), se c'è."""
+    base = getattr(sys, "_MEIPASS", None)
+    if not base:
+        return None
+    folder = Path(base) / BAR_BUNDLE
+    return folder if (folder / BAR_EXE).exists() else None
+
+
+def install_bar(data_folder: Path, source: Path, build: str) -> Path:
+    """Copia l'exe piccolo in %APPDATA%\\UsageAI\\barra-<build> (una volta per build). Restituisce l'exe."""
+    dest = data_folder / f"barra-{build}"
+    exe = dest / BAR_EXE
+    if exe.exists():
+        return exe
+    tmp = data_folder / f".barra-{build}.{os.getpid()}.tmp"
+    shutil.rmtree(tmp, ignore_errors=True)
+    shutil.copytree(source, tmp)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.replace(tmp, dest)
+    return exe
+
+
+def remove_old_bars(data_folder: Path, keep: Path | None) -> None:
+    """Dopo un «Collega» riuscito, toglie le copie dell'exe piccolo di build vecchie."""
+    for old in data_folder.glob("barra-*"):
+        if old.is_dir() and (keep is None or old.resolve() != keep.resolve()):
+            shutil.rmtree(old, ignore_errors=True)
+
+
+def prepare_command(data_folder: Path) -> tuple[str, Path | None]:
+    """Il comando da registrare con «Collega» e la cartella dell'exe piccolo (None se non c'è)."""
+    source = bundled_bar()
+    if source is None:
+        return command_for_this_app(), None
+    exe = install_bar(data_folder, source, _build_id())
+    return command_for_path(str(exe)), exe.parent
+
+
+def is_ours(command, known=(), data_folder: Path | None = None) -> bool:
+    """Il comando è il nostro? Uguale a un comando registrato da UsageAI (`known`), oppure
+    `<exe piccolo in %APPDATA%\\UsageAI\\barra-*> --statusline`, oppure questo UsageAI.exe con --statusline.
+    Un «…main.py --statusline» di un altro programma non lo è.
+    """
+    if not isinstance(command, str) or not command.split() or command.split()[-1] != FLAG:
+        return False
+    norm = _norm_cmd(command)
+    if any(isinstance(k, str) and k.split() and _norm_cmd(k) == norm for k in known):
+        return True
+    if len(norm) != 2:
+        return False
+    exe = norm[0]
+    base = _norm_path(str(data_folder if data_folder is not None else storage.data_dir()))
+    if exe.startswith(base + "/barra-") and exe.endswith("/" + BAR_EXE):
+        return True
+    return bool(getattr(sys, "frozen", False)) and exe == _norm_path(sys.executable)
+
+
+def _known(data_folder: Path, *extra: str) -> list[str]:
+    """I comandi che UsageAI ha registrato o registrerebbe."""
+    out = [c for c in extra if c]
+    original = read_original(data_folder) or {}
+    if isinstance(original.get("our_command"), str):
+        out.append(original["our_command"])
+    try:
+        out.append(command_for_this_app())
+    except ValueError:
+        pass
+    return out
+
+
+# ---------- collegamento a Claude Code ----------
 
 def settings_file() -> Path:
     return claude_dir() / "settings.json"
 
 
-def _read_settings(path: Path) -> dict:
-    """settings.json come dizionario ({} se non esiste). JSON non valido → LinkError."""
+def _target(path: Path) -> Path:
+    """Se settings.json è un collegamento simbolico si scrive sul file vero."""
+    try:
+        return path.resolve() if path.is_symlink() else path
+    except OSError:
+        return path
+
+
+def _read_settings(path: Path) -> tuple[dict, bool]:
+    """settings.json come dizionario ({} se non esiste) e se aveva il BOM UTF-8.
+
+    JSON non valido, UTF-16 o altre codifiche → LinkError, senza scrivere nulla.
+    """
     if not path.parent.is_dir():
         raise LinkError(ERR_NO_CLAUDE.format(folder=path.parent))
     try:
-        text = path.read_text(encoding="utf-8-sig")
+        raw = path.read_bytes()
     except FileNotFoundError:
-        return {}
+        return {}, False
     except OSError as e:
         raise LinkError(f"settings.json non leggibile: {e}") from e
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise LinkError(ERR_BAD_JSON)
+    bom = raw.startswith(b"\xef\xbb\xbf")
     try:
+        text = raw[3:].decode("utf-8") if bom else raw.decode("utf-8")
         data = json.loads(text) if text.strip() else {}
-    except ValueError as e:
+    except (UnicodeDecodeError, ValueError) as e:
         raise LinkError(ERR_BAD_JSON) from e
     if not isinstance(data, dict):
         raise LinkError(ERR_BAD_JSON)
-    return data
+    return data, bom
 
 
-def _write_json_atomic(path: Path, data) -> None:
+def _write_json_atomic(path: Path, data, bom: bool = False) -> None:
+    path = _target(path)
     tmp = path.with_name(f".{path.name}.usageai.tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    body = (json.dumps(data, indent=2, ensure_ascii=False) + "\n").encode("utf-8")
+    tmp.write_bytes((b"\xef\xbb\xbf" if bom else b"") + body)
     os.replace(tmp, path)
 
 
@@ -274,6 +447,11 @@ def _backup(path: Path, now: datetime) -> Path | None:
     return dest
 
 
+def latest_backup(settings_path: Path) -> Path | None:
+    found = sorted(settings_path.parent.glob(f"{settings_path.name}.usageai-*.bak"))   # data e ora nel nome
+    return found[-1] if found else None
+
+
 def read_original(folder: Path) -> dict | None:
     try:
         data = json.loads((folder / ORIGINAL_FILE).read_text(encoding="utf-8"))
@@ -282,35 +460,53 @@ def read_original(folder: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-def is_linked(settings_path: Path) -> bool:
+def is_linked(settings_path: Path, data_folder: Path | None = None) -> bool:
+    data_folder = data_folder if data_folder is not None else storage.data_dir()
     try:
-        sl = _read_settings(settings_path).get("statusLine")
+        sl = _read_settings(settings_path)[0].get("statusLine")
     except LinkError:
         return False
-    return isinstance(sl, dict) and is_ours(sl.get("command"))
+    return isinstance(sl, dict) and is_ours(sl.get("command"), _known(data_folder), data_folder)
 
 
-def link_status(settings_path: Path) -> str:
+def link_status(settings_path: Path, data_folder: Path | None = None) -> str:
     """Testo di stato per le Impostazioni."""
     if not settings_path.parent.is_dir():
         return "Claude Code non trovato"
-    return "Collegato" if is_linked(settings_path) else "Non collegato"
+    return "Collegato" if is_linked(settings_path, data_folder) else "Non collegato"
+
+
+def _new_status_line(previous, command: str) -> dict:
+    """La barra nuova: tiene padding e le altre chiavi; un refreshInterval ereditato va ad almeno MIN_REFRESH s."""
+    extra = {k: v for k, v in previous.items() if k not in ("type", "command")} if isinstance(previous, dict) else {}
+    if "refreshInterval" in extra:
+        ri = _number(extra["refreshInterval"])
+        if ri is None:
+            extra.pop("refreshInterval")
+        else:
+            extra["refreshInterval"] = max(MIN_REFRESH, int(ri))
+    return {"type": "command", "command": command, **extra}
 
 
 def link(settings_path: Path, data_folder: Path, command: str, now: datetime) -> str:
     """Registra UsageAI come barra di stato di Claude Code. Solo su richiesta dell'utente.
 
-    Salva la barra di prima (una volta sola: un secondo «Collega» non la perde), fa una copia di
-    sicurezza di settings.json, tiene padding e le altre chiavi e scrive in modo atomico.
+    Salva la barra di prima (mai un comando di UsageAI: un secondo «Collega» non la perde), fa una
+    copia di sicurezza di settings.json, tiene padding e le altre chiavi e scrive in modo atomico.
     """
-    data = _read_settings(settings_path)
+    data, bom = _read_settings(settings_path)
     current = data.get("statusLine")
-    if isinstance(current, dict) and is_ours(current.get("command")):
+    known = _known(data_folder, command)
+    original = read_original(data_folder)
+    if isinstance(current, dict) and is_ours(current.get("command"), known, data_folder):
         if current.get("command") == command:
             return MSG_ALREADY
-        backup = _backup(settings_path, now)        # UsageAI spostato: aggiorno solo il percorso
+        backup = _backup(settings_path, now)        # UsageAI aggiornato o spostato: cambio solo il comando
         data["statusLine"] = {**current, "command": command}
-        _write_json_atomic(settings_path, data)
+        _write_json_atomic(settings_path, data, bom)
+        if original is not None:
+            original["our_command"] = command
+            _write_json_atomic(data_folder / ORIGINAL_FILE, original)
         return MSG_LINKED.format(backup=backup or "nessuna (settings.json non c'era)")
     try:
         data_folder.mkdir(parents=True, exist_ok=True)
@@ -318,31 +514,35 @@ def link(settings_path: Path, data_folder: Path, command: str, now: datetime) ->
             "saved_at": now.astimezone(timezone.utc).isoformat(),
             "had_status_line": "statusLine" in data,
             "status_line": current if "statusLine" in data else None,
+            "our_command": command,
         })
     except OSError as e:
         raise LinkError(f"Non riesco a salvare la barra di stato attuale: {e}") from e
     backup = _backup(settings_path, now)
-    new = {k: v for k, v in current.items() if k not in ("type", "command")} if isinstance(current, dict) else {}
-    data["statusLine"] = {"type": "command", "command": command, **new}
-    _write_json_atomic(settings_path, data)
+    data["statusLine"] = _new_status_line(current, command)
+    _write_json_atomic(settings_path, data, bom)
     return MSG_LINKED.format(backup=backup or "nessuna (settings.json non c'era)")
 
 
 def unlink(settings_path: Path, data_folder: Path, now: datetime | None = None) -> str:
     """Rimette la barra di stato di prima, identica (o toglie la chiave se prima non c'era)."""
-    data = _read_settings(settings_path)
+    data, bom = _read_settings(settings_path)
     if "statusLine" not in data:
         return MSG_NOT_LINKED
     current = data.get("statusLine")
-    if not (isinstance(current, dict) and is_ours(current.get("command"))):
+    if not (isinstance(current, dict) and is_ours(current.get("command"), _known(data_folder), data_folder)):
         raise LinkError(ERR_NOT_OURS)
-    original = read_original(data_folder) or {}
+    original = read_original(data_folder)
+    if original is None:
+        backup = latest_backup(settings_path)
+        raise LinkError(ERR_NO_ORIGINAL.format(file=data_folder / ORIGINAL_FILE,
+                                               backup=backup or "(nessuna trovata)"))
     _backup(settings_path, now or datetime.now(timezone.utc))
     if original.get("had_status_line"):
         data["statusLine"] = original.get("status_line")
     else:
         data.pop("statusLine", None)
-    _write_json_atomic(settings_path, data)
+    _write_json_atomic(settings_path, data, bom)
     try:
         (data_folder / ORIGINAL_FILE).unlink()
     except OSError:
@@ -366,6 +566,17 @@ def _shell_args(cmd: str, env) -> list[str]:
     if sys.platform == "win32":
         return ["powershell", "-NoProfile", "-Command", cmd]
     return [shutil.which("bash") or "/bin/sh", "-c", cmd]
+
+
+def _child_env(env) -> dict:
+    """Ambiente per la barra di prima: senza le variabili di PyInstaller, con il contatore di profondità."""
+    out = {k: v for k, v in env.items() if not k.startswith(("_PYI_", "_MEIPASS"))}
+    try:
+        depth = int(env.get(DEPTH_ENV, "0"))
+    except ValueError:
+        depth = 1
+    out[DEPTH_ENV] = str(depth + 1)
+    return out
 
 
 def own_line(rec: dict | None) -> bytes:
@@ -392,16 +603,24 @@ def run_statusline(stdin_bytes: bytes, data_folder: Path, now: datetime,
     if rec is not None:
         append_record(data_folder, rec)
 
+    if env.get(DEPTH_ENV, "0") not in ("", "0"):
+        return own_line(rec)                  # siamo già dentro una barra lanciata da UsageAI
     original = read_original(data_folder) or {}
     sl = original.get("status_line") if original.get("had_status_line") else None
     cmd = sl.get("command") if isinstance(sl, dict) else None
-    if isinstance(cmd, str) and cmd.strip() and not is_ours(cmd):
+    if isinstance(cmd, str) and cmd.strip() and not is_ours(cmd, _known(data_folder), data_folder):
         kwargs = {}
         if sys.platform == "win32":
             kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW   # niente finestra di console
+            if getattr(sys, "frozen", False):
+                try:                                               # PyInstaller cambia la ricerca delle DLL
+                    import ctypes
+                    ctypes.windll.kernel32.SetDllDirectoryW(None)
+                except Exception:
+                    pass
         try:
             result = runner(_shell_args(cmd, env), input=stdin_bytes, capture_output=True,
-                            timeout=RUN_TIMEOUT, env=dict(env), **kwargs)
+                            timeout=RUN_TIMEOUT, env=_child_env(env), **kwargs)
             return result.stdout or b""
         except Exception:
             pass
@@ -409,7 +628,7 @@ def run_statusline(stdin_bytes: bytes, data_folder: Path, now: datetime,
 
 
 def _std_streams():
-    """stdin e stdout binari; con l'exe --windowed di PyInstaller possono essere None."""
+    """stdin e stdout binari; con un exe --windowed di PyInstaller possono essere None."""
     inp = getattr(sys.stdin, "buffer", None) if sys.stdin is not None else None
     out = getattr(sys.stdout, "buffer", None) if sys.stdout is not None else None
     if (inp is None or out is None) and sys.platform == "win32":
@@ -433,7 +652,7 @@ def _std_streams():
 
 
 def main() -> int:
-    """`UsageAI.exe --statusline`: legge tutto stdin, scrive stdout, esce sempre con 0."""
+    """`usageai-barra.exe` / `UsageAI.exe --statusline`: legge tutto stdin, scrive stdout, esce sempre con 0."""
     try:
         inp, out = _std_streams()
         data = inp.read() if inp is not None else b""
@@ -447,6 +666,11 @@ def main() -> int:
 
 
 # ---------- dentro l'app ----------
+
+def has_data(app) -> bool:
+    """C'è un dato della barra utilizzabile (e Claude non è spento)?"""
+    return "claude" not in app.settings.disabled_providers and read_latest(storage.data_dir()) is not None
+
 
 def merge_into_app(app, fresh: list[Window], now: datetime) -> list[Window]:
     """Dopo il controllo: unisce sessionKey e barra di stato per Claude. Restituisce le finestre da valutare."""

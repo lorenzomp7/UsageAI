@@ -11,10 +11,11 @@ on:
 permissions:
   contents: write
 
-# Un solo build per volta: un push nuovo annulla quello vecchio ancora in corso.
+# Un solo build per volta. Fuori da main un push nuovo annulla quello vecchio ancora in corso; su main
+# invece il build in corso finisce sempre (il nuovo aspetta), così la pubblicazione non si ferma a metà.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -42,6 +43,16 @@ jobs:
         shell: bash
         run: printf 'BUILD = %s\nCOMMIT = "%s"\n' "$GITHUB_RUN_NUMBER" "${GITHUB_SHA:0:7}" > usageai/_build.py
 
+      # Mod. 9: exe piccolo solo per la barra di stato di Claude Code (cartella, senza scompattare a ogni avvio).
+      - name: Crea usageai-barra.exe
+        run: >
+          pyinstaller --noconfirm --onedir --console
+          --name usageai-barra
+          --distpath dist-barra --workpath build-barra
+          --hidden-import usageai._build
+          --exclude-module tkinter
+          barra.py
+
       - name: Crea UsageAI.exe
         run: >
           pyinstaller --noconfirm --onefile --windowed
@@ -51,7 +62,19 @@ jobs:
           --hidden-import pystray._win32
           --hidden-import keyring.backends.Windows
           --hidden-import usageai._build
+          --add-data "dist-barra/usageai-barra;barra"
           main.py
+
+      - name: L'exe della barra è dentro UsageAI.exe
+        run: |
+          python - <<'EOF'
+          from PyInstaller.archive.readers import CArchiveReader
+          names = [n.replace("\\", "/") for n in CArchiveReader("dist/UsageAI.exe").toc]
+          found = [n for n in names if n.endswith("barra/usageai-barra.exe")]
+          print(found)
+          assert found, "usageai-barra.exe manca dentro UsageAI.exe"
+          EOF
+        shell: bash
 
       - name: Prova che l'exe parta
         shell: pwsh
@@ -62,7 +85,7 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "UsageAI.exe avviato correttamente"
 
-      # Mod. 9: l'exe --windowed deve leggere stdin e scrivere stdout come comando della barra di Claude Code.
+      # Mod. 9: la barra deve leggere stdin, scrivere stdout ed essere veloce (Claude Code la lancia a ogni messaggio).
       - name: Prova la barra di stato
         shell: pwsh
         run: |
@@ -70,14 +93,31 @@ jobs:
           New-Item -ItemType Directory -Force -Path $dir | Out-Null
           $env:APPDATA = $dir
           Set-Content -Path in.json -NoNewline -Value '{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":4102444800}}}'
-          $sw = [System.Diagnostics.Stopwatch]::StartNew()
-          $p = Start-Process -FilePath dist\UsageAI.exe -ArgumentList "--statusline" -RedirectStandardInput in.json -RedirectStandardOutput out.txt -NoNewWindow -Wait -PassThru
-          $sw.Stop()
-          if ($p.ExitCode -ne 0) { Write-Error "--statusline è uscito con $($p.ExitCode)"; exit 1 }
-          if (-not (Test-Path (Join-Path $dir "UsageAI\claude-statusline.jsonl"))) { Write-Error "manca claude-statusline.jsonl"; exit 1 }
-          $out = Get-Content -Path out.txt -Raw -Encoding utf8
-          if ($out -notmatch "12%") { Write-Error "uscita inattesa: '$out'"; exit 1 }
-          Write-Host "Barra di stato OK in $($sw.ElapsedMilliseconds) ms: $out"
+          function Prova($exe) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe -ArgumentList "--statusline" -RedirectStandardInput in.json -RedirectStandardOutput out.txt -NoNewWindow -Wait -PassThru
+            $sw.Stop()
+            if ($p.ExitCode -ne 0) { throw "$exe --statusline è uscito con $($p.ExitCode)" }
+            $out = Get-Content -Path out.txt -Raw -Encoding utf8
+            if ($out -notmatch "12%") { throw "$($exe): uscita inattesa '$out'" }
+            return $sw.ElapsedMilliseconds
+          }
+          $small = "dist-barra\usageai-barra\usageai-barra.exe"
+          Prova $small | Out-Null                       # primo avvio (antivirus, cache del disco)
+          $times = @(1..3 | ForEach-Object { Prova $small }) | Sort-Object
+          $median = $times[1]
+          Write-Host "usageai-barra.exe: $($times -join ', ') ms (mediana $median ms)"
+          if ($median -gt 1000) { throw "usageai-barra.exe troppo lento: $median ms (massimo 1000)" }
+          if (-not (Test-Path (Join-Path $dir "UsageAI\claude-statusline.jsonl"))) { throw "manca claude-statusline.jsonl" }
+          $big = Prova "dist\UsageAI.exe"              # UsageAI.exe --statusline resta valido (più lento)
+          Write-Host "UsageAI.exe --statusline: $big ms"
+
+      - name: Prova la barra di stato da Git Bash
+        shell: bash
+        run: |
+          out=$(bash -c "dist-barra/usageai-barra/usageai-barra.exe --statusline" < in.json)
+          echo "uscita: $out"
+          case "$out" in *12%*) ;; *) echo "::error::barra da Git Bash: uscita inattesa"; exit 1 ;; esac
 
       # Mod. 35: descrizione della build per l'avviso di nuova versione (letta dall'app Windows).
       - name: Scrivi update-windows.json
@@ -92,7 +132,8 @@ jobs:
           info = {
               "build": int(os.environ["GITHUB_RUN_NUMBER"]),
               "sha256": sha,
-              "exe": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI.exe",
+              # exe con il numero della build: resta coerente con lo sha256 anche se UsageAI.exe cambia
+              "exe": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI-{os.environ['GITHUB_RUN_NUMBER']}.exe",
               "commit": os.environ["GITHUB_SHA"][:7],
               "notes": notes[:300],
               "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -118,6 +159,28 @@ jobs:
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
-          # Prima l'exe, poi il JSON: chi legge un update-windows.json nuovo trova già l'exe nuovo.
-          gh release upload ultima-build dist/UsageAI.exe --clobber
+          # Il numero di build nuovo deve superare quello pubblicato.
+          if gh release download ultima-build --pattern update-windows.json --output pubblicato.json 2>/dev/null; then
+            python - <<'EOF'
+          import json, sys
+          old = json.load(open("pubblicato.json", encoding="utf-8")).get("build", 0)
+          new = json.load(open("update-windows.json", encoding="utf-8"))["build"]
+          print(f"build pubblicata {old}, nuova {new}")
+          if not isinstance(old, int) or new <= old:
+              sys.exit(f"::error::build {new} non più alta di quella pubblicata ({old}): pubblicazione fermata")
+          EOF
+          fi
+          # Prima l'exe numerato, poi il JSON che lo indica: JSON ed exe restano sempre coerenti.
+          cp dist/UsageAI.exe "dist/UsageAI-${GITHUB_RUN_NUMBER}.exe"
+          gh release upload ultima-build "dist/UsageAI-${GITHUB_RUN_NUMBER}.exe" --clobber
           gh release upload ultima-build update-windows.json --clobber
+          gh release upload ultima-build dist/UsageAI.exe --clobber     # link fisso per lo scaricamento a mano
+          # Tiene solo gli ultimi 3 exe numerati.
+          gh release view ultima-build --json assets --jq '.assets[].name' > asset.txt
+          python - <<'EOF' > vecchi.txt
+          import re
+          nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.exe", n.strip())))
+          for n in nums[:-3]:
+              print(f"UsageAI-{n}.exe")
+          EOF
+          while read -r a; do gh release delete-asset ultima-build "$a" --yes; done < vecchi.txt

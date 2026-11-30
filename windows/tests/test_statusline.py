@@ -63,13 +63,22 @@ def test_record_from_input_rejects_bad_data():
 
 
 def test_append_record_rotates_and_read_latest_skips_broken(tmp_path):
-    for i in range(205):
-        sl.append_record(tmp_path, {"ts": NOW.isoformat(), "five_hour": {"used_percentage": i, "resets_at": FUT5}})
+    def rec(i):
+        return {"ts": NOW.isoformat(), "five_hour": {"used_percentage": i, "resets_at": FUT5}}
+    stale = tmp_path / f".{sl.RECORD_FILE}.999.tmp"
+    stale.write_text("vecchio")
+    os.utime(stale, (0, 0))
+    for i in range(400):
+        sl.append_record(tmp_path, rec(i))
+    assert len((tmp_path / sl.RECORD_FILE).read_text().splitlines()) == 400   # sotto 2 × 200: niente rotazione
+    assert stale.exists()
+    sl.append_record(tmp_path, rec(400))
     lines = (tmp_path / sl.RECORD_FILE).read_text().splitlines()
-    assert len(lines) == 200 and json.loads(lines[0])["five_hour"]["used_percentage"] == 5
+    assert len(lines) == 200 and json.loads(lines[0])["five_hour"]["used_percentage"] == 201
+    assert not stale.exists() and not list(tmp_path.glob("*.tmp"))
     with open(tmp_path / sl.RECORD_FILE, "a") as f:
         f.write('{"ts": "2026-11-30T10:00:00+00:00", "five_hour": {"used_perc\n{rotto\n')
-    assert sl.read_latest(tmp_path)["five_hour"]["used_percentage"] == 204
+    assert sl.read_latest(tmp_path)["five_hour"]["used_percentage"] == 400
     assert sl.read_latest(tmp_path / "manca") is None
     sl.append_record(tmp_path / "file.txt" / "no", {"ts": "x"})   # cartella impossibile: nessuna eccezione
 
@@ -92,8 +101,24 @@ def test_merge_newer_session_wins():
     assert sl.merge(None, None, None, NOW) == []
 
 
+def test_merge_same_window_keeps_highest_percentage():
+    five_reset = int((NOW + timedelta(hours=4)).timestamp())     # stesso reset della sessione
+    week_reset = int((NOW + timedelta(days=5)).timestamp())
+    session = session_windows(five=30.0, week=20.0)
+    # record più vecchio ma con % più alta nella stessa finestra: vale la % più alta
+    old = sl.record_from_input(claude_input(five=35, week=10, five_reset=five_reset, week_reset=week_reset),
+                               NOW - timedelta(minutes=10))
+    by = {w.key: w for w in sl.merge(session, old, NOW, NOW)}
+    assert by["claude:five_hour"].utilization == 35 and by["claude:seven_day"].utilization == 20
+    # record più recente ma con % più bassa nella stessa finestra (dato vecchio): resta il sessionKey
+    newer = sl.record_from_input(claude_input(five=12, week=10, five_reset=five_reset, week_reset=week_reset), NOW)
+    by = {w.key: w for w in sl.merge(session, newer, NOW - timedelta(minutes=3), NOW)}
+    assert by["claude:five_hour"].utilization == 30 and by["claude:seven_day"].utilization == 20
+    assert by["claude:five_hour"].resets_at == session[0].resets_at
+
+
 def test_merge_newer_record_overwrites_only_five_hour_and_week():
-    rec = sl.record_from_input(claude_input(), NOW)
+    rec = sl.record_from_input(claude_input(), NOW)     # reset diversi: finestra nuova
     session = session_windows()
     out = sl.merge(session, rec, NOW - timedelta(minutes=3), NOW)
     by = {w.key: w for w in out}
@@ -134,7 +159,7 @@ def test_link_and_unlink_restore_original_exactly(tmp_path):
                 "env": {"A": "1"}}
     path = settings_dir(tmp_path, original)
     data = tmp_path / "data"
-    assert not sl.is_linked(path)
+    assert not sl.is_linked(path, data)
     msg = sl.link(path, data, CMD, NOW)
     assert msg.startswith("Collegato.") and "Copia di sicurezza" in msg
     backups = list(path.parent.glob("settings.json.usageai-*.bak"))
@@ -142,7 +167,7 @@ def test_link_and_unlink_restore_original_exactly(tmp_path):
     linked = json.loads(path.read_text(encoding="utf-8"))
     assert linked["statusLine"] == {"type": "command", "command": CMD, "padding": 2}
     assert linked["model"] == "opus" and linked["env"] == {"A": "1"}
-    assert sl.is_linked(path)
+    assert sl.is_linked(path, data)
     # un secondo «Collega» non perde la barra originale
     assert sl.link(path, data, CMD, NOW + timedelta(seconds=1)).startswith("Già collegato")
     sl.link(path, data, "D:/Nuovo/UsageAI.exe --statusline", NOW + timedelta(seconds=2))
@@ -150,7 +175,7 @@ def test_link_and_unlink_restore_original_exactly(tmp_path):
     assert sl.read_original(data)["status_line"] == original["statusLine"]
     assert sl.unlink(path, data, NOW) == sl.MSG_UNLINKED
     assert json.loads(path.read_text(encoding="utf-8")) == original
-    assert not sl.is_linked(path)
+    assert not sl.is_linked(path, data)
     # le copie di sicurezza non si sovrascrivono: la prima resta quella di partenza
     assert json.loads(backups[0].read_text()) == original
     assert len(list(path.parent.glob("settings.json.usageai-*.bak"))) == 3
@@ -169,7 +194,7 @@ def test_link_and_unlink_without_previous_status_line(tmp_path):
 def test_link_creates_settings_when_missing(tmp_path):
     path = settings_dir(tmp_path)
     msg = sl.link(path, tmp_path / "data", CMD, NOW)
-    assert "nessuna" in msg and sl.is_linked(path)
+    assert "nessuna" in msg and sl.is_linked(path, tmp_path / "data")
     sl.unlink(path, tmp_path / "data")
     assert json.loads(path.read_text()) == {}
 
@@ -192,20 +217,128 @@ def test_link_refuses_invalid_json_and_foreign_status_line(tmp_path):
     assert sl.link_status(other) == "Non collegato"
 
 
-def test_build_command_and_is_ours():
+def test_build_command_accepts_only_safe_paths():
     assert sl.build_command("C:\\X\\UsageAI.exe") == "C:/X/UsageAI.exe --statusline"
-    with pytest.raises(ValueError, match="contiene spazi"):
-        sl.build_command("C:\\Program Files\\UsageAI\\UsageAI.exe")
-    assert sl.is_ours("C:/X/UsageAI.exe --statusline")
-    assert sl.is_ours("C:/PROGRA~1/USAGEAI/USAGEAI.EXE --statusline")
-    assert sl.is_ours("C:/Python312/python.exe C:/repo/windows/main.py --statusline")
-    assert not sl.is_ours("bash ~/.claude/statusline.sh")
-    assert not sl.is_ours("C:/X/UsageAI.exe")
+    assert sl.build_command("C:/PROGRA~1/USAGEAI/USAGEAI.EXE") == "C:/PROGRA~1/USAGEAI/USAGEAI.EXE --statusline"
+    for bad in ("C:\\Program Files\\UsageAI\\UsageAI.exe", "C:/Users/Nicolò/UsageAI.exe", "C:/X/a&b.exe",
+                "C:/X/UsageAI (1).exe", 'C:/X/"a".exe'):
+        with pytest.raises(ValueError, match="spazi o caratteri speciali"):
+            sl.build_command(bad)
+
+
+def test_command_for_path_falls_back_to_home(monkeypatch, tmp_path):
+    home = tmp_path / "Lorenzo M"
+    monkeypatch.setattr(sl.Path, "home", classmethod(lambda cls: home))
+    exe = home / "AppData" / "Roaming" / "UsageAI" / "barra-57" / sl.BAR_EXE
+    exe.parent.mkdir(parents=True)
+    exe.write_bytes(b"")
+    cmd = sl.command_for_path(str(exe))
+    assert cmd == "~/AppData/Roaming/UsageAI/barra-57/usageai-barra.exe --statusline"
+    assert sl.is_ours(cmd, data_folder=home / "AppData" / "Roaming" / "UsageAI")
+    with pytest.raises(ValueError, match="spazi o caratteri speciali"):
+        sl.command_for_path(str(tmp_path / "altro posto" / "UsageAI.exe"))
+
+
+def test_is_ours(tmp_path):
+    data = tmp_path / "data"
+    bar = f"{data.as_posix()}/barra-57/{sl.BAR_EXE} --statusline"
+    assert sl.is_ours(bar, data_folder=data)
+    assert sl.is_ours(bar.replace("barra-57", "barra-12"), data_folder=data)
+    assert sl.is_ours("C:/X/UsageAI-2.5.exe --statusline", known=["C:\\X\\UsageAI-2.5.exe --statusline"],
+                      data_folder=data)
+    # un altro programma che finisce con main.py --statusline non è UsageAI
+    assert not sl.is_ours("C:/Python312/python.exe C:/altro/main.py --statusline", data_folder=data)
+    assert not sl.is_ours("C:/X/UsageAI.exe --statusline", data_folder=data)    # exe non conosciuto
+    assert not sl.is_ours(f"{data.as_posix()}/altro.exe --statusline", data_folder=data)
+    assert not sl.is_ours("bash ~/.claude/statusline.sh", data_folder=data)
+    assert not sl.is_ours(bar.removesuffix(" --statusline"), data_folder=data)
     assert not sl.is_ours(None)
     try:
-        assert sl.is_ours(sl.command_for_this_app())
+        cmd = sl.command_for_this_app()
     except ValueError as e:      # percorsi con spazi e senza nomi corti 8.3
-        assert "contiene spazi" in str(e)
+        assert "spazi o caratteri speciali" in str(e)
+    else:
+        assert sl.is_ours(cmd, sl._known(data), data)
+
+
+def test_renamed_exe_second_link_keeps_original(tmp_path):
+    original = {"statusLine": {"type": "command", "command": "bash ~/.claude/sl.sh"}}
+    path = settings_dir(tmp_path, original)
+    data = tmp_path / "data"
+    renamed = "C:/X/UsageAI-2.5.exe --statusline"
+    sl.link(path, data, renamed, NOW)
+    assert sl.link(path, data, renamed, NOW).startswith("Già collegato")
+    sl.link(path, data, "C:/X/UsageAI-2.6.exe --statusline", NOW)    # il nostro comando non diventa «originale»
+    assert sl.read_original(data)["status_line"] == original["statusLine"]
+    assert sl.read_original(data)["our_command"] == "C:/X/UsageAI-2.6.exe --statusline"
+    sl.unlink(path, data, NOW)
+    assert json.loads(path.read_text()) == original
+
+
+def test_link_limits_inherited_refresh_interval(tmp_path):
+    for given, expected in ((1, 30), (45, 45), ("x", None)):
+        path = settings_dir(tmp_path / str(given),
+                            {"statusLine": {"type": "command", "command": "orologio.sh", "refreshInterval": given}})
+        sl.link(path, tmp_path / str(given) / "data", CMD, NOW)
+        new = json.loads(path.read_text())["statusLine"]
+        assert new.get("refreshInterval") == expected
+        sl.unlink(path, tmp_path / str(given) / "data", NOW)
+        assert json.loads(path.read_text())["statusLine"]["refreshInterval"] == given
+
+
+def test_unlink_without_saved_original_does_not_touch_settings(tmp_path):
+    path = settings_dir(tmp_path, {"statusLine": {"type": "command", "command": "bash ~/.claude/sl.sh"}})
+    data = tmp_path / "data"
+    sl.link(path, data, f"{data.as_posix()}/barra-57/{sl.BAR_EXE} --statusline", NOW)
+    (data / sl.ORIGINAL_FILE).unlink()
+    before = path.read_bytes()
+    with pytest.raises(sl.LinkError) as e:
+        sl.unlink(path, data, NOW)
+    assert "non tocco settings.json" in str(e.value) and "settings.json.usageai-" in str(e.value)
+    assert path.read_bytes() == before
+
+
+def test_settings_encodings_and_symlink(tmp_path):
+    path = settings_dir(tmp_path)
+    path.write_bytes("{}".encode("utf-16"))
+    with pytest.raises(sl.LinkError, match="non è un JSON valido"):
+        sl.link(path, tmp_path / "data", CMD, NOW)
+    assert path.read_bytes() == "{}".encode("utf-16")
+    # BOM UTF-8: accettato e conservato
+    path.write_bytes(b"\xef\xbb\xbf" + json.dumps({"theme": "dark"}).encode())
+    sl.link(path, tmp_path / "data", CMD, NOW)
+    raw = path.read_bytes()
+    assert raw.startswith(b"\xef\xbb\xbf") and json.loads(raw[3:])["statusLine"]["command"] == CMD
+    # collegamento simbolico: si scrive sul file vero, il collegamento resta
+    real = tmp_path / "vero.json"
+    real.write_text(json.dumps({"a": 1}))
+    link_dir = tmp_path / "s" / ".claude"
+    link_dir.mkdir(parents=True)
+    try:
+        (link_dir / "settings.json").symlink_to(real)
+    except OSError:
+        pytest.skip("collegamenti simbolici non disponibili")
+    sl.link(link_dir / "settings.json", tmp_path / "s" / "data", CMD, NOW)
+    assert (link_dir / "settings.json").is_symlink()
+    assert json.loads(real.read_text())["statusLine"]["command"] == CMD
+
+
+def test_install_bar_once_per_build(tmp_path):
+    source = tmp_path / "bundle"
+    (source / "_internal").mkdir(parents=True)
+    (source / sl.BAR_EXE).write_bytes(b"exe")
+    (source / "_internal" / "python312.dll").write_bytes(b"dll")
+    data = tmp_path / "data"
+    exe = sl.install_bar(data, source, "57")
+    assert exe == data / "barra-57" / sl.BAR_EXE and exe.read_bytes() == b"exe"
+    assert (data / "barra-57" / "_internal" / "python312.dll").exists()
+    (source / sl.BAR_EXE).write_bytes(b"nuovo")
+    assert sl.install_bar(data, source, "57").read_bytes() == b"exe"     # già copiato: non lo tocco
+    exe58 = sl.install_bar(data, source, "58")
+    sl.remove_old_bars(data, keep=exe58.parent)
+    assert not (data / "barra-57").exists() and exe58.exists()
+    assert not list(data.glob(".barra-*"))
+    assert sl.prepare_command(data)[1] is None      # fuori dall'exe: niente exe piccolo
 
 
 def test_claude_dir_respects_env(monkeypatch, tmp_path):
@@ -245,6 +378,28 @@ def test_run_statusline_runs_original_with_same_stdin(tmp_path):
     assert out.decode() == "UsageAI · 5 ore 24% · settimana 41%"
 
 
+def test_run_statusline_never_runs_itself(tmp_path):
+    data = tmp_path / "data"
+    stdin = json.dumps(claude_input()).encode()
+    # originale rovinato che contiene il nostro stesso comando: non va eseguito
+    data.mkdir()
+    (data / sl.ORIGINAL_FILE).write_text(json.dumps({
+        "had_status_line": True, "our_command": CMD,
+        "status_line": {"type": "command", "command": CMD}}))
+    runner = FakeRunner()
+    assert sl.run_statusline(stdin, data, NOW, runner=runner, env={}).decode().startswith("UsageAI · ")
+    assert runner.calls == []
+    # comando non riconosciuto ma lanciato da una barra di UsageAI: il contatore ferma la ricorsione
+    (data / sl.ORIGINAL_FILE).write_text(json.dumps({
+        "had_status_line": True, "status_line": {"type": "command", "command": "altro.sh"}}))
+    assert sl.run_statusline(stdin, data, NOW, runner=runner, env={sl.DEPTH_ENV: "1"}).startswith(b"UsageAI")
+    assert runner.calls == []
+    sl.run_statusline(stdin, data, NOW, runner=runner,
+                      env={"_PYI_APPLICATION_HOME_DIR": "x", "_MEIPASS2": "y", "TENUTA": "1"})
+    child_env = runner.calls[0][1]["env"]
+    assert child_env == {"TENUTA": "1", sl.DEPTH_ENV: "1"}
+
+
 def test_run_statusline_without_original(tmp_path):
     runner = FakeRunner()
     stdin = json.dumps({"rate_limits": {"five_hour": {"used_percentage": 23, "resets_at": FUT5}}}).encode()
@@ -254,25 +409,36 @@ def test_run_statusline_without_original(tmp_path):
     assert sl.run_statusline(b"", tmp_path, NOW, runner=runner) == b""
 
 
-def test_shell_choice():
-    assert sl._shell_args("x", {})[-2:] in (["-c", "x"], ["-Command", "x"])
-    if sys.platform == "win32":
-        assert sl._shell_args("x", {})[0] == "powershell"
+def test_shell_choice(tmp_path, monkeypatch):
+    fake = tmp_path / "bin" / ("bash.exe" if sys.platform == "win32" else "bash")
+    fake.parent.mkdir()
+    fake.write_text("#!/bin/sh\n")
+    fake.chmod(0o755)
+    # SHELL che punta a bash: si usa quello
+    assert sl._shell_args("x", {"SHELL": str(fake)}) == [str(fake), "-c", "x"]
+    # Git Bash (MSYSTEM): bash cercato nel PATH di Claude Code
+    assert sl._shell_args("x", {"MSYSTEM": "MINGW64", "PATH": str(fake.parent)}) == [str(fake), "-c", "x"]
+    # nessuna bash su Windows: PowerShell
+    monkeypatch.setattr(sl.sys, "platform", "win32")
+    assert sl._shell_args("x", {"PATH": str(tmp_path / "vuota")}) == ["powershell", "-NoProfile", "-Command", "x"]
 
 
-def test_full_command_line(tmp_path):
-    """Come la lancia Claude Code: main.py --statusline con il JSON su stdin."""
+@pytest.mark.parametrize("script", ["main.py", "barra.py"])
+def test_full_command_line(tmp_path, script):
+    """Come la lancia Claude Code: main.py --statusline (o l'exe piccolo barra.py) con il JSON su stdin."""
     env = {**os.environ, "APPDATA": str(tmp_path)}
+    env.pop(sl.DEPTH_ENV, None)
     stdin = b'{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":4102444800}}}'
-    r = subprocess.run([sys.executable, str(MAIN), "--statusline"], input=stdin, capture_output=True,
-                       env=env, cwd=str(MAIN.parent), timeout=60)
+    r = subprocess.run([sys.executable, str(MAIN.parent / script), "--statusline"], input=stdin,
+                       capture_output=True, env=env, cwd=str(MAIN.parent), timeout=60)
     assert r.returncode == 0
     assert "12%" in r.stdout.decode("utf-8")
     assert (tmp_path / "UsageAI" / sl.RECORD_FILE).exists()
 
 
-def test_statusline_branch_does_not_import_gui(tmp_path):
-    code = ("import runpy, sys; sys.argv = ['main.py', '--statusline']\n"
+@pytest.mark.parametrize("script", ["main.py", "barra.py"])
+def test_statusline_branch_does_not_import_gui(tmp_path, script):
+    code = (f"import runpy, sys; sys.argv = ['{script}', '--statusline']\n"
             "try:\n    runpy.run_path(sys.argv[0], run_name='__main__')\nexcept SystemExit:\n    pass\n"
             "bad = [m for m in ('pystray', 'PIL', 'curl_cffi', 'usageai.app', 'tkinter') if m in sys.modules]\n"
             "sys.stderr.write(repr(bad))\nassert not bad, bad\n")

@@ -99,8 +99,7 @@ class UsageApp:
             if pid not in active_ids:
                 self.windows.pop(pid, None)
                 self.errors.pop(pid, None)
-        if not active and ("claude" in self.settings.disabled_providers
-                           or statusline.read_latest(storage.data_dir()) is None):   # mod. 9
+        if not active and not statusline.has_data(self):   # mod. 9: basta la barra di Claude Code
             self.general_error = "Nessun servizio attivo: apri Impostazioni."
             return []
         self.general_error = None
@@ -308,7 +307,7 @@ def run():
 
     def setup(icon):
         icon.visible = True
-        if not app.active_providers():
+        if not app.active_providers() and not statusline.has_data(app):   # mod. 9
             app.open_settings()
         threading.Thread(target=app.loop, daemon=True).start()
         # mod. 9: menu aggiornato appena Claude Code scrive un record; mod. 35: controllo aggiornamenti

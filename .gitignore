@@ -7,6 +7,8 @@ windows/dist/
 *.spec
 windows/usageai/_build.py
 windows/update-windows.json
+windows/dist-barra/
+windows/build-barra/
 
 # Android / Gradle
 android/.gradle/

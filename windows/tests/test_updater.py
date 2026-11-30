@@ -94,10 +94,12 @@ def test_loop_survives_errors_and_stops(tmp_path):
 
     def fetch():
         calls.append(1)
-        raise OSError("rete giù")
+        if len(calls) == 1:
+            raise OSError("rete giù")
+        return None
     waits = []
     updater.loop(app, wait=lambda s: waits.append(s) or len(waits) >= 2, folder=tmp_path, fetch_fn=fetch)
-    assert len(calls) == 2 and waits == [updater.CHECK_EVERY] * 2
+    assert len(calls) == 2 and waits == [updater.RETRY_AFTER, updater.CHECK_EVERY]
 
 
 def test_menu_item_when_update_available(tmp_path, monkeypatch):

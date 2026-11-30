@@ -56,10 +56,16 @@ class MainActivity : Activity() {
         }
         setContentView(buildUi())
         loadSettingsIntoFields()
-        // Mod. 35: controllo aggiornamenti all'apertura (e ogni 24 h in background); dalla notifica propone l'installazione.
+        // Mod. 35: controllo aggiornamenti all'apertura (e ogni 24 h in background). Una versione nuova mai
+        // mostrata apre la finestra una volta; dalla notifica la apre sempre. Con la rotazione solo lo stato.
         Updater.schedule(this)
-        val fromNotification = intent?.getBooleanExtra(Updater.EXTRA_UPDATE, false) == true
-        checkUpdate(silent = !fromNotification, offer = fromNotification)
+        if (savedInstanceState == null) {
+            val fromNotification = intent?.getBooleanExtra(Updater.EXTRA_UPDATE, false) == true
+            intent?.removeExtra(Updater.EXTRA_UPDATE)
+            checkUpdate(silent = !fromNotification, offer = fromNotification)
+        } else {
+            checkUpdate(silent = true, offer = false, offerUnseen = false)
+        }
     }
 
     override fun onResume() {
@@ -75,7 +81,10 @@ class MainActivity : Activity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        if (intent.getBooleanExtra(Updater.EXTRA_UPDATE, false)) checkUpdate(silent = false, offer = true)   // mod. 35
+        if (intent.getBooleanExtra(Updater.EXTRA_UPDATE, false)) {   // mod. 35
+            intent.removeExtra(Updater.EXTRA_UPDATE)
+            checkUpdate(silent = false, offer = true)
+        }
     }
 
     @Deprecated("Risultato del login")
@@ -423,15 +432,18 @@ class MainActivity : Activity() {
         updateText.text = s
     }
 
-    /** Legge update-android.json. [silent]: nessun messaggio se non c'è niente di nuovo o la rete manca. */
-    private fun checkUpdate(silent: Boolean, offer: Boolean = !silent) {
+    /**
+     * Legge update-android.json. [silent]: nessun messaggio se non c'è niente di nuovo o la rete manca.
+     * [offer]: mostra sempre la finestra; [offerUnseen]: la mostra se per quella versione non è mai apparsa.
+     */
+    private fun checkUpdate(silent: Boolean, offer: Boolean = !silent, offerUnseen: Boolean = true) {
         scope.launch {
             try {
                 val info = Updater.check(applicationContext, notify = false)
                 showUpdateStatus(info)
                 if (info == null) {
                     if (!silent) Toast.makeText(this@MainActivity, "Hai già l'ultima versione", Toast.LENGTH_SHORT).show()
-                } else if (offer) {
+                } else if (offer || (offerUnseen && Updater.dialogPending(applicationContext, info))) {
                     offerUpdate(info)
                 }
             } catch (e: kotlinx.coroutines.CancellationException) {
@@ -447,20 +459,22 @@ class MainActivity : Activity() {
 
     private fun offerUpdate(info: UpdateInfo) {
         if (isFinishing || isDestroyed) return
+        Updater.markDialogShown(applicationContext, info)
         val notes = if (info.notes.isBlank()) "" else "\n${info.notes}"
         AlertDialog.Builder(this)
             .setTitle("Nuova versione di UsageAI")
             .setMessage(
                 "Versione ${info.versionName} (build ${info.versionCode}).$notes\n\n" +
-                    "L'APK viene scaricato da GitHub, controllato (SHA-256 e firma) e poi Android chiede di installarlo. " +
-                    "Dati e credenziali restano."
+                    "L'APK viene scaricato da GitHub e controllato: SHA-256 uguale a quello pubblicato e firma uguale " +
+                    "a quella dell'app installata (protegge da file corrotti o sbagliati). Poi Android chiede di " +
+                    "installarlo. Dati e credenziali restano."
             )
             .setPositiveButton("Installa") { _, _ -> installUpdate(info) }
             .setNegativeButton("Più tardi", null)
             .show()
     }
 
-    /** Solo da un pulsante nell'app: scarica, verifica (SHA-256 e firma) e passa l'APK all'installatore. */
+    /** Solo da un pulsante nell'app: scarica, controlla (SHA-256 e firma) e passa l'APK all'installatore. */
     private fun installUpdate(info: UpdateInfo) {
         if (!packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(this)

@@ -11,10 +11,11 @@ on:
 permissions:
   contents: write
 
-# Un solo build per volta: un push nuovo annulla quello vecchio ancora in corso.
+# Un solo build per volta. Fuori da main un push nuovo annulla quello vecchio ancora in corso; su main
+# invece il build in corso finisce sempre (il nuovo aspetta), così la pubblicazione non si ferma a metà.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -65,7 +66,8 @@ jobs:
               "versionCode": int(os.environ["USAGEAI_VERSION_CODE"]),
               "versionName": m.group(1) if m else "",
               "sha256": sha,
-              "apk": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI.apk",
+              # APK con il numero della build: resta coerente con lo sha256 anche se UsageAI.apk cambia
+              "apk": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI-{os.environ['USAGEAI_VERSION_CODE']}.apk",
               "commit": os.environ["GITHUB_SHA"][:7],
               "notes": notes[:300],
               "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -90,6 +92,28 @@ jobs:
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
-          # Prima l'APK, poi il JSON: chi legge un update-android.json nuovo trova già l'APK nuovo.
-          gh release upload ultima-build UsageAI.apk --clobber
+          # Il versionCode nuovo deve superare quello pubblicato, altrimenti Android rifiuterebbe l'aggiornamento.
+          if gh release download ultima-build --pattern update-android.json --output pubblicato.json 2>/dev/null; then
+            python3 - <<'EOF'
+          import json, sys
+          old = json.load(open("pubblicato.json", encoding="utf-8")).get("versionCode", 0)
+          new = json.load(open("update-android.json", encoding="utf-8"))["versionCode"]
+          print(f"versionCode pubblicato {old}, nuovo {new}")
+          if not isinstance(old, int) or new <= old:
+              sys.exit(f"::error::versionCode {new} non più alto di quello pubblicato ({old}): pubblicazione fermata")
+          EOF
+          fi
+          # Prima l'APK numerato, poi il JSON che lo indica: JSON e APK restano sempre coerenti.
+          cp UsageAI.apk "UsageAI-${USAGEAI_VERSION_CODE}.apk"
+          gh release upload ultima-build "UsageAI-${USAGEAI_VERSION_CODE}.apk" --clobber
           gh release upload ultima-build update-android.json --clobber
+          gh release upload ultima-build UsageAI.apk --clobber     # link fisso per lo scaricamento a mano
+          # Tiene solo gli ultimi 3 APK numerati.
+          gh release view ultima-build --json assets --jq '.assets[].name' > asset.txt
+          python3 - <<'EOF' > vecchi.txt
+          import re
+          nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.apk", n.strip())))
+          for n in nums[:-3]:
+              print(f"UsageAI-{n}.apk")
+          EOF
+          while read -r a; do gh release delete-asset ultima-build "$a" --yes; done < vecchi.txt

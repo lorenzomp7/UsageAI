@@ -18,6 +18,7 @@ UPDATE_URL = "https://github.com/lorenzomp7/UsageAI/releases/download/ultima-bui
 EXE_PREFIX = "https://github.com/lorenzomp7/UsageAI/releases/download/"
 NOTIFIED_FILE = "aggiornamento.json"
 CHECK_EVERY = 24 * 3600   # secondi
+RETRY_AFTER = 30 * 60     # dopo un errore (rete assente, release in aggiornamento)
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
 
 log = logging.getLogger("usageai")
@@ -91,12 +92,14 @@ def check(app, folder: Path | None = None, fetch_fn=fetch, current: int | None =
 
 
 def loop(app, wait=None, folder: Path | None = None, fetch_fn=fetch) -> None:
-    """Subito e poi ogni 24 ore, finché l'app non si chiude."""
+    """Subito e poi ogni 24 ore (dopo un errore tra 30 minuti), finché l'app non si chiude."""
     wait = wait or app._stop.wait
     while not app._stop.is_set():
         try:
             check(app, folder, fetch_fn)
+            delay = CHECK_EVERY
         except Exception as e:
             log.info("controllo aggiornamenti non riuscito: %s", e)
-        if wait(CHECK_EVERY):
+            delay = RETRY_AFTER
+        if wait(delay):
             break

@@ -15,6 +15,7 @@ object Notifier {
     private const val CH_ACCOUNT = "account"
     private const val CH_UPDATE = "update"          // mod. 35
     private const val UPDATE_NOTIFICATION_ID = 35
+    private const val CONFIRM_NOTIFICATION_ID = 36
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -65,6 +66,28 @@ object Notifier {
             .setAutoCancel(true)
             .build()
         context.getSystemService(NotificationManager::class.java).notify(UPDATE_NOTIFICATION_ID, n)
+    }
+
+    /**
+     * Mod. 35: la conferma di installazione non si è potuta aprire (app non in primo piano).
+     * Chiesta dall'utente con «Installa», quindi esce anche con le notifiche di UsageAI spente.
+     */
+    fun installConfirm(context: Context, confirm: Intent) {
+        if (!canNotify(context)) return
+        createChannels(context)
+        val open = PendingIntent.getActivity(
+            context, CONFIRM_NOTIFICATION_ID, confirm,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = "Tocca per confermare l'installazione della nuova versione."
+        val n = Notification.Builder(context, CH_UPDATE)
+            .setSmallIcon(R.drawable.ic_stat_usage)
+            .setContentTitle("UsageAI: aggiornamento pronto")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(CONFIRM_NOTIFICATION_ID, n)
     }
 
     private fun post(context: Context, channel: String, id: Int, title: String, text: String) {

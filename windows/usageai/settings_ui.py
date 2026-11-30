@@ -46,8 +46,12 @@ def _claude_code_box(tab, row: int) -> None:
         update_status()
 
     def do_link():
-        return statusline.link(statusline.settings_file(), storage.data_dir(), statusline.command_for_this_app(),
-                               datetime.now(timezone.utc))
+        folder = storage.data_dir()
+        command, bar = statusline.prepare_command(folder)   # copia l'exe piccolo della barra in %APPDATA%
+        msg = statusline.link(statusline.settings_file(), folder, command, datetime.now(timezone.utc))
+        if statusline.is_linked(statusline.settings_file(), folder):
+            statusline.remove_old_bars(folder, keep=bar)
+        return msg
 
     def do_unlink():
         return statusline.unlink(statusline.settings_file(), storage.data_dir())

@@ -1,5 +1,6 @@
 package io.github.lorenzomp7.usageai
 
+import android.app.ActivityManager
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -34,8 +35,9 @@ class UpdateException(message: String) : Exception(message)
 /**
  * Aggiornamento dall'app (mod. 35): legge update-android.json della release «ultima-build» all'apertura
  * e ogni 24 ore, notifica una volta per versione; l'installazione parte solo dal pulsante nell'app.
- * Prima di installare: SHA-256 uguale a quello pubblicato, stesso pacchetto, versionCode atteso e
- * firma uguale a quella di UsageAI. PackageInstaller rifiuta comunque una firma diversa.
+ * Prima di installare: SHA-256 uguale a quello pubblicato, stesso pacchetto, versionCode atteso e firma
+ * uguale a quella dell'app installata. Questi controlli proteggono da file corrotti o sbagliati; la chiave
+ * di firma (debug.keystore) è pubblica nella repo, quindi non proteggono da un APK costruito ad arte.
  */
 object Updater {
     const val EXTRA_UPDATE = "usageai.update"
@@ -103,18 +105,29 @@ object Updater {
 
     /**
      * Restituisce la versione nuova, o null se quella installata è già l'ultima.
-     * Con [notify] manda la notifica (una volta per versione); senza, la versione conta come già vista.
+     * Con [notify] manda la notifica, una volta per versione.
      */
     suspend fun check(context: Context, notify: Boolean = true): UpdateInfo? {
         val info = fetchInfo(context)
         val p = prefs(context)
         p.edit().putLong("last_check_ms", System.currentTimeMillis()).apply()
         if (!isNewer(info, installedVersionCode(context))) return null
-        if (shouldNotify(info, p.getLong("notified_version_code", 0L))) {
-            if (notify) Notifier.update(context, info)
+        if (notify && shouldNotify(info, p.getLong("notified_version_code", 0L))) {
+            Notifier.update(context, info)
             p.edit().putLong("notified_version_code", info.versionCode).apply()
         }
         return info
+    }
+
+    /** Vero se la finestra di aggiornamento per questa versione non è ancora stata mostrata. */
+    fun dialogPending(context: Context, info: UpdateInfo): Boolean =
+        shouldNotify(info, prefs(context).getLong("shown_version_code", 0L))
+
+    fun markDialogShown(context: Context, info: UpdateInfo) {
+        val p = prefs(context)
+        if (info.versionCode > p.getLong("shown_version_code", 0L)) {
+            p.edit().putLong("shown_version_code", info.versionCode).apply()
+        }
     }
 
     /** Scarica l'APK in cache (massimo 100 MB) calcolando lo SHA-256, poi fa tutte le verifiche. */
@@ -229,7 +242,10 @@ class UpdateWorker(context: Context, params: WorkerParameters) : CoroutineWorker
     }
 }
 
-/** Esito di PackageInstaller: apre la conferma di Android o mostra l'errore. */
+/**
+ * Esito di PackageInstaller: apre la conferma di Android o mostra l'errore. Se l'app non è in primo piano
+ * Android non lascia aprire la conferma: allora arriva una notifica che la apre al tocco.
+ */
 class InstallResultReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
@@ -237,11 +253,14 @@ class InstallResultReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = confirmIntent(intent) ?: return
                 confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (!inForeground()) {
+                    Notifier.installConfirm(context, confirm)
+                    return
+                }
                 try {
                     context.startActivity(confirm)
                 } catch (e: Exception) {
-                    Toast.makeText(context, "Installazione non riuscita: ${e.message ?: "conferma non aperta"}",
-                        Toast.LENGTH_LONG).show()
+                    Notifier.installConfirm(context, confirm)
                 }
             }
             PackageInstaller.STATUS_SUCCESS -> Unit
@@ -252,8 +271,15 @@ class InstallResultReceiver : BroadcastReceiver() {
         }
     }
 
+    private fun inForeground(): Boolean {
+        val state = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(state)
+        return state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    // La versione tipizzata di getParcelableExtra ha un difetto su Android 13: si usa da Android 14.
     private fun confirmIntent(intent: Intent): Intent? =
-        if (Build.VERSION.SDK_INT >= 33) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
+        if (Build.VERSION.SDK_INT >= 34) intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent::class.java)
         else legacyIntent(intent)
 
     @Suppress("DEPRECATION")

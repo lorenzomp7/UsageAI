@@ -270,7 +270,7 @@ class MainActivity : Activity() {
             val margin = marginField.text.toString().trim().toIntOrNull()
                 ?: throw IllegalArgumentException("Il margine deve essere un numero intero")
             require(margin in 1..50) { "Il margine sul ritmo va da 1 a 50 punti" }
-            // copy(): i campi che questa schermata non mostra (es. forecastEnabled) restano come sono.
+            // copy: i campi che questa schermata non mostra restano come sono (es. resetEnabled).
             store.settings = store.settings.copy(
                 shortEnabled = shortBox.isChecked,
                 longEnabled = longBox.isChecked,

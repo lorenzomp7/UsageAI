@@ -7,9 +7,10 @@ import webbrowser
 from datetime import datetime, timezone
 
 from . import storage
-from .core import Window, evaluate, forget_last_util, format_reset, next_reset_check, pace_text, today_text
+from .core import Window, evaluate, format_reset, pace_text, today_text
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
+from .core import forget_last_util, next_reset_check   # mod. 4 e 57
 from .providers import base as providers_base
 from .registra import Registratore
 

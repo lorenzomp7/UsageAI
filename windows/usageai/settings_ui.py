@@ -4,8 +4,9 @@ Ogni avviso e ogni servizio ha il suo interruttore.
 """
 from __future__ import annotations
 
-import tkinter as tk
 from dataclasses import replace
+
+import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .core import Settings, parse_thresholds
@@ -120,7 +121,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
 
     def save():
         try:
-            # replace(): i campi che questa finestra non mostra (es. forecast_enabled) restano come sono.
+            # replace: i campi che questa finestra non mostra restano come sono (es. reset_alerts_enabled).
             new = replace(
                 settings,
                 notifications_enabled=notif_var.get(),

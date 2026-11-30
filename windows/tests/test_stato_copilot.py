@@ -226,3 +226,119 @@ def test_menu_shows_status(monkeypatch, tmp_path):
                 self.text, self.action = text, action
     items = list(a.status_items(_Pystray))
     assert [i.text for i in items] == ["Stato di Claude: Disservizio in corso: Partial System Outage"]
+
+
+# ---------------- Mod. 11: Copilot con il codice di GitHub ----------------
+
+from usageai import copilot_login as cl   # noqa: E402
+
+DEVICE = json.dumps({"device_code": "codice-dispositivo-finto", "user_code": "WDJB-MJHT",
+                     "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 5})
+
+
+def test_client_id_is_not_invented():
+    assert cl.COPILOT_CLIENT_ID == ""   # finché l'utente non registra l'OAuth App
+    from usageai.providers.copilot import CopilotProvider
+    assert "Accedi con GitHub" not in CopilotProvider.help   # senza client_id resta l'aiuto di prima
+
+
+def test_device_code_valid_and_checks():
+    d = cl.github_device_code(DEVICE)
+    assert (d.device_code, d.user_code, d.verification_uri, d.interval, d.expires_in) == \
+        ("codice-dispositivo-finto", "WDJB-MJHT", "https://github.com/login/device", 5, 900)
+    for uri in ("http://github.com/login/device", "https://evil.example.com/login/device", "https://github.com.evil.io/x"):
+        with pytest.raises(cl.LoginError):
+            cl.github_device_code(DEVICE.replace("https://github.com/login/device", uri))
+    with pytest.raises(cl.LoginError):
+        cl.github_device_code(DEVICE.replace("WDJB-MJHT", "wdjb mjht"))
+    fast = json.loads(DEVICE) | {"interval": 0, "expires_in": 10}
+    slow = json.loads(DEVICE) | {"interval": 99}
+    assert (cl.github_device_code(json.dumps(fast)).interval, cl.github_device_code(json.dumps(fast)).expires_in) == (1, 60)
+    assert cl.github_device_code(json.dumps(slow)).interval == 30
+    with pytest.raises(cl.LoginError, match="non è attivo"):
+        cl.github_device_code('{"error":"device_flow_disabled"}')
+
+
+@pytest.mark.parametrize("body,kind,value", [
+    ('{"access_token":"gho_finto123","token_type":"bearer","scope":"read:user"}', cl.TOKEN, "gho_finto123"),
+    ('{"error":"authorization_pending"}', cl.PENDING, ""),
+    ('{"error":"slow_down","interval":10}', cl.SLOW_DOWN, ""),
+    ('{"error":"expired_token"}', cl.FAILED, "Il codice è scaduto: riprova."),
+    ('{"error":"token_expired"}', cl.FAILED, "Il codice è scaduto: riprova."),
+    ('{"error":"access_denied"}', cl.FAILED, "Accesso negato su GitHub."),
+    ('{"error":"device_flow_disabled"}', cl.FAILED, "L'accesso con codice non è attivo per l'app UsageAI su GitHub."),
+    ('{"error":"incorrect_client_credentials"}', cl.FAILED,
+     "Identificativo dell'app GitHub non valido: aggiorna UsageAI."),
+    ('{"error":"incorrect_device_code"}', cl.FAILED, "Accesso a GitHub non riuscito (incorrect_device_code)."),
+    ("non json", cl.FAILED, "Risposta di GitHub non leggibile."),
+    ('{"access_token":"gho_x\\r\\nX-Altro: 1"}', cl.FAILED, "Risposta di GitHub non leggibile."),
+])
+def test_github_poll(body, kind, value):
+    assert cl.github_poll(body) == cl.GithubPoll(kind, value)
+
+
+def _fake_post(answers):
+    calls = []
+
+    def post(url, data):
+        calls.append((url, dict(data)))
+        return answers.pop(0)
+    return post, calls
+
+
+def test_login_reaches_token_with_slow_down():
+    post, calls = _fake_post([(200, DEVICE), (200, '{"error":"authorization_pending"}'),
+                              (200, '{"error":"slow_down"}'), (200, '{"access_token":"gho_finto123"}')])
+    slept, shown = [], []
+    token = cl.login("client-di-prova", post=post, on_code=shown.append, sleep=slept.append)
+    assert token == "gho_finto123" and shown[0].user_code == "WDJB-MJHT"
+    assert calls[0] == (cl.DEVICE_CODE_URL, {"client_id": "client-di-prova", "scope": "read:user"})
+    assert calls[1] == (cl.TOKEN_URL, {"client_id": "client-di-prova", "device_code": "codice-dispositivo-finto",
+                                       "grant_type": "urn:ietf:params:oauth:grant-type:device_code"})
+    assert sum(slept) == 5 + 5 + 10   # dopo slow_down l'attesa cresce di 5 secondi
+
+
+def test_login_errors_cancel_and_expiry():
+    post, _ = _fake_post([(200, DEVICE), (200, '{"error":"access_denied"}')])
+    with pytest.raises(cl.LoginError, match="negato"):
+        cl.login("client-di-prova", post=post, sleep=lambda s: None)
+    post, _ = _fake_post([(503, "")])
+    with pytest.raises(cl.LoginError, match="HTTP 503"):
+        cl.login("client-di-prova", post=post, sleep=lambda s: None)
+    post, calls = _fake_post([(200, DEVICE)])
+    assert cl.login("client-di-prova", post=post, cancelled=lambda: True, sleep=lambda s: None) is None
+    assert len(calls) == 1
+    t = [0.0]
+    post, _ = _fake_post([(200, DEVICE)] + [(200, '{"error":"authorization_pending"}')] * 200)
+
+    def sleep(s):
+        t[0] += s
+    with pytest.raises(cl.LoginError, match="scaduto"):
+        cl.login("client-di-prova", post=post, sleep=sleep, clock=lambda: t[0])
+    with pytest.raises(cl.LoginError):
+        cl.login("", post=post)
+
+
+def test_settings_box_fills_the_token(monkeypatch):
+    """Il riquadro con una post finta arriva al token e riempie la variabile (serve un display: Windows, CI)."""
+    tk = pytest.importorskip("tkinter")
+    from usageai.settings_ui import _copilot_login_box
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        pytest.skip(f"nessun display: {e}")
+    try:
+        frame = tk.Frame(root)
+        var = tk.StringVar(master=root)
+        assert _copilot_login_box(frame, 0, var, client_id="") is None   # senza client_id niente riquadro
+        post, _ = _fake_post([(200, DEVICE), (200, '{"access_token":"gho_finto123"}')])
+        box = _copilot_login_box(frame, 0, var, client_id="client-di-prova", post=post, start=lambda f: f())
+        button = next(w for w in box.winfo_children() if str(w.cget("text") if "text" in w.keys() else "")
+                      == "Accedi con GitHub")
+        monkeypatch.setattr(cl, "_sleep", lambda s: None)
+        button.invoke()
+        for _ in range(20):
+            root.update()
+        assert var.get() == "gho_finto123"
+    finally:
+        root.destroy()

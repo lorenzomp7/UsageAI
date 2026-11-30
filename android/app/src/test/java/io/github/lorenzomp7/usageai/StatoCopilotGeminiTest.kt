@@ -135,4 +135,48 @@ class StatoCopilotGeminiTest {
         assertTrue(STATUS_SOURCES.all { it.apiUrl.startsWith("https://") && it.pageUrl.startsWith("https://") })
         assertEquals(listOf("gemini"), STATUS_SOURCES.filter { it.google }.map { it.provider })
     }
+
+    // ---------------- Mod. 11: Copilot con il codice di GitHub ----------------
+
+    private val device = """{"device_code":"codice-dispositivo-finto","user_code":"WDJB-MJHT",""" +
+        """"verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"""
+
+    @Test fun clientIdIsNotInvented() {
+        assertEquals("", COPILOT_CLIENT_ID)   // finché l'utente non registra l'OAuth App
+    }
+
+    @Test fun deviceCodeValidAndChecks() {
+        assertEquals(GithubDeviceCode("codice-dispositivo-finto", "WDJB-MJHT", "https://github.com/login/device", 5, 900),
+            githubDeviceCode(device))
+        for (uri in listOf("http://github.com/login/device", "https://evil.example.com/login/device", "https://github.com.evil.io/x"))
+            assertThrows<ApiException> { githubDeviceCode(device.replace("https://github.com/login/device", uri)) }
+        assertThrows<ApiException> { githubDeviceCode(device.replace("WDJB-MJHT", "wdjb mjht")) }
+        val fast = githubDeviceCode(device.replace("\"interval\":5", "\"interval\":0").replace("900", "10"))
+        assertEquals(1L, fast.interval)
+        assertEquals(60L, fast.expiresIn)
+        assertEquals(30L, githubDeviceCode(device.replace("\"interval\":5", "\"interval\":99")).interval)
+        try {
+            githubDeviceCode("""{"error":"device_flow_disabled"}""")
+            throw AssertionError("attesa ApiException")
+        } catch (e: ApiException) {
+            assertEquals("L'accesso con codice non è attivo per l'app UsageAI su GitHub.", e.message)
+        }
+    }
+
+    @Test fun githubPollCases() {
+        val cases = listOf(
+            """{"access_token":"gho_finto123","token_type":"bearer","scope":"read:user"}""" to GithubPoll.Token("gho_finto123"),
+            """{"error":"authorization_pending"}""" to GithubPoll.Pending,
+            """{"error":"slow_down","interval":10}""" to GithubPoll.SlowDown,
+            """{"error":"expired_token"}""" to GithubPoll.Failed("Il codice è scaduto: riprova."),
+            """{"error":"token_expired"}""" to GithubPoll.Failed("Il codice è scaduto: riprova."),
+            """{"error":"access_denied"}""" to GithubPoll.Failed("Accesso negato su GitHub."),
+            """{"error":"device_flow_disabled"}""" to GithubPoll.Failed("L'accesso con codice non è attivo per l'app UsageAI su GitHub."),
+            """{"error":"incorrect_client_credentials"}""" to GithubPoll.Failed("Identificativo dell'app GitHub non valido: aggiorna UsageAI."),
+            """{"error":"incorrect_device_code"}""" to GithubPoll.Failed("Accesso a GitHub non riuscito (incorrect_device_code)."),
+            "non json" to GithubPoll.Failed("Risposta di GitHub non leggibile."),
+            """{"access_token":"gho_x\r\nX-Altro: 1"}""" to GithubPoll.Failed("Risposta di GitHub non leggibile."),
+        )
+        for ((body, expected) in cases) assertEquals(body, expected, githubPoll(body))
+    }
 }

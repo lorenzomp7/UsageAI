@@ -298,7 +298,7 @@ class MainActivity : Activity() {
 
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
             if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { openLogin(s, null) })
-            s.deviceLogin?.let { login -> buttons.addView(smallButton("Codice") { deviceLogin(s, login) }) }
+            s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { deviceLogin(s, login) }) }   // mod. 11
             buttons.addView(smallButton("Incolla") { askCredential(s) })
             if (credential != null) buttons.addView(smallButton("Cancella") { remove(s) })
             servicesBox.addView(buttons)

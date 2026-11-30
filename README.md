@@ -27,6 +27,7 @@ Ci sono due app che fanno la stessa cosa:
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |
+| Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
 
 ## Avvisi
 
@@ -76,6 +77,18 @@ Quando un servizio risponde con campi mai visti (o la prima volta), l'app ne sal
 cookie, email e identificativi in `%APPDATA%\UsageAI\registrazioni` (una al giorno per indirizzo, al massimo 200 file).
 Servono a leggere i campi non documentati (previsione di Claude, ricerche di Perplexity…) su dati veri. Niente esce
 dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salvate») e si spegne in Impostazioni.
+
+## Riquadro e widget (solo Android)
+
+- **Riquadro nelle Impostazioni rapide**: apri le Impostazioni rapide → matita (Modifica) → trascina «UsageAI» fra i riquadri attivi. Mostra la % della finestra più critica fra i servizi attivi e il nome del servizio, ad esempio «72% · Claude». Un tocco avvia un controllo e il valore si aggiorna in pochi secondi (senza connessione mostra «In attesa di rete»); la pressione lunga apre l'app. Il riquadro è acceso se una finestra ha raggiunto la sua soglia più bassa (sessioni brevi o periodi lunghi, se quelle soglie sono attive).
+- **Widget «UsageAI · servizio» (2×2)**: quando lo aggiungi nella Home scegli il servizio (fra quelli configurati e accesi) e la finestra, oppure «la più critica». Mostra il servizio, la finestra, un anello colorato con la % al centro (verde sotto il 60%, arancione fino all'85%, poi rosso) e il reset sotto; un tocco aggiorna. Per cambiare servizio o finestra: pressione lunga sul widget → Modifica. Puoi aggiungerne più di uno, ad esempio uno per Claude e uno per Codex. Se il servizio viene spento o la credenziale tolta, il widget lo dice e un tocco riapre la scelta.
+  - **«Il più critico fra tutti i servizi»** è la prima voce della scelta: il widget mostra sempre la finestra più critica, di qualunque servizio, e cambia servizio da solo quando un altro supera il primo. Sotto l'anello ci sono il servizio e il reset, ad esempio «Claude» e «reset tra 3h20».
+- **Widget «UsageAI · più servizi» (4×1, ridimensionabile)**: da 1 a 4 servizi, ognuno con il suo disegno. Quando lo aggiungi scegli:
+  - l'**aspetto**: anello, barra, numero grande o semaforo (un cerchio del colore del livello con la % sotto), sempre verde, arancione o rosso come l'anello;
+  - **cosa mostrare**: i più critici scelti da UsageAI (1, 3 o 4, cambiano da soli quando un servizio supera un altro) oppure fino a 4 servizi scelti da te, nell'ordine in cui li spunti. Un servizio scelto ma poi spento dice «servizio spento», uno ancora senza controlli «nessun dato».
+
+  Nel 4×1 i disegni stanno in fila; se lo allarghi in altezza (4×2) quattro servizi vanno su due righe. Accanto o sotto ogni disegno ci sono il servizio e quando arriva il reset («tra 3h20», «ven 09:00»). Un tocco sul widget o sul pulsante in alto a destra aggiorna, con una vibrazione breve che segue le impostazioni di vibrazione delle notifiche e «Non disturbare» (se lì è spenta, niente vibrazione: l'aggiornamento parte lo stesso). «⚠» davanti al nome indica un servizio il cui ultimo controllo non è andato a buon fine. Il testo non scende sotto circa 10 sp: se il widget è stretto sparisce prima la riga del reset, poi il nome si accorcia e, al limite, si vedono meno servizi. Ogni widget ha aspetto e servizi propri, quindi puoi metterne più di uno; per cambiarlo: pressione lunga → Modifica.
+- **Widget «UsageAI · elenco» (4×3, ridimensionabile)**: tutte le finestre di tutti i servizi, dalla più critica, con %, barra, motivo («esaurita») e reset; l'elenco scorre, quindi con molti servizi non si perde nulla. In alto l'ora dell'ultimo controllo (e quanti servizi sono in errore) e il pulsante aggiorna; prima del primo controllo un tocco sull'elenco vuoto apre l'app. Un tocco su una riga apre la pagina di consumo di quel servizio. Se lo riduci sotto i 115 dp di altezza (una riga di icone, o poco più) mostra solo la finestra più critica, sempre con il pulsante aggiorna.
 
 ## Scaricare le app
 

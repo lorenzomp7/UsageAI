@@ -6,6 +6,10 @@
     <!-- mod. 57: dopo un riavvio del telefono l'allarme del reset va riprogrammato -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- mod. 22 e 23: al tocco su riquadro e widget, «In attesa di rete» se manca la connessione -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- mod. 62: vibrazione breve al tocco sul pulsante aggiorna del widget «più servizi» -->
+    <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
     <application
@@ -23,12 +27,102 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- mod. 22: pressione lunga sul riquadro delle Impostazioni rapide = apre l'app -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
 
         <activity
             android:name=".LoginActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
+
+        <!-- mod. 22: riquadro nelle Impostazioni rapide -->
+        <service
+            android:name=".UsageTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_usage"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- mod. 23: widget 2×2 ad anello per un solo servizio -->
+        <receiver
+            android:name=".RingWidget"
+            android:exported="false"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/ring_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ring_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".RingWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/ring_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- mod. 62 e 63: widget con da 1 a 4 servizi (anello, barra, numero grande, semaforo), 4×1 e 4×2 -->
+        <receiver
+            android:name=".MultiWidget"
+            android:exported="false"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/multi_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/multi_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".MultiWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/multi_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!-- mod. 24: widget a elenco di tutte le finestre, che scorre e si ridimensiona -->
+        <receiver
+            android:name=".ListWidget"
+            android:exported="false"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/list_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/list_widget_info" />
+        </receiver>
+
+        <service
+            android:name=".ListWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS" />
+
+        <!-- mod. 24: tocco su una riga dell'elenco = pagina del servizio (esplicita, non esportata) -->
+        <activity
+            android:name=".UsagePageActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <receiver
             android:name=".UsageWidget"

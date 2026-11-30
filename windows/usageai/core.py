@@ -47,6 +47,7 @@ PROVIDER_NAMES = {
     "openrouter": "OpenRouter",
     "kimi": "Kimi Code",
     "zai": "z.ai",
+    "deepseek": "DeepSeek",
 }
 
 
@@ -68,6 +69,8 @@ class Window:
     recent_per_hour: float | None = None   # mod. 54: ritmo recente (punti all'ora), calcolato dall'app
     recent_hours: float | None = None      # mod. 54: ore vere coperte dal ritmo recente (per la frase)
     work_days: int = 7                     # mod. 3: giorni di uso a settimana (solo periodi lunghi)
+    amount: float | None = None            # mod. 14: saldo prepagato (numero), solo righe informative
+    expires_at: datetime | None = None     # mod. 52: scadenza dei crediti, solo righe informative
 
     @property
     def is_info(self) -> bool:
@@ -97,6 +100,7 @@ class Settings:
     forecast_enabled: bool = True        # mod. 1: avviso «finisci prima del reset»
     reset_alerts_enabled: bool = False   # mod. 4: avviso di reset avvenuto (spento di default)
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
+    balance_low: float = 5.0             # mod. 14: sotto questa cifra il saldo è «basso»
     unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
     unused_long_hours: int = 12
     unused_long_pct: int = 40

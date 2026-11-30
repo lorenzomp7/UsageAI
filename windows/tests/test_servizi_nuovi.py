@@ -11,7 +11,9 @@ import pytest
 from usageai import diag
 from usageai.core import PROVIDER_NAMES
 from usageai.providers import BY_ID, ApiError, AuthError
-from usageai.providers import zai
+from usageai.providers import deepseek, zai
+from usageai import saldi, storage
+from usageai.core import Window
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures"
@@ -125,3 +127,82 @@ def test_zai_names_and_diagnostics():
     assert PROVIDER_NAMES["zai"] == "z.ai" and BY_ID["zai"].name == "z.ai"
     assert diag.servizio("https://api.z.ai/api/monitor/usage/quota/limit") == "zai"
     assert diag.servizio("https://open.bigmodel.cn/api/monitor/usage/quota/limit") == "zai"
+
+
+# ---------------- DeepSeek (mod. 14) ----------------
+
+# Fixture costruita sullo schema della documentazione ufficiale («Get User Balance»): da confermare con una risposta vera.
+DEEPSEEK_BOTH = {"is_available": True, "balance_infos": [
+    {"currency": "CNY", "total_balance": "30.00", "granted_balance": "0.00", "topped_up_balance": "30.00"},
+    {"currency": "USD", "total_balance": "4.20", "granted_balance": "1.20", "topped_up_balance": "3.00"}]}
+
+
+def test_deepseek_prefers_usd_and_splits_topped_up_and_granted():
+    (w,) = deepseek.parse(DEEPSEEK_BOTH)
+    assert (w.key, w.label) == ("deepseek:balance", "Saldo")
+    assert w.note == "4,20 $ (ricaricati 3,00 $ · omaggio 1,20 $)"
+    assert w.amount == pytest.approx(4.2) and w.is_info and w.resets_at is None
+
+
+def test_deepseek_only_cny_zero_and_unavailable():
+    def note(available, cur, total, granted="0.00"):
+        return deepseek.parse({"is_available": available, "balance_infos": [
+            {"currency": cur, "total_balance": total, "granted_balance": granted, "topped_up_balance": total}]})[0].note
+    assert note(True, "CNY", "30.00") == "30,00 CNY"
+    assert note(False, "USD", "0.00") == "0,00 $: ricarica il credito"
+    assert note(False, "USD", "2.50", "0") == "2,50 $ · non utilizzabile per le API"
+
+
+def test_deepseek_empty_is_an_error():
+    with pytest.raises(ApiError, match="DeepSeek non riporta un saldo per questa chiave."):
+        deepseek.parse({"is_available": False, "balance_infos": []})
+    with pytest.raises(ApiError, match="Risposta di DeepSeek cambiata."):
+        deepseek.parse({"x": 1})
+
+
+def test_deepseek_fetch_maps_401():
+    http = Http(Resp(200, DEEPSEEK_BOTH))
+    assert BY_ID["deepseek"].fetch(" sk-x ", http, {})[0].amount == pytest.approx(4.2)
+    assert http.calls[0][0] == "https://api.deepseek.com/user/balance"
+    assert http.calls[0][1]["Authorization"] == "Bearer sk-x"
+    with pytest.raises(AuthError, match="La chiave di DeepSeek non è valida."):
+        BY_ID["deepseek"].fetch("sk-x", Http(Resp(401, "{}")), {})
+
+
+def test_money_text_formats():
+    assert saldi.money_text(4.2, "USD") == "4,20 $"
+    assert saldi.money_text(30, "cny") == "30,00 CNY"
+
+
+def test_low_balance_threshold():
+    def bal(v):
+        return Window("deepseek", "deepseek:balance", "Saldo", 0.0, None, None, note="x", amount=v)
+    assert saldi.is_low_balance(bal(4.99), 5)
+    assert not saldi.is_low_balance(bal(5.0), 5)
+    assert not saldi.is_low_balance(bal(None), 5)
+
+
+@pytest.mark.parametrize("raw, expected", [
+    (2.5, 2.5), (0, 0.0), (10000, 10000.0), ("3", 5.0), (True, 5.0), (float("nan"), 5.0), (-1, 5.0), (10001, 5.0)])
+def test_balance_low_setting_is_validated(tmp_path, monkeypatch, raw, expected):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    (tmp_path / "UsageAI").mkdir()
+    (tmp_path / "UsageAI" / "config.json").write_text(json.dumps({"balance_low": raw}), encoding="utf-8")
+    assert storage.load_settings().balance_low == expected
+
+
+def test_low_balance_row_has_warning_in_menu(tmp_path, monkeypatch):
+    from test_app import FakeProvider, setup
+    row = deepseek.parse(DEEPSEEK_BOTH)
+    a, _ = setup(tmp_path, monkeypatch, [FakeProvider("deepseek", "DeepSeek", row)], {"deepseek": "k"})
+    a.check_once()
+    assert "   ⚠ Saldo: 4,20 $ (ricaricati 3,00 $ · omaggio 1,20 $)" in a.menu_lines()   # soglia di default: 5
+    a.settings.balance_low = 4
+    assert "   Saldo: 4,20 $ (ricaricati 3,00 $ · omaggio 1,20 $)" in a.menu_lines()
+    a.settings.balance_low = 10
+    assert "   ⚠ Saldo: 4,20 $ (ricaricati 3,00 $ · omaggio 1,20 $)" in a.menu_lines()
+
+
+def test_deepseek_names_and_diagnostics():
+    assert PROVIDER_NAMES["deepseek"] == "DeepSeek" and BY_ID["deepseek"].name == "DeepSeek"
+    assert diag.servizio("https://api.deepseek.com/user/balance") == "deepseek"

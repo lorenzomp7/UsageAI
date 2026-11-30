@@ -66,6 +66,9 @@ def load_settings() -> Settings:
     wd = raw.get("work_days")   # mod. 3
     if isinstance(wd, int) and not isinstance(wd, bool) and 4 <= wd <= 7:
         s.work_days = wd
+    bl = raw.get("balance_low")   # mod. 14: numero finito da 0 a 10000 (anche intero), niente booleani
+    if isinstance(bl, (int, float)) and not isinstance(bl, bool) and math.isfinite(bl) and 0 <= bl <= 10000:
+        s.balance_low = float(bl)
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:

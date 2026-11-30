@@ -807,6 +807,41 @@ object Parsers {
         return out
     }
 
+    // ---------------- DeepSeek (mod. 14) ----------------
+
+    /**
+     * api.deepseek.com/user/balance (API ufficiale, documentazione «Get User Balance»): is_available e
+     * balance_infos[] con currency (CNY o USD), total_balance, granted_balance, topped_up_balance (stringhe).
+     * Come CodexBar: con più valute si sceglie USD; ricaricato e omaggio restano separati; con
+     * is_available = false e saldo maggiore di zero il saldo «non è utilizzabile per le API».
+     * Una sola riga informativa «Saldo», con il numero in [UsageWindow.amount] per la soglia del saldo basso.
+     */
+    fun deepseek(json: String): List<UsageWindow> {
+        val root = parseJson(json).obj() ?: throw ApiException("Risposta di DeepSeek cambiata.")
+        val infos = root["balance_infos"] as? JsonArray ?: throw ApiException("Risposta di DeepSeek cambiata.")
+        data class Bal(val currency: String, val total: Double, val topped: Double?, val granted: Double?)
+        val balances = infos.mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            val currency = o["currency"].str()?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val topped = o["topped_up_balance"].num()
+            val granted = o["granted_balance"].num()
+            val total = o["total_balance"].num()
+                ?: if (topped != null || granted != null) (topped ?: 0.0) + (granted ?: 0.0) else return@mapNotNull null
+            Bal(currency, total, topped, granted)
+        }
+        if (balances.isEmpty()) throw ApiException("DeepSeek non riporta un saldo per questa chiave.")
+        val b = balances.firstOrNull { it.currency == "USD" } ?: balances.first()
+        val note = if (b.total <= 0.0) "${moneyText(b.total, b.currency)}: ricarica il credito" else buildString {
+            append(moneyText(b.total, b.currency))
+            if (b.granted != null && b.granted > 0.0) {
+                val topped = b.topped ?: (b.total - b.granted)
+                append(" (ricaricati ${moneyText(topped, b.currency)} · omaggio ${moneyText(b.granted, b.currency)})")
+            }
+            if ((root["is_available"] as? JsonPrimitive)?.booleanOrNull == false) append(" · non utilizzabile per le API")
+        }
+        return listOf(UsageWindow("deepseek", "deepseek:balance", "Saldo", 0.0, null, null, note = note, amount = b.total))
+    }
+
     // ---------------- Accesso con codice (Codex, Grok) ----------------
 
     /** Claim del payload di un JWT (senza verificare la firma: serve solo a leggere scadenza e account). */

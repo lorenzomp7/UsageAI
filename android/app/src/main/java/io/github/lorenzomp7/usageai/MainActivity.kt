@@ -50,6 +50,7 @@ class MainActivity : Activity() {
     private lateinit var quietBox: CheckBox                  // mod. 38
     private lateinit var quietStartField: EditText
     private lateinit var quietEndField: EditText
+    private lateinit var balanceLowField: EditText           // mod. 14
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
@@ -208,6 +209,8 @@ class MainActivity : Activity() {
         col.addView(indent(text("Alle ore (0-23)", 14f)))
         quietEndField = field("7").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
         col.addView(indent(text("Gli avvisi della notte arrivano tutti insieme alla fine.", 12f, dim = 0.6f)))
+        col.addView(indent(text("Saldo prepagato basso sotto (DeepSeek, nella valuta del saldo)", 14f)))
+        balanceLowField = field("5").apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }.also { col.addView(indent(it)) }
         col.addView(button("Salva impostazioni") { saveSettings() })
 
         col.addView(text(
@@ -267,7 +270,10 @@ class MainActivity : Activity() {
             }
             for (w in mine) {
                 if (w.isInfo) {
-                    servicesBox.addView(text("${w.label}: ${w.note}", 14f, dim = 0.8f).apply { setPadding(0, dp(8), 0, 0) })
+                    servicesBox.addView(text("${w.label}: ${w.note}", 14f, dim = 0.8f).apply {
+                        setPadding(0, dp(8), 0, 0)
+                        if (isLowBalance(w, SaldiPrefs.lowThreshold(this@MainActivity))) setTextColor(0xFFE68C14.toInt())   // mod. 14: saldo basso in arancione
+                    })
                     continue
                 }
                 val row = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(0, dp(8), 0, 0) }
@@ -347,6 +353,7 @@ class MainActivity : Activity() {
             quietStartField.setText(q.startHour.toString())
             quietEndField.setText(q.endHour.toString())
         }
+        balanceLowField.setText(SaldiPrefs.lowThresholdText(this))   // mod. 14
     }
 
     private fun saveSettings() {
@@ -366,6 +373,8 @@ class MainActivity : Activity() {
             val quietStart: Int = intIn(quietStartField, 0..23, quietError)
             val quietEnd: Int = intIn(quietEndField, 0..23, quietError)
             require(quietStart != quietEnd) { quietError }
+            val balanceLow: Double = balanceLowField.text.toString().trim().replace(',', '.').toDoubleOrNull()
+                ?.takeIf { it.isFinite() && it in 0.0..10000.0 } ?: throw IllegalArgumentException("Saldo basso: un numero da 0 a 10000")   // mod. 14
             val margin = marginField.text.toString().trim().toIntOrNull()
                 ?: throw IllegalArgumentException("Il margine deve essere un numero intero")
             require(margin in 1..50) { "Il margine sul ritmo va da 1 a 50 punti" }
@@ -391,6 +400,7 @@ class MainActivity : Activity() {
             store.authAlertsEnabled = authBox.isChecked
             store.backgroundEnabled = backgroundBox.isChecked
             store.quietHours = QuietHours(quietBox.isChecked, quietStart, quietEnd)
+            SaldiPrefs.setLowThreshold(this, balanceLow)   // mod. 14
             UsageWorker.applySetting(this)
             ResetAlarm.update(this)
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()

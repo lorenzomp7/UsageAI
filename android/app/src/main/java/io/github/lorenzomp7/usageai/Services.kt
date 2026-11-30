@@ -514,7 +514,27 @@ object ZaiService : Service(
     }
 }
 
+object DeepSeekService : Service(
+    id = "deepseek",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Chiave API di DeepSeek",
+    pasteHelp = "Crea una chiave su platform.deepseek.com → API keys (inizia con «sk-») e incollala qui. " +
+        "UsageAI legge solo il saldo prepagato.",
+    usagePage = "https://platform.deepseek.com",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val r = http.get("https://api.deepseek.com/user/balance", mapOf(
+            "Authorization" to "Bearer ${credential.trim()}",
+            "Accept" to "application/json",
+        ))
+        if (r.status == 401 || r.status == 403) throw AuthException("La chiave di DeepSeek non è valida.")
+        return Parsers.deepseek(Http.require(r))
+    }
+}
+
 val SERVICES: List<Service> = listOf(
     ClaudeService, CodexService, GeminiService, CursorService, CopilotService,
-    PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService,
+    PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService, DeepSeekService,
 )

@@ -17,6 +17,7 @@ Servizi supportati:
 | **OpenRouter** | Limite di spesa della chiave, credito prepagato | Chiave API | Chiave API |
 | **Kimi Code** | Settimana, finestre brevi (es. 5 ore), spesa extra del mese e credito extra | Chiave API di Kimi Code | Da solo, se usi la CLI di Kimi Code; altrimenti chiave API |
 | **z.ai** (GLM Coding Plan) | Sessione 5 ore, settimana e strumenti MCP del Coding Plan | Chiave API («cn:» davanti per bigmodel.cn) | Chiave API |
+| **DeepSeek** | Saldo prepagato (ricaricato e omaggio) | Chiave API | Chiave API |
 
 La chat normale di ChatGPT non ha un contatore di consumo: di OpenAI si leggono solo i limiti di Codex.
 
@@ -45,6 +46,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Giorni di uso a settimana | tutti (7) | Ritmo, previsione e quota contano solo lun-sab, lun-ven o lun-gio |
 | Quota giornaliera | acceso | L'avviso sul 14,29% al giorno (con lun-ven il 20%) |
 | Accesso scaduto | acceso | L'avviso quando una credenziale scade |
+| Saldo prepagato basso | sotto 5 | La riga «Saldo» di DeepSeek diventa arancione (su Windows con «⚠») sotto questa cifra, nella valuta del saldo |
 | Avviso di reset | spento | L'avviso «di nuovo disponibile» quando una finestra quasi esaurita si azzera |
 | Quota non usata | spento | L'avviso «ancora 65% da usare» quando una finestra sta per azzerarsi con molta quota libera |
 | Ore di silenzio | spento | Di notte (23-7 di default) le notifiche non critiche aspettano la fine e arrivano in un solo riassunto |
@@ -65,6 +67,7 @@ Come funzionano:
 - **Segno del ritmo sulle barre**: nelle barre del widget 3×3 e dell'app un segno verticale tratteggiato indica dove saresti usando il limite in modo uniforme; la parte della barra oltre il segno è più scura (stai consumando più in fretta della media). Esempio: settimana al 50% dopo 2 giorni su 7 → segno al 29%. Il lettore di schermo legge «ritmo costante 29%, in deficit di 21%».
 - **Quota giornaliera**: un periodo lungo diviso per i suoi giorni (con i giorni di uso, solo quelli) dà quanto puoi usare al giorno: settimana = 100% / 7 = 14,29% (lun-ven: 100% / 5 = 20%), mese di 30 giorni = 3,33%. Se in un giorno di calendario (da mezzanotte) superi la quota, ricevi un avviso, una volta al giorno. L'app e il menu mostrano anche «oggi +X% su 14,3% al giorno». Il conteggio di oggi parte dall'ultimo valore visto ieri; dopo un reset riparte da zero.
 - Se un servizio non risponde, gli altri vengono controllati lo stesso. Se l'accesso a un servizio scade, ricevi una sola notifica.
+- **Saldo prepagato basso** (DeepSeek): la riga «Saldo: 4,20 $» diventa arancione su Android e ha «⚠» davanti nel menu di Windows quando il saldo scende sotto la soglia (default 5, nella valuta del saldo: dollari o yuan). È solo un colore: nessuna notifica.
 - **Avviso di reset** (spento di default): quando una finestra che era almeno all'80% si azzera (calo di almeno 30 punti) ricevi «Claude · Sessione 5 ore: di nuovo disponibile», una sola volta per reset anche se riavvii l'app. Un calo che arriva più di 5 minuti prima dell'ora del reset non conta (cambio di account, risposta difettosa), come pure un reset di più di 12 ore prima (PC spento, servizio disattivato a lungo); cambiando la credenziale di un servizio l'app dimentica solo il suo ultimo consumo (con lo stesso account gli avvisi già dati non tornano). Se il servizio azzera il consumo prima di aggiornare l'ora di reset, l'avviso arriva lo stesso; se invece lo azzera molto prima dell'ora annunciata (più di 5 minuti), l'avviso di reset non arriva.
   - **Android:** un allarme di sistema fa partire un controllo circa 1 minuto dopo l'ora del reset, così l'avviso arriva entro pochi minuti invece che fino a 15 minuti dopo. Il minuto di attesa c'è anche con il permesso «Sveglie e promemoria» (pulsante sotto l'interruttore): il permesso rende solo l'allarme puntuale, senza l'allarme può tardare di qualche minuto. Con il telefono in Doze (schermo spento e fermo a lungo) Android può rimandare il controllo o la rete, quindi l'avviso può tardare. L'allarme viene riprogrammato dopo un riavvio del telefono.
   - **Windows:** il controllo successivo parte circa 1 minuto dopo il reset invece di aspettare l'intervallo, ma mai prima di 30 secondi dal controllo precedente.
@@ -136,6 +139,7 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **Mistral**: admin.mistral.ai/subscription → `F12` → Network → ricarica → richiesta «subscription» → tutto il valore di `cookie` (deve contenere `ory_session_…`).
 - **OpenRouter**: crea una chiave su openrouter.ai/settings/keys. Per avere un avviso utile dalle un limite di spesa (giornaliero, settimanale o mensile).
 - **z.ai**: crea una chiave API su z.ai (GLM Coding Plan) e incollala. Se il tuo account è sulla piattaforma cinese (open.bigmodel.cn), scrivi `cn:` prima della chiave, per esempio `cn:abc123…`.
+- **DeepSeek**: crea una chiave su platform.deepseek.com → API keys (inizia con `sk-`) e incollala. UsageAI legge solo il saldo prepagato.
 
 ## Claude Code: limiti dalla barra di stato (solo Windows)
 
@@ -181,7 +185,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - Gemini è il più fragile: usa una query interna con una firma che Google può cambiare in qualsiasi momento.
 - Mistral legge i budget dalla pagina web dell'abbonamento (non da un'API): è la seconda più fragile dopo Gemini.
 - OpenRouter usa l'API ufficiale e documentata. Gli orari di reset dei limiti della chiave sono calcolati (mezzanotte UTC, lunedì per i settimanali, il primo del mese per i mensili).
-- z.ai usa la chiave API ufficiale, ma i limiti arrivano da un indirizzo non documentato (lo stesso di CodexBar). Il reset della sessione di 5 ore viene scartato se z.ai lo dà più lontano di 5 ore.
+- z.ai e DeepSeek usano le chiavi API ufficiali; per z.ai i limiti arrivano da un indirizzo non documentato (lo stesso di CodexBar), il saldo di DeepSeek dall'API documentata. DeepSeek ha solo la riga informativa del saldo, senza percentuale: se lo scegli in un widget mostra «nessun dato». Il reset della sessione di 5 ore viene scartato se z.ai lo dà più lontano di 5 ore.
 - Grok legge solo i crediti di SuperGrok tramite il login della CLI (o «Codice», che usa lo stesso accesso); i limiti dell'app grok.com non sono ancora coperti.
 - «Codice» per Codex e Grok usa gli identificativi client delle CLI ufficiali: i produttori potrebbero cambiarli o limitarli. Per questo restano anche gli altri modi di accesso.
 - Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi.
@@ -195,7 +199,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - I test con risposte d'esempio stanno in `windows/tests/test_providers.py` e `android/app/src/test/.../UsageLogicTest.kt`.
 - Le risposte d'esempio condivise dalle due app stanno in `fixtures/`. Per registrarne di vere dal browser (con Proxelar) e pulirle da token e cookie: [docs/registrare-risposte.md](docs/registrare-risposte.md).
 
-Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar. Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
+Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar, il saldo di DeepSeek dalla documentazione ufficiale di DeepSeek. Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
 
 ## Sviluppo
 

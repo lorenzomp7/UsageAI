@@ -4,6 +4,7 @@ from .claude import ClaudeProvider
 from .codex import CodexProvider
 from .copilot import CopilotProvider
 from .cursor import CursorProvider
+from .deepseek import DeepSeekProvider
 from .gemini import GeminiProvider
 from .grok import GrokProvider
 from .kimi import KimiProvider
@@ -24,6 +25,7 @@ PROVIDERS: list[Provider] = [
     OpenRouterProvider(),
     KimiProvider(),
     ZaiProvider(),
+    DeepSeekProvider(),
 ]
 BY_ID = {p.id: p for p in PROVIDERS}
 

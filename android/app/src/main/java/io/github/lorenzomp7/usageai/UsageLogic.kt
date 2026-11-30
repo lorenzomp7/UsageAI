@@ -51,6 +51,7 @@ val PROVIDER_NAMES = linkedMapOf(
     "openrouter" to "OpenRouter",
     "kimi" to "Kimi Code",
     "zai" to "z.ai",
+    "deepseek" to "DeepSeek",
 )
 
 data class UsageWindow(
@@ -68,6 +69,8 @@ data class UsageWindow(
     val recentPerHour: Double? = null,   // mod. 54: ritmo recente (punti all'ora), calcolato dall'app
     val recentHours: Double? = null,     // mod. 54: ore vere coperte dal ritmo recente (per la frase)
     val workDays: Int = 7,               // mod. 3: giorni di uso a settimana (solo periodi lunghi)
+    val amount: Double? = null,      // mod. 14: saldo prepagato (numero), solo righe informative
+    val expiresAt: Instant? = null,  // mod. 52: scadenza dei crediti, solo righe informative
 ) {
     val isInfo: Boolean get() = note != null
     val isLong: Boolean get() = length == null || length > SHORT_WINDOW_MAX
@@ -447,6 +450,8 @@ fun windowsToJson(windows: List<UsageWindow>): String = buildJsonArray {
             put("recent_per_hour", w.recentPerHour)
             put("recent_hours", w.recentHours)
             put("work_days", w.workDays)
+            put("amount", w.amount?.takeIf { it.isFinite() })   // mod. 14
+            put("expires_at", w.expiresAt?.toString())   // mod. 52
         })
     }
 }.toString()
@@ -470,6 +475,8 @@ fun windowsFromJson(json: String?): List<UsageWindow> {
             recentPerHour = (o["recent_per_hour"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() },
             recentHours = (o["recent_hours"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 },
             workDays = (o["work_days"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 4..7 } ?: 7,
+            amount = (o["amount"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() },   // mod. 14
+            expiresAt = parseInstant(o.str("expires_at")),   // mod. 52
         )
     }
 }

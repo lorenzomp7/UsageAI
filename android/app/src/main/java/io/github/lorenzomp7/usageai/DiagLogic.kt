@@ -19,8 +19,10 @@ import java.time.format.DateTimeFormatter
  * quadratiche. I tagli contano i caratteri Unicode, come Python, e non spezzano le coppie surrogate.
  *
  * Forme NON coperte: token corti (meno di 40 caratteri) senza un prefisso noto e fuori da una chiave
- * JSON riconosciuta; JSON codificato più di due volte; email scritte con escape (\u0040); nomi e
- * numeri di telefono nel testo libero; dati in base64 più corti di 40 caratteri.
+ * JSON riconosciuta, per esempio in HTML o JavaScript (var token = 'abc', csrf in un attributo); JSON
+ * codificato più di due volte; email scritte con escape (\u0040) o codificate con %40 fuori dai
+ * percorsi; nomi e numeri di telefono nel testo libero; dati in base64 più corti di 40 caratteri.
+ * Email e Bearer accettano anche caratteri e spazi non ASCII.
  */
 
 const val DIAG_MAX_LINES = 200
@@ -57,14 +59,16 @@ private val diagReNumber = Regex("""-?\d+(?:\.\d+)?""")
 private val diagReJwt = Regex("""(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*""")
 private val diagReKey = Regex(
     DIAG_BEFORE + """(sk-ant-[A-Za-z0-9_-]+|sk-or-[A-Za-z0-9_-]+|sk-[A-Za-z0-9]{20,}|""" +
-        """gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35})"""
+        """gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xai-[A-Za-z0-9]{20,}|AIza[0-9A-Za-z_-]{35,})""" + DIAG_AFTER
 )
 // Righe di intestazione HTTP finite nel testo: tutto il valore va via.
 private val diagReHeader = Regex(
     "(?i)" + DIAG_BEFORE + """(set-cookie|cookie|authorization|proxy-authorization|x-api-key|api-key)""" +
         """([ \t]*:[ \t]*)[^\r\n]*"""
 )
-private val diagReBearer = Regex("(?i)" + DIAG_BEFORE + """Bearer\s+[A-Za-z0-9._~+/=-]+""")
+// Spazi, anche non ASCII (U+00A0 e simili): stessa classe in Python.
+private const val DIAG_SPACE = """\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"""
+private val diagReBearer = Regex("(?i)" + DIAG_BEFORE + """Bearer[""" + DIAG_SPACE + """]+[A-Za-z0-9._~+/=-]+""")
 // Query di un indirizzo nel testo (può contenere codici o token).
 private val diagReUrlQuery = Regex("""(https?://[^\s"'<>?#]{1,2048})\?[^\s"'<>]*""")
 // Cookie e parametri nome=valore con un nome da segreto (sessionKey, __Secure-…, ory_session_…, cf_clearance).
@@ -73,7 +77,11 @@ private val diagReNameValue = Regex(
         """(?:session|token|secret|passw|sid|auth|key|cookie|signature|csrf|clearance)[A-Za-z0-9_.-]{0,64})""" +
         """=([^;&\s"',]+)"""
 )
-private val diagReEmail = Regex("""[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}""")
+// Email anche con lettere non ASCII: tutto tranne spazi e separatori, con limiti di lunghezza.
+private const val DIAG_NOT_EMAIL = DIAG_SPACE + """@<>"'()\[\],;:\\/?#&=`«»"""
+private val diagReEmail = Regex(
+    "[^" + DIAG_NOT_EMAIL + "]{1,64}@[^" + DIAG_NOT_EMAIL + """]{1,253}\.[^""" + DIAG_NOT_EMAIL + ".]{2,24}"
+)
 private val diagReUuid = Regex(
     "(?i)" + DIAG_BEFORE + """[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}""" + DIAG_AFTER
 )
@@ -174,10 +182,10 @@ private fun diagMaskPairs(s: String): String {
             }
         } else {
             val num = diagReNumber.matchAt(s, j)
-            if (num != null) {                                     // numero: resta, tranne telefono e id
+            if (num != null) {                                     // numero: resta, tranne segreti e id
                 out.append(
                     when {
-                        "phone" in low -> "<rimosso>"
+                        secret -> "<rimosso>"
                         id -> "<id>"
                         else -> num.value
                     }
@@ -239,7 +247,7 @@ private fun diagIsAsciiDigit(c: Char) = c in '0'..'9'
 private fun diagIsAsciiLetter(c: Char) = c in 'a'..'z' || c in 'A'..'Z'
 
 private fun diagSegment(seg: String): String {
-    val id = diagReUuid.matches(seg) || diagReEmail.containsMatchIn(seg) ||
+    val id = diagReUuid.matches(seg) || diagReEmail.containsMatchIn(seg) || "%40" in seg.uppercase() ||
         (seg.length >= 4 && seg.all { diagIsAsciiDigit(it) }) ||
         (seg.length >= 20 && seg.any { diagIsAsciiDigit(it) } && seg.any { diagIsAsciiLetter(it) })
     return if (id) "<id>" else seg

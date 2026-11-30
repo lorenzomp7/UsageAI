@@ -12,9 +12,11 @@ non essere più riconoscibile. Tutte le espressioni sono ASCII (re.ASCII, lookar
 al posto di \b) e hanno quantificatori limitati dove potrebbero diventare quadratiche.
 
 Forme NON coperte (meglio saperlo prima di incollare il registro): token corti (meno di 40
-caratteri) senza un prefisso noto e fuori da una chiave JSON riconosciuta; JSON codificato più
-di due volte; email scritte con escape (\u0040); nomi e numeri di telefono nel testo libero;
-dati codificati in base64 più corti di 40 caratteri. Prima di mandare il registro, guardalo.
+caratteri) senza un prefisso noto e fuori da una chiave JSON riconosciuta, per esempio in HTML o
+JavaScript (var token = 'abc', csrf in un attributo); JSON codificato più di due volte; email
+scritte con escape (\u0040) o codificate con %40 fuori dai percorsi; nomi e numeri di telefono
+nel testo libero; dati codificati in base64 più corti di 40 caratteri. Email e Bearer accettano
+anche caratteri e spazi non ASCII. Prima di mandare il registro, guardalo.
 
 Un errore del registro non deve mai fermare un controllo: tutto è dentro try/except.
 """
@@ -54,11 +56,13 @@ _RE_NUMERO = re.compile(r"-?\d+(?:\.\d+)?", _A)
 _RE_JWT = re.compile(r"(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*", _A)
 _RE_CHIAVE = re.compile(_PRIMA + r"(sk-ant-[A-Za-z0-9_-]+|sk-or-[A-Za-z0-9_-]+|sk-[A-Za-z0-9]{20,}|"
                         r"gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|xai-[A-Za-z0-9]{20,}|"
-                        r"AIza[0-9A-Za-z_-]{35})", _A)
+                        r"AIza[0-9A-Za-z_-]{35,})" + _DOPO, _A)
 # Righe di intestazione HTTP finite nel testo: tutto il valore va via.
 _RE_INTESTAZIONE = re.compile(_PRIMA + r"(set-cookie|cookie|authorization|proxy-authorization|x-api-key|api-key)"
                               r"([ \t]*:[ \t]*)[^\r\n]*", re.I | _A)
-_RE_BEARER = re.compile(_PRIMA + r"Bearer\s+[A-Za-z0-9._~+/=-]+", re.I | _A)
+# Spazi, anche non ASCII (U+00A0 e simili): stessa classe in Kotlin.
+_SPAZIO = r"\s\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff"
+_RE_BEARER = re.compile(_PRIMA + r"Bearer[" + _SPAZIO + r"]+[A-Za-z0-9._~+/=-]+", re.I | _A)
 # Query di un indirizzo nel testo (può contenere codici o token).
 _RE_URL_QUERY = re.compile(r"(https?://[^\s\"'<>?#]{1,2048})\?[^\s\"'<>]*", _A)
 # Cookie e parametri nome=valore con un nome da segreto (sessionKey, __Secure-…, ory_session_…, cf_clearance).
@@ -66,7 +70,10 @@ _RE_NOME_VALORE = re.compile(
     r"(?<![A-Za-z0-9_.-])(__(?:Secure|Host)-[A-Za-z0-9_.-]{1,128}|[A-Za-z0-9_.-]{0,64}"
     r"(?:session|token|secret|passw|sid|auth|key|cookie|signature|csrf|clearance)[A-Za-z0-9_.-]{0,64})"
     r"=([^;&\s\"',]+)", re.I | _A)
-_RE_EMAIL = re.compile(r"[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9.-]{1,253}\.[A-Za-z]{2,24}", _A)
+# Email anche con lettere non ASCII: tutto tranne spazi e separatori, con limiti di lunghezza.
+_FUORI_EMAIL = _SPAZIO + r"""@<>"'()\[\],;:\\/?#&=`«»"""
+_RE_EMAIL = re.compile(r"[^" + _FUORI_EMAIL + r"]{1,64}@[^" + _FUORI_EMAIL + r"]{1,253}\.[^"
+                       + _FUORI_EMAIL + r".]{2,24}", _A)
 _RE_UUID = re.compile(_PRIMA + r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}" + _DOPO, re.I | _A)
 # Sequenze lunghe di lettere e cifre (token senza prefisso noto).
 _RE_LUNGO = re.compile(r"(?<![A-Za-z0-9_-])(?=[A-Za-z_-]*\d)(?=[0-9_-]*[A-Za-z])[A-Za-z0-9_-]{40,}(?![A-Za-z0-9_-])", _A)
@@ -165,8 +172,8 @@ def _coppie(s: str) -> str:
                 pos = j + 1                                     # si guarda dentro
         else:
             num = _RE_NUMERO.match(s, j)
-            if num is not None:                                 # numero: resta, tranne telefono e id
-                if "phone" in low:
+            if num is not None:                                 # numero: resta, tranne segreti e id
+                if segreta:
                     out.append("<rimosso>")
                 elif ident:
                     out.append("<id>")
@@ -215,7 +222,8 @@ _LETTERE = frozenset("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 
 
 def _segmento(seg: str) -> str:
-    if (_RE_UUID.fullmatch(seg) or _RE_EMAIL.search(seg) or (len(seg) >= 4 and all(c in _CIFRE for c in seg))
+    if (_RE_UUID.fullmatch(seg) or _RE_EMAIL.search(seg) or "%40" in seg.upper()
+            or (len(seg) >= 4 and all(c in _CIFRE for c in seg))
             or (len(seg) >= 20 and any(c in _CIFRE for c in seg) and any(c in _LETTERE for c in seg))):
         return "<id>"
     return seg

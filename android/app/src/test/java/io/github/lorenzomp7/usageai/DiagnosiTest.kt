@@ -54,7 +54,9 @@ class DiagnosiTest {
         "WorkosCursorSessionToken=user_01ABC%3A%3Axyz" to
             "WorkosCursorSessionToken=<rimosso>",
         "{\"phone\":393331234567,\"total_tokens\":5000}" to
-            "{\"phone\":<rimosso>,\"total_tokens\":5000}",
+            "{\"phone\":<rimosso>,\"total_tokens\":<rimosso>}",
+        "{\"user_code\":48213907,\"session_id\":9876543210,\"token\":1234567,\"used\":3}" to
+            "{\"user_code\":<rimosso>,\"session_id\":<rimosso>,\"token\":<rimosso>,\"used\":3}",
         "sk-or-v1-abcdef and sk-proj1234567890abcdefghij and xai-ABCDEFGHIJKLMNOPQRSTUVWX" to
             "<rimosso> and <rimosso> and <rimosso>",
         "key sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end" to
@@ -73,6 +75,8 @@ class DiagnosiTest {
             "{\"access_token\":\"<rimosso>\"",
         "key AIzaSyA1234567890abcdefghijklmnopqrstuv end" to
             "key <rimosso> end",
+        "key AIzaSyA1234567890abcdefghijklmnopqrstuvWXYZ_-9 end" to
+            "key <rimosso> end",
         "cf_clearance=Abc.123-xyz; __cf_bm=x" to
             "cf_clearance=<rimosso>; __cf_bm=x",
         "{\"cf_clearance\":\"abc\"}" to
@@ -87,6 +91,14 @@ class DiagnosiTest {
             "é<rimosso> fine",
         "{\"name\":\"Zoë Müller\",\"città\":\"Milano\"}" to
             "{\"name\":\"<id>\",\"città\":\"Milano\"}",
+        "scrivi a zoë.müller@città.it ora" to
+            "scrivi a utente@example.com ora",
+        "contatto «mario@x.it», grazie" to
+            "contatto «utente@example.com», grazie",
+        "usa Bearer\u00a0abc.def-123 qui" to
+            "usa Bearer <rimosso> qui",
+        "usa Bearer\u3000abc qui" to
+            "usa Bearer <rimosso> qui",
     )
 
     @Test fun masksSecretsAndPersonalData() {
@@ -122,6 +134,7 @@ class DiagnosiTest {
             maskedPath("https://www.perplexity.ai/rest/billing/credits?version=2.18&source=default"))
         assertEquals("api.moonshot.cn/x/<id>", maskedPath("https://api.moonshot.cn/x/1234567"))
         assertEquals("example.org/a/<id>/b", maskedPath("https://example.org/a/mario.rossi@gmail.com/b"))
+        assertEquals("example.org/u/<id>/x", maskedPath("https://example.org/u/mario.rossi%40gmail.com/x"))
         assertEquals("nonsense", maskedPath("nonsense"))
     }
 

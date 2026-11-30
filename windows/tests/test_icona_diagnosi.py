@@ -141,7 +141,10 @@ VETTORI = [
      '{"device_code":"<rimosso>","user_code":"<rimosso>","interval":5}'),
     ("ory_session_abcdefgh=MTY5ODc2; csrf_token=1", "ory_session_abcdefgh=<rimosso>; csrf_token=<rimosso>"),
     ("WorkosCursorSessionToken=user_01ABC%3A%3Axyz", "WorkosCursorSessionToken=<rimosso>"),
-    ('{"phone":393331234567,"total_tokens":5000}', '{"phone":<rimosso>,"total_tokens":5000}'),
+    # numeri sotto chiavi segrete: via anche loro (nelle risposte di errore i contatori non servono)
+    ('{"phone":393331234567,"total_tokens":5000}', '{"phone":<rimosso>,"total_tokens":<rimosso>}'),
+    ('{"user_code":48213907,"session_id":9876543210,"token":1234567,"used":3}',
+     '{"user_code":<rimosso>,"session_id":<rimosso>,"token":<rimosso>,"used":3}'),
     ("sk-or-v1-abcdef and sk-proj1234567890abcdefghij and xai-ABCDEFGHIJKLMNOPQRSTUVWX",
      "<rimosso> and <rimosso> and <rimosso>"),
     ("key sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end", "key <rimosso> end"),
@@ -173,6 +176,7 @@ VETTORI = [
      '"{\\"user\\":{\\"id\\":\\"<id>\\",\\"email\\":\\"<rimosso>\\"}}"'),
     ('{"access_token":"abc', '{"access_token":"<rimosso>"'),
     ("key AIzaSyA1234567890abcdefghijklmnopqrstuv end", "key <rimosso> end"),
+    ("key AIzaSyA1234567890abcdefghijklmnopqrstuvWXYZ_-9 end", "key <rimosso> end"),   # più lunga: niente coda
     ("cf_clearance=Abc.123-xyz; __cf_bm=x", "cf_clearance=<rimosso>; __cf_bm=x"),
     ('{"cf_clearance":"abc"}', '{"cf_clearance":"<rimosso>"}'),
     ('{"headers":{"x-api-key":"abc123","Cookie":"sessionKey=x"}}',
@@ -182,6 +186,10 @@ VETTORI = [
     ("città 😀 Bearer abc123 ünï mario.rossi@gmail.com", "città 😀 Bearer <rimosso> ünï utente@example.com"),
     ("éghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 fine", "é<rimosso> fine"),
     ('{"name":"Zoë Müller","città":"Milano"}', '{"name":"<id>","città":"Milano"}'),
+    ("scrivi a zoë.müller@città.it ora", "scrivi a utente@example.com ora"),
+    ("contatto «mario@x.it», grazie", "contatto «utente@example.com», grazie"),
+    ("usa Bearer\u00a0abc.def-123 qui", "usa Bearer <rimosso> qui"),
+    ("usa Bearer\u3000abc qui", "usa Bearer <rimosso> qui"),
 ]
 
 
@@ -208,6 +216,7 @@ def test_servizio_e_percorso():
             == "www.perplexity.ai/rest/billing/credits")
     assert diag.percorso("https://api.moonshot.cn/x/1234567") == "api.moonshot.cn/x/<id>"
     assert diag.percorso("https://example.org/a/mario.rossi@gmail.com/b") == "example.org/a/<id>/b"
+    assert diag.percorso("https://example.org/u/mario.rossi%40gmail.com/x") == "example.org/u/<id>/x"
 
 
 def test_esiti():

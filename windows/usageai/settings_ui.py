@@ -4,6 +4,8 @@ Ogni avviso e ogni servizio ha il suo interruttore.
 """
 from __future__ import annotations
 
+from dataclasses import replace
+
 import tkinter as tk
 from tkinter import messagebox, ttk
 
@@ -66,6 +68,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     note("Più soglie separate da virgola, es. 50, 75, 90.")
     pace_var = check("Avviso sul ritmo: periodo lungo consumato più veloce del tempo passato", settings.pace_enabled)
     margin = entry("…oltre quanti punti di anticipo", str(settings.pace_margin))
+    forecast_var = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (settimana e mese)",
+                         settings.forecast_enabled)
     daily_var = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
@@ -117,7 +121,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
 
     def save():
         try:
-            new = Settings(
+            # replace: i campi che questa finestra non mostra restano come sono (es. reset_alerts_enabled).
+            new = replace(
+                settings,
                 notifications_enabled=notif_var.get(),
                 short_enabled=short_var.get(),
                 thresholds_short=parse_thresholds(ts.get()),
@@ -125,6 +131,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 thresholds_long=parse_thresholds(tl.get()),
                 pace_enabled=pace_var.get(),
                 pace_margin=int(margin.get()),
+                forecast_enabled=forecast_var.get(),
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),

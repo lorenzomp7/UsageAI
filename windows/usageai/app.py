@@ -8,6 +8,8 @@ from datetime import datetime, timezone
 
 from . import storage
 from .core import Window, evaluate, format_reset, pace_text, today_text
+from .critical import most_critical
+from .forecast import forecast_text
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
 from .providers import base as providers_base
@@ -159,13 +161,13 @@ class UsageApp:
         return [w for p in self.providers for w in self.windows.get(p.id, []) if not w.is_info]
 
     def headline(self) -> tuple[float | None, float | None]:
-        """(numero sull'icona, valore per il colore): il periodo lungo più consumato e il massimo assoluto."""
+        """(numero sull'icona, valore per il colore): la finestra più critica (mod. 6) e il massimo assoluto."""
         ws = self.all_windows()
         if not ws:
             return None, None
-        longs = [w.utilization for w in ws if w.is_long]
+        crit = most_critical(ws, datetime.now(timezone.utc))
         worst = max(w.utilization for w in ws)
-        return (max(longs) if longs else worst), worst
+        return (crit.utilization if crit else worst), worst
 
     def tooltip(self) -> str:
         parts = []
@@ -193,10 +195,14 @@ class UsageApp:
                     lines.append(f"   {w.label}: {w.note}")
                     continue
                 lines.append(f"   {w.label}: {w.utilization:.0f}% · {format_reset(w.resets_at, now)}")
-                if w.is_long:
+                ft = forecast_text(w, now)
+                if ft:
+                    lines.append(f"      {ft}")
+                elif w.is_long:
                     pt = pace_text(w, now)
                     if pt:
                         lines.append(f"      Ritmo: {pt}")
+                if w.is_long:
                     tt = today_text(w, self.state.get(w.key))
                     if tt:
                         lines.append(f"      Oggi: {tt.removeprefix('oggi ')}")

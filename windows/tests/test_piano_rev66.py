@@ -67,14 +67,19 @@ def test_claude_resets_ignored_when_not_eligible_or_odd():
 
 
 def test_claude_pace_only_when_recognisable():
+    # Mod. 56: la previsione di Claude diventa la «Previsione» della finestra, niente riga «:pace» a parte.
     data = {"seven_day": {"utilization": 40.0, "resets_at": "2026-09-14T00:00:00Z",
                           "pace": {"projected_utilization": 92}},
-            "five_hour": {"utilization": 30.0, "pace": {"runs_out_at": "2026-09-09T15:00:00Z"}}}
+            "five_hour": {"utilization": 30.0, "resets_at": "2026-09-09T17:00:00Z",
+                          "pace": {"runs_out_at": "2026-09-09T15:00:00Z"}}}
     ws = {w.key: w for w in claude.parse(data, NOW)}
-    assert ws["claude:seven_day:pace"].note == "circa 92% al reset"
-    assert ws["claude:five_hour:pace"].note.startswith("finisce verso ")
+    assert set(ws) == {"claude:five_hour", "claude:seven_day"}
+    assert ws["claude:seven_day"].vendor_at_reset == 92
+    assert ws["claude:five_hour"].vendor_runs_out_at == datetime(2026, 9, 9, 15, 0, tzinfo=timezone.utc)
     data = {"seven_day": {"utilization": 40.0, "pace": {"strange": [1, 2]}}}
-    assert [w.key for w in claude.parse(data, NOW)] == ["claude:seven_day"]
+    odd = claude.parse(data, NOW)
+    assert [w.key for w in odd] == ["claude:seven_day"]
+    assert (odd[0].vendor_at_reset, odd[0].vendor_runs_out_at, odd[0].vendor_text) == (None, None, None)
 
 
 class Resp:

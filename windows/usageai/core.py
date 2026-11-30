@@ -39,6 +39,10 @@ class Window:
     # Riga solo informativa (es. crediti rimasti, reset disponibili): niente percentuale,
     # niente avvisi, non conta per il numero sull'icona. Il testo da mostrare è qui.
     note: str | None = None
+    # Mod. 56: previsione del servizio (oggi solo Claude, campo «pace»). Non viene salvata su disco.
+    vendor_at_reset: float | None = None
+    vendor_runs_out_at: datetime | None = None
+    vendor_text: str | None = None
 
     @property
     def is_info(self) -> bool:
@@ -276,6 +280,14 @@ def evaluate(windows: list[Window], settings: Settings,
                     ws.pace_notified = True
                 elif ahead <= 0:
                     ws.pace_notified = False   # tornato in linea: l'avviso si riarma
+
+        # Previsione di esaurimento (mod. 1)
+        if settings.forecast_enabled and w.is_long and not ws.forecast_notified:
+            from .forecast import forecast_alert   # qui dentro: forecast.py importa da core
+            fa = forecast_alert(w, now, tz)
+            if fa is not None:
+                alerts.append(fa)
+                ws.forecast_notified = True
 
         quota = daily_quota(w)
         used = used_today(w, ws)

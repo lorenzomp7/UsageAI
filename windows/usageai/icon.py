@@ -1,4 +1,4 @@
-"""Icona della barra delle notifiche: un cerchio colorato con la % settimanale."""
+"""Icona della barra delle notifiche: un cerchio colorato con la % della finestra più critica."""
 from __future__ import annotations
 
 from PIL import Image, ImageDraw, ImageFont

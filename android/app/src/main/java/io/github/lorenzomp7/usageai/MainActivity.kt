@@ -37,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var tShortField: EditText
     private lateinit var tLongField: EditText
     private lateinit var paceBox: CheckBox
+    private lateinit var forecastBox: CheckBox
     private lateinit var marginField: EditText
     private lateinit var dailyBox: CheckBox
     private lateinit var notifBox: CheckBox
@@ -133,6 +134,7 @@ class MainActivity : Activity() {
         paceBox = check("Avviso sul ritmo: periodo lungo consumato più veloce del tempo passato")
         col.addView(indent(text("…oltre quanti punti di anticipo", 14f)))
         marginField = field("10").also { col.addView(indent(it)) }
+        forecastBox = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (settimana e mese)")
         dailyBox = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
         col.addView(button("Salva impostazioni") { saveSettings() })
@@ -194,7 +196,9 @@ class MainActivity : Activity() {
                     progress = w.utilization.roundToInt().coerceIn(0, 100)
                 })
                 row.addView(text(formatReset(w.resetsAt, now), 13f, dim = 0.7f))
-                if (w.isLong) paceText(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
+                val ft = forecastText(w, now)
+                if (ft != null) row.addView(text(ft, 13f, dim = 0.7f))
+                else if (w.isLong) paceText(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
                 todayText(w, state[w.key])?.let { row.addView(text("Oggi: ${it.removePrefix("oggi ")}", 13f, dim = 0.7f)) }
                 servicesBox.addView(row)
             }
@@ -241,6 +245,7 @@ class MainActivity : Activity() {
         tShortField.setText(s.thresholdsShort.joinToString(", "))
         tLongField.setText(s.thresholdsLong.joinToString(", "))
         paceBox.isChecked = s.paceEnabled
+        forecastBox.isChecked = s.forecastEnabled
         marginField.setText(s.paceMargin.toString())
         dailyBox.isChecked = s.dailyEnabled
     }
@@ -250,12 +255,14 @@ class MainActivity : Activity() {
             val margin = marginField.text.toString().trim().toIntOrNull()
                 ?: throw IllegalArgumentException("Il margine deve essere un numero intero")
             require(margin in 1..50) { "Il margine sul ritmo va da 1 a 50 punti" }
-            store.settings = AlertSettings(
+            // copy: i campi che questa schermata non mostra restano come sono (es. resetEnabled).
+            store.settings = store.settings.copy(
                 shortEnabled = shortBox.isChecked,
                 longEnabled = longBox.isChecked,
                 thresholdsShort = parseThresholds(tShortField.text.toString()),
                 thresholdsLong = parseThresholds(tLongField.text.toString()),
                 paceEnabled = paceBox.isChecked,
+                forecastEnabled = forecastBox.isChecked,
                 paceMargin = margin,
                 dailyEnabled = dailyBox.isChecked,
             )

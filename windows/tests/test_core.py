@@ -79,7 +79,8 @@ def test_pace_applies_to_monthly_windows_too():
     month = Window("cursor", "cursor:plan", "Uso incluso nel mese", 70.0, start + timedelta(days=30), timedelta(days=30))
     s = Settings(thresholds_long=[], pace_margin=10)
     alerts, _ = evaluate([month], s, {}, NOW)
-    assert alerts and "saresti al 33%" in alerts[0].text
+    pace = [a for a in alerts if a.key.endswith(":pace")]
+    assert len(pace) == 1 and "saresti al 33%" in pace[0].text
 
 
 def test_pace_not_noisy_at_start_of_week():

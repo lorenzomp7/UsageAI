@@ -12,7 +12,7 @@ import java.time.Instant
 import java.time.ZoneId
 import kotlin.math.roundToInt
 
-/** Widget per la Home: per ogni servizio la finestra più consumata (fino a 4 righe). */
+/** Widget per la Home: per ogni servizio la finestra più critica (fino a 4 righe, la più critica in alto). */
 class UsageWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         render(context, manager, ids)
@@ -32,18 +32,17 @@ class UsageWidget : AppWidgetProvider() {
             if (ids.isNotEmpty()) render(context, manager, ids)
         }
 
-        /** La finestra più consumata di ogni servizio; se sono più di 4, le 4 più alte. */
-        fun headline(windows: List<UsageWindow>): List<UsageWindow> {
-            val perProvider = windows.filter { !it.isInfo }.groupBy { it.provider }.values
-                .map { ws -> ws.maxByOrNull { it.utilization }!! }
-            val top = perProvider.sortedByDescending { it.utilization }.take(ROWS.size).toSet()
-            return perProvider.filter { it in top }
+        /** La finestra più critica di ogni servizio (mod. 6), in ordine di criticità; al massimo 4. */
+        fun headline(windows: List<UsageWindow>, now: Instant = Instant.now()): List<UsageWindow> {
+            val perProvider: List<UsageWindow> = windows.filter { !it.isInfo }.groupBy { it.provider }.values
+                .mapNotNull { group -> mostCritical(group, now) }
+            return criticalFirst(perProvider, now).take(ROWS.size)
         }
 
         private fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
             val store = Store(context)
             val now = Instant.now()
-            val shown = headline(store.lastWindows)
+            val shown = headline(store.lastWindows, now)
             val errors = store.errors
             val state = store.state
 
@@ -58,8 +57,8 @@ class UsageWidget : AppWidgetProvider() {
                 views.setTextViewText(r[1], (if (w.provider in errors) "⚠ " else "") + w.fullLabel)
                 views.setTextViewText(r[2], "${w.utilization.roundToInt()}%")
                 views.setProgressBar(r[3], 100, w.utilization.roundToInt().coerceIn(0, 100), false)
-                val sub = if (w.isLong) todayText(w, state[w.key])?.replaceFirstChar { it.uppercase() }
-                    ?: paceText(w, now) ?: formatReset(w.resetsAt, now) else formatReset(w.resetsAt, now)
+                val sub = forecastShort(w, now) ?: (if (w.isLong) todayText(w, state[w.key])?.replaceFirstChar { it.uppercase() }
+                    ?: formatReset(w.resetsAt, now) else formatReset(w.resetsAt, now))
                 views.setTextViewText(r[4], sub)
             }
             views.setViewVisibility(R.id.w_empty, if (shown.isEmpty()) View.VISIBLE else View.GONE)

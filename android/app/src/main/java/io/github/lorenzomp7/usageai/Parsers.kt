@@ -52,7 +52,7 @@ object Parsers {
      * Claude. «limits» (session, weekly_all, weekly_scoped con il modello, es. Fable) come fonte principale e
      * chiavi piatte per ciò che manca: dal parser e dai test di Usage Limits Mobile (MIT). «extra_usage» e
      * «cedar_ember» (reset dei limiti): dalla documentazione di CodexBar (MIT). «pace»: formato non
-     * documentato, letto in modo prudente. Come windows/usageai/providers/claude.py.
+     * documentato, letto in modo prudente; se riconoscibile riempie i campi vendor* della finestra. Come windows/usageai/providers/claude.py.
      */
     fun claude(json: String, now: Instant = Instant.now()): List<UsageWindow> {
         val root = parseJson(json).obj() ?: return emptyList()
@@ -119,13 +119,18 @@ object Parsers {
                 Duration.between(first, next))
         }
 
-        val notes = mutableListOf<UsageWindow>()
+        // La previsione di Claude diventa la «Previsione» della sua finestra (mod. 56).
         for ((key, value) in root) {
+            if (key != "five_hour" && !key.startsWith("seven_day") && key != "iguana_necktie") continue
             val o = value.obj() ?: continue
             val pace = o["pace"] ?: continue
-            val target = out.firstOrNull { it.key == "claude:$key" || (key == "iguana_necktie" && it.key == "claude:seven_day_fable") } ?: continue
-            claudePaceText(pace)?.let { notes += UsageWindow("claude", "${target.key}:pace", "Previsione di Claude (${target.label})", 0.0, null, null, note = it) }
+            val target = if (key == "iguana_necktie") "claude:seven_day_fable" else "claude:$key"
+            val i = out.indexOfFirst { it.key == target }
+            if (i < 0) continue
+            val p = claudePace(pace) ?: continue
+            out[i] = out[i].copy(vendorAtReset = p.atReset, vendorRunsOutAt = p.runsOutAt, vendorText = p.text)
         }
+        val notes = mutableListOf<UsageWindow>()
         claudeResets(root["cedar_ember"], now)?.let { notes += it }
         return out + notes
     }
@@ -134,22 +139,31 @@ object Parsers {
         "percent_at_reset", "estimated_utilization")
     private val PACE_TIME = listOf("runs_out_at", "exhausted_at", "exhausts_at", "depletes_at", "projected_exhaustion_at")
 
-    private fun claudePaceText(pace: JsonElement): String? {
+    /** Previsione di Claude: uno solo dei tre campi è pieno. */
+    private data class ClaudePace(val atReset: Double?, val runsOutAt: Instant?, val text: String?)
+
+    /**
+     * Campo «pace»: (% al reset, ora di esaurimento, frase) o null se la forma non è riconoscibile.
+     * Precedenza: ora, poi %, poi messaggio; una stringa libera vale solo se contiene uno spazio.
+     */
+    private fun claudePace(pace: JsonElement): ClaudePace? {
         val o = pace.obj()
         if (o != null) {
-            for (k in PACE_TIME) parseInstant(o[k].str())?.let { t ->
-                val z = t.atZone(java.time.ZoneId.systemDefault())
-                return "finisce verso %02d/%02d %02d:%02d".format(z.dayOfMonth, z.monthValue, z.hour, z.minute)
+            for (k in PACE_TIME) {
+                val t: Instant = parseInstant(o[k].str()) ?: continue
+                return ClaudePace(null, t, null)
             }
             for (k in PACE_PERCENT) {
                 val p = o[k] as? JsonPrimitive ?: continue
                 if (p is JsonNull || (!p.isString && p.booleanOrNull != null)) continue
-                p.doubleOrNull?.let { return "circa ${"%.0f".format(it)}% al reset" }
+                val v: Double = p.doubleOrNull ?: continue
+                return ClaudePace(v, null, null)
             }
-            return (o["message"] ?: o["text"]).str()?.trim()?.takeIf { it.isNotEmpty() }
+            val msg: String = (o["message"] ?: o["text"]).str()?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return ClaudePace(null, null, msg)
         }
-        val s = pace.str()?.trim() ?: return null
-        return s.takeIf { it.isNotEmpty() && (' ' in it) }
+        val s: String = pace.str()?.trim() ?: return null
+        return if (s.isNotEmpty() && ' ' in s) ClaudePace(null, null, s) else null
     }
 
     /** Reset dei limiti disponibili dal blocco cedar_ember (regole di CodexBar). Solo lettura. */

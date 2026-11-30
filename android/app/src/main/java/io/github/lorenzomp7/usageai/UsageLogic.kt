@@ -61,6 +61,9 @@ data class UsageWindow(
     val length: Duration?,
     /** Riga solo informativa (crediti rimasti, reset disponibili…): niente percentuale né avvisi. */
     val note: String? = null,
+    val vendorAtReset: Double? = null,     // mod. 56: previsione del servizio (oggi solo Claude, campo «pace»)
+    val vendorRunsOutAt: Instant? = null,
+    val vendorText: String? = null,
 ) {
     val isInfo: Boolean get() = note != null
     val isLong: Boolean get() = length == null || length > SHORT_WINDOW_MAX
@@ -259,6 +262,14 @@ fun evaluate(
             }
         }
 
+        // Previsione di esaurimento (mod. 1)
+        if (settings.forecastEnabled && w.isLong && !ws.forecastNotified) {
+            forecastAlert(w, now, zone)?.let {
+                alerts += it
+                ws = ws.copy(forecastNotified = true)
+            }
+        }
+
         val quota = dailyQuota(w)
         val used = usedToday(w, ws)
         if (settings.dailyEnabled && quota != null && used != null && used > quota + 0.05 && !ws.dayNotified) {
@@ -336,6 +347,9 @@ fun windowsToJson(windows: List<UsageWindow>): String = buildJsonArray {
             put("resets_at", w.resetsAt?.toString())
             put("length_s", w.length?.seconds)
             put("note", w.note)
+            put("vendor_at_reset", w.vendorAtReset)
+            put("vendor_runs_out_at", w.vendorRunsOutAt?.toString())
+            put("vendor_text", w.vendorText)
         })
     }
 }.toString()
@@ -353,6 +367,9 @@ fun windowsFromJson(json: String?): List<UsageWindow> {
             resetsAt = parseInstant(o.str("resets_at")),
             length = (o["length_s"] as? JsonPrimitive)?.longOrNull?.let { Duration.ofSeconds(it) },
             note = o.str("note"),
+            vendorAtReset = (o["vendor_at_reset"] as? JsonPrimitive)?.doubleOrNull,
+            vendorRunsOutAt = parseInstant(o.str("vendor_runs_out_at")),
+            vendorText = o.str("vendor_text"),
         )
     }
 }

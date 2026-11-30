@@ -91,7 +91,7 @@ class UsageLogicTest {
         val month = UsageWindow("cursor", "cursor:plan", "Uso incluso nel mese", 70.0,
             now.plus(Duration.ofDays(20)), Duration.ofDays(30))
         val alerts = evaluate(listOf(month), AlertSettings(thresholdsLong = emptyList()), emptyMap(), now).first
-        assertTrue(alerts.single().text.contains("saresti al 33%"))
+        assertTrue(alerts.single { it.key.endsWith(":pace") }.text.contains("saresti al 33%"))
     }
 
     @Test fun paceQuietAtStartOfWeek() {
@@ -280,9 +280,10 @@ class UsageLogicTest {
     }
 
     @Test fun thresholdGroupsCanBeSwitchedOff() {
-        val off = AlertSettings(shortEnabled = false, longEnabled = false, paceEnabled = false, dailyEnabled = false)
+        val off = AlertSettings(shortEnabled = false, longEnabled = false, paceEnabled = false, dailyEnabled = false,
+            forecastEnabled = false)
         assertTrue(evaluate(claude(five = 99.0, week = 99.0), off, emptyMap(), now).first.isEmpty())
-        val onlyLong = AlertSettings(shortEnabled = false, paceEnabled = false, dailyEnabled = false)
+        val onlyLong = AlertSettings(shortEnabled = false, paceEnabled = false, dailyEnabled = false, forecastEnabled = false)
         assertEquals(listOf("claude:seven_day"), evaluate(claude(five = 99.0, week = 99.0), onlyLong, emptyMap(), now).first.map { it.key })
     }
 }

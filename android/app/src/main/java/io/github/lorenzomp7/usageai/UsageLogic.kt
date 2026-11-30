@@ -76,6 +76,8 @@ data class AlertSettings(
     val paceEnabled: Boolean = true,
     val paceMargin: Int = 10,
     val dailyEnabled: Boolean = true,   // quota giornaliera: 100% / giorni del periodo
+    val forecastEnabled: Boolean = true,   // mod. 1: avviso «finisci prima del reset»
+    val resetEnabled: Boolean = false,     // mod. 4: avviso di reset avvenuto, spento di default
 )
 
 data class WindowState(
@@ -87,6 +89,8 @@ data class WindowState(
     val dayStart: Double? = null,
     val dayNotified: Boolean = false,
     val lastUtil: Double? = null,
+    val forecastNotified: Boolean = false, // mod. 1: avviso di previsione già dato in questa finestra
+    val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
 )
 
 data class Alert(val key: String, val title: String, val text: String)
@@ -296,6 +300,8 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("day_start", v.dayStart)
             put("day_notified", v.dayNotified)
             put("last_util", v.lastUtil)
+            put("forecast_notified", v.forecastNotified)
+            put("reset_alerted", v.resetAlerted)
         })
     }
 }.toString()
@@ -314,6 +320,8 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             dayStart = (o["day_start"] as? JsonPrimitive)?.doubleOrNull,
             dayNotified = (o["day_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
             lastUtil = (o["last_util"] as? JsonPrimitive)?.doubleOrNull,
+            forecastNotified = (o["forecast_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            resetAlerted = o.str("reset_alerted"),
         )
     }.toMap()
 }

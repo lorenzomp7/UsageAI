@@ -31,6 +31,8 @@ class Store(context: Context) {
             paceEnabled = prefs.getBoolean("pace", true),
             paceMargin = prefs.getInt("pace_margin", 10),
             dailyEnabled = prefs.getBoolean("daily", true),
+            forecastEnabled = prefs.getBoolean("forecast", true),
+            resetEnabled = prefs.getBoolean("reset_alert", false),
         )
         set(v) {
             prefs.edit()
@@ -41,6 +43,8 @@ class Store(context: Context) {
                 .putBoolean("pace", v.paceEnabled)
                 .putInt("pace_margin", v.paceMargin)
                 .putBoolean("daily", v.dailyEnabled)
+                .putBoolean("forecast", v.forecastEnabled)
+                .putBoolean("reset_alert", v.resetEnabled)
                 .apply()
         }
 

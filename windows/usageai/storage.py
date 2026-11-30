@@ -53,7 +53,8 @@ def load_settings() -> Settings:
     if long is not None:
         s.thresholds_long = long
     for name in ("notifications_enabled", "short_enabled", "long_enabled", "pace_enabled",
-                 "daily_enabled", "auth_alerts_enabled", "record_responses"):
+                 "daily_enabled", "auth_alerts_enabled", "record_responses",
+                 "forecast_enabled", "reset_alerts_enabled"):
         if isinstance(raw.get(name), bool):
             setattr(s, name, raw[name])
     dp = raw.get("disabled_providers")
@@ -89,6 +90,8 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             day_start=opt_float(v.get("day_start")),
             day_notified=bool(v.get("day_notified", False)),
             last_util=opt_float(v.get("last_util")),
+            forecast_notified=bool(v.get("forecast_notified", False)),
+            reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}
     if raw.get("org_id") and "claude" not in caches:

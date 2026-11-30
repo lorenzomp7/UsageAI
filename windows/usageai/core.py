@@ -4,7 +4,7 @@ Niente rete, niente interfaccia: tutto qui è testabile da solo.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 # Finestre fino a 12 ore sono "brevi" (sessioni), le altre "lunghe" (settimana, mese).
@@ -64,6 +64,8 @@ class Settings:
     pace_enabled: bool = True
     pace_margin: int = 10      # punti percentuali oltre il ritmo "giusto"
     daily_enabled: bool = True  # quota giornaliera: 100% / giorni del periodo
+    forecast_enabled: bool = True        # mod. 1: avviso «finisci prima del reset»
+    reset_alerts_enabled: bool = False   # mod. 4: avviso di reset avvenuto (spento di default)
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
     disabled_providers: list[str] = field(default_factory=list)   # servizi spenti (credenziale tenuta)
     interval_min: int = 5      # solo Windows
@@ -80,6 +82,8 @@ class WindowState:
     day_start: float | None = None
     day_notified: bool = False
     last_util: float | None = None
+    forecast_notified: bool = False      # mod. 1: avviso di previsione già dato in questa finestra
+    reset_alerted: str | None = None     # mod. 4: resets_at della finestra il cui reset è già stato avvisato
 
 
 @dataclass(frozen=True)
@@ -240,8 +244,7 @@ def evaluate(windows: list[Window], settings: Settings,
         if new_window:
             ws = WindowState(resets_at=w.resets_at.isoformat() if w.resets_at else None)
         else:
-            ws = WindowState(resets_at=old.resets_at, notified=list(old.notified),
-                             pace_notified=old.pace_notified)
+            ws = replace(old, notified=list(old.notified))
         _update_day(ws, old, new_window, w, today)
 
         if w.is_long:

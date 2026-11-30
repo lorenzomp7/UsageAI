@@ -106,6 +106,18 @@ class Alert:
     critical: bool = False   # mod. 38: passa anche nelle ore di silenzio
 
 
+def parse_datetime(value) -> datetime | None:
+    if not value or not isinstance(value, str):
+        return None
+    try:
+        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt
+
+
 # ---------- numeri e articoli (come Forecast.kt) ----------
 
 def round_pct(v: float) -> int:
@@ -139,18 +151,6 @@ def pct_al(n: int) -> str:
     if n == 0:
         return "allo 0%"
     return f"all'{n}%" if n > 0 and _reads_with_vowel(n) else f"al {n}%"
-
-
-def parse_datetime(value) -> datetime | None:
-    if not value or not isinstance(value, str):
-        return None
-    try:
-        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
 
 
 def window_label(length: timedelta | None) -> str:

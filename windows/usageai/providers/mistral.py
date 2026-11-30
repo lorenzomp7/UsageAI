@@ -6,8 +6,9 @@ from __future__ import annotations
 
 import json
 import re
+from ..core import round_pct   # riga a sé: la riga sotto resta quella originale (unione con gli altri branch)
 
-from ..core import Window, month_before, parse_datetime, round_pct
+from ..core import Window, month_before, parse_datetime
 from .base import ApiError, AuthError, Provider, cookie_header, number
 
 URL = "https://admin.mistral.ai/subscription"

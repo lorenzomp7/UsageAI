@@ -30,6 +30,7 @@ class BarraStatoActivity : Activity() {
     private var promoteButton: Button? = null
     private lateinit var pinsBox: CheckBox
     private val pinBoxes = linkedMapOf<String, CheckBox>()
+    private lateinit var taskerBox: CheckBox
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -116,6 +117,15 @@ class BarraStatoActivity : Activity() {
         col.addView(note("Una piccola icona per servizio con la % della sua finestra più critica. " +
             "Android decide l'ordine e, se manca spazio, ne mostra meno."))
 
+        // Mod. 28: Tasker e Automate
+        col.addView(section("Tasker e Automate"))
+        taskerBox = check("Invia i valori a Tasker e Automate a ogni controllo", BarraPrefs.taskerOn(this))
+        col.addView(taskerBox)
+        col.addView(note("A ogni controllo, per ogni finestra, un broadcast con azione io.github.lorenzomp7.usageai.UPDATE " +
+            "mandato solo a Tasker e ad Automate, con gli extra service, service_name, window, window_label, percent, " +
+            "resets_at e resets_in_min (nessuna credenziale). In Tasker trovi anche la condizione " +
+            "«${getString(R.string.tasker_condition_name)}» fra i plugin di stato."))
+
         col.addView(button("Salva") { save() })
         return ScrollView(this).apply { addView(col) }
     }
@@ -155,9 +165,10 @@ class BarraStatoActivity : Activity() {
             return
         }
         val liveOn: Boolean = liveBox.isChecked
-        BarraPrefs.save(this, liveOn, pct, pinsOn, pins, BarraPrefs.taskerOn(this))
+        val taskerOn: Boolean = taskerBox.isChecked
+        BarraPrefs.save(this, liveOn, pct, pinsOn, pins, taskerOn)
         Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
-        if (!liveOn && !pinsOn && !BarraPrefs.taskerOn(this)) LiveSurfaces.clearAll(this)
+        if (!liveOn && !pinsOn && !taskerOn) LiveSurfaces.clearAll(this)
         else LiveSurfaces.afterCheck(this, store.lastWindows, Instant.now())
     }
 }

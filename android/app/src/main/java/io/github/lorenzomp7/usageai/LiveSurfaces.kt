@@ -58,6 +58,11 @@ object LiveSurfaces {
     private const val LIVE_ID = 2525
     private const val CH_PINNED = "pinned"
     private const val PIN_ID = 3901          // 3901, 3902, 3903: un'icona per servizio fissato
+    private const val ACTION_UPDATE = "io.github.lorenzomp7.usageai.UPDATE"
+
+    /** Tasker e Automate: gli unici destinatari dei broadcast (espliciti, con setPackage). Un permesso dell'app non
+     *  servirebbe: un'altra app non può dichiararlo, quindi un broadcast protetto non li raggiungerebbe. */
+    val TASKER_PACKAGES = listOf("net.dinglisch.android.taskerm", "com.llamalab.automate")
 
     /** Extra di Notification per chiedere la promozione (Live Update). Sull'API 36 non ha ancora un nome pubblico
      *  né Builder.setRequestPromotedOngoing (arrivano con la 36.1): è lo stesso valore che scrivono loro e
@@ -69,6 +74,7 @@ object LiveSurfaces {
         // Un problema di una sola superficie non deve fermare il controllo né le altre superfici.
         runCatching { updateLive(context, windows, now) }
         runCatching { updatePins(context, windows, now) }
+        runCatching { sendTasker(context, windows, now) }
     }
 
     /** Toglie notifica fissa e icone (tutto spento). */
@@ -191,5 +197,31 @@ object LiveSurfaces {
         val y: Float = size / 2f - (paint.descent() + paint.ascent()) / 2f
         Canvas(bmp).drawText(text, size / 2f, y, paint)
         return bmp
+    }
+
+    // ---------- mod. 28: Tasker e Automate ----------
+
+    /**
+     * Solo con l'interruttore acceso: per ogni finestra non informativa un broadcast UPDATE con gli extra di
+     * taskerExtras (servizio, finestra, %, reset; nessuna credenziale), solo ai pacchetti di Tasker e Automate.
+     * Poi chiede di rivalutare subito la condizione «oltre X%» (Locale API, REQUEST_QUERY).
+     */
+    private fun sendTasker(context: Context, windows: List<UsageWindow>, now: Instant) {
+        if (!BarraPrefs.taskerOn(context)) return
+        for (w in windows) {
+            if (w.isInfo) continue
+            val extras: List<Pair<String, String>> = taskerExtras(w, now)
+            for (p in TASKER_PACKAGES) {
+                val i = Intent(ACTION_UPDATE).setPackage(p)
+                for ((k, v) in extras) i.putExtra(k, v)
+                context.sendBroadcast(i)
+            }
+        }
+        for (p in TASKER_PACKAGES) {
+            context.sendBroadcast(
+                Intent(LocaleApi.ACTION_REQUEST_QUERY).setPackage(p)
+                    .putExtra(LocaleApi.EXTRA_ACTIVITY, TaskerConditionActivity::class.java.name)
+            )
+        }
     }
 }

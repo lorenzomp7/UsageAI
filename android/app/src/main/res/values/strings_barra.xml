@@ -2,4 +2,5 @@
 <!-- Stringhe del branch riquadro-widget, terza tornata (mod. 25, 28 e 39), in un file a parte da strings.xml. -->
 <resources>
     <string name="barra_title">UsageAI · barra di stato e automazioni</string>
+    <string name="tasker_condition_name" formatted="false">UsageAI · servizio oltre X%</string>
 </resources>

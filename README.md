@@ -41,6 +41,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Ritmo | acceso | L'avviso «stai andando troppo veloce» |
 | Quota giornaliera | acceso | L'avviso sul 14,29% al giorno |
 | Accesso scaduto | acceso | L'avviso quando una credenziale scade |
+| Avviso di reset | spento | L'avviso «di nuovo disponibile» quando una finestra quasi esaurita si azzera |
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
 
@@ -52,6 +53,7 @@ Come funzionano:
 - **Ritmo**: ti avvisa se un periodo lungo va più veloce del tempo passato. Esempio: a 3 giorni su 7 il ritmo costante è il 43%; se sei al 55% con margine 10, arriva l'avviso. Vale anche per i mesi di Cursor e Copilot. Non scatta sotto il 20% per evitare falsi allarmi a inizio periodo.
 - **Quota giornaliera**: un periodo lungo diviso per i suoi giorni dà quanto puoi usare al giorno: settimana = 100% / 7 = 14,29%, mese di 30 giorni = 3,33%. Se in un giorno di calendario (da mezzanotte) superi la quota, ricevi un avviso, una volta al giorno. L'app e il menu mostrano anche «oggi +X% su 14,3% al giorno». Il conteggio di oggi parte dall'ultimo valore visto ieri; dopo un reset riparte da zero.
 - Se un servizio non risponde, gli altri vengono controllati lo stesso. Se l'accesso a un servizio scade, ricevi una sola notifica.
+- **Avviso di reset** (spento di default): quando una finestra che era almeno all'80% si azzera (calo di almeno 30 punti) ricevi «Claude · Sessione 5 ore: di nuovo disponibile», una sola volta per reset anche se riavvii l'app. Su Android un allarme di sistema fa partire un controllo un minuto dopo l'ora del reset, così l'avviso arriva entro pochi minuti invece che fino a 15 minuti dopo; è all'ora esatta solo se consenti «Sveglie e promemoria» (pulsante sotto l'interruttore). Su Windows il controllo successivo parte subito dopo il reset.
 
 ## Risposte salvate (solo Windows)
 

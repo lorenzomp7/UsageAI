@@ -10,6 +10,7 @@ from . import storage
 from .core import Window, evaluate, format_reset, pace_text, today_text
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
+from .core import next_reset_check
 from .providers import base as providers_base
 from .registra import Registratore
 
@@ -136,8 +137,19 @@ class UsageApp:
                 log.exception("errore inatteso")
                 self.general_error = "Errore inatteso: vedi usageai.log"
             self.refresh_tray()
-            self._wake.wait(self.settings.interval_min * 60)
+            self._wake.wait(self.next_wait())
             self._wake.clear()
+
+    def next_wait(self) -> float:
+        """Secondi fino al prossimo controllo. Con l'avviso di reset acceso (mod. 57) il controllo
+        parte subito dopo il reset di una finestra quasi esaurita, invece di aspettare l'intervallo."""
+        wait = float(self.settings.interval_min * 60)
+        if self.settings.reset_alerts_enabled:
+            now = datetime.now(timezone.utc)
+            at = next_reset_check(self.all_windows(), now)
+            if at is not None:
+                wait = min(wait, max(30.0, (at - now).total_seconds()))
+        return wait
 
     def refresh_now(self, *_):
         self._wake.set()

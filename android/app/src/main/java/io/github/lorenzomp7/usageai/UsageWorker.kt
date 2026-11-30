@@ -60,6 +60,7 @@ object UsageChecker {
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()
+        ResetAlarm.update(context, now)   // mod. 57
         alerts.forEach { Notifier.alert(context, it) }
         UsageWidget.updateAll(context)
     }

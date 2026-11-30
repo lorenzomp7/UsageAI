@@ -13,6 +13,15 @@ SHORT_WINDOW_MAX = timedelta(hours=12)
 NEW_WINDOW_TOLERANCE = timedelta(minutes=30)
 # Sotto questa percentuale l'avviso sul ritmo non scatta (a inizio periodo è rumore).
 PACE_MIN_UTILIZATION = 20.0
+# Avviso di reset (mod. 4): il reset è confermato se prima la finestra era almeno all'80%
+# e ora è scesa di almeno 30 punti.
+RESET_ALERT_MIN_BEFORE = 80.0
+RESET_ALERT_MIN_DROP = 30.0
+# Controllo all'ora del reset (mod. 57): un minuto dopo il reset; se il reset è passato da poco
+# (al massimo 10 minuti) si riprova dopo 2 minuti.
+RESET_ALARM_DELAY = timedelta(minutes=1)
+RESET_ALARM_RETRY = timedelta(minutes=2)
+RESET_ALARM_GRACE = timedelta(minutes=10)
 
 PROVIDER_NAMES = {
     "claude": "Claude",
@@ -224,6 +233,47 @@ def _update_day(ws: WindowState, old: WindowState | None, new_window: bool, w: W
     ws.last_util = w.utilization
 
 
+def reset_alert(w: Window, old: WindowState, now: datetime) -> Alert | None:
+    """Avviso «di nuovo disponibile» (mod. 4) quando una finestra quasi esaurita si è azzerata.
+
+    Da chiamare solo quando è iniziata una finestra nuova. Scatta una volta sola per reset:
+    old.reset_alerted ricorda il resets_at della finestra già avvisata.
+    """
+    if w.is_info or old.last_util is None or old.last_util < RESET_ALERT_MIN_BEFORE:
+        return None
+    if w.utilization > old.last_util - RESET_ALERT_MIN_DROP:
+        return None
+    old_reset = parse_datetime(old.resets_at)
+    if old_reset is None:
+        return None
+    if _same_window(old.reset_alerted, old_reset):
+        return None
+    text = f"Il limite si è azzerato: ora sei al {w.utilization:.0f}% (prima {old.last_util:.0f}%)."
+    if w.resets_at is not None:
+        text += " Prossimo " + format_reset(w.resets_at, now)
+    return Alert(key=w.key + ":reset", title=f"{w.full_label}: di nuovo disponibile", text=text)
+
+
+def next_reset_check(windows: list[Window], now: datetime) -> datetime | None:
+    """Quando fare il prossimo controllo per l'avviso di reset (mod. 57), o None.
+
+    Conta solo le finestre quasi esaurite (almeno all'80%) con un orario di reset.
+    """
+    best: datetime | None = None
+    for w in windows:
+        if w.is_info or w.resets_at is None or w.utilization < RESET_ALERT_MIN_BEFORE:
+            continue
+        at = w.resets_at + RESET_ALARM_DELAY
+        if at <= now:
+            if now - w.resets_at <= RESET_ALARM_GRACE:
+                at = now + RESET_ALARM_RETRY
+            else:
+                continue
+        if best is None or at < best:
+            best = at
+    return best
+
+
 def evaluate(windows: list[Window], settings: Settings,
              state: dict[str, WindowState], now: datetime, tz=None
              ) -> tuple[list[Alert], dict[str, WindowState]]:
@@ -246,6 +296,15 @@ def evaluate(windows: list[Window], settings: Settings,
         else:
             ws = replace(old, notified=list(old.notified))
         _update_day(ws, old, new_window, w, today)
+
+        # Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
+        if new_window and old is not None:
+            ws.reset_alerted = old.reset_alerted
+            if settings.reset_alerts_enabled:
+                ra = reset_alert(w, old, now)
+                if ra is not None:
+                    alerts.append(ra)
+                    ws.reset_alerted = old.resets_at
 
         if w.is_long:
             thresholds = settings.thresholds_long if settings.long_enabled else []

@@ -5,6 +5,7 @@ Ogni avviso e ogni servizio ha il suo interruttore.
 from __future__ import annotations
 
 import tkinter as tk
+from dataclasses import replace
 from tkinter import messagebox, ttk
 
 from .core import Settings, parse_thresholds
@@ -69,6 +70,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     daily_var = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
+    reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
+                      settings.reset_alerts_enabled)
     ttk.Separator(alerts).grid(row=r, column=0, columnspan=2, sticky="we", pady=10)
     r += 1
     ttk.Label(alerts, text="Controlla ogni (minuti)").grid(row=r, column=0, sticky="w")
@@ -117,7 +120,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
 
     def save():
         try:
-            new = Settings(
+            # replace(): i campi che questa finestra non mostra (es. forecast_enabled) restano come sono.
+            new = replace(
+                settings,
                 notifications_enabled=notif_var.get(),
                 short_enabled=short_var.get(),
                 thresholds_short=parse_thresholds(ts.get()),
@@ -127,6 +132,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 pace_margin=int(margin.get()),
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
+                reset_alerts_enabled=reset_var.get(),
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),
                 interval_min=int(interval.get()),
                 record_responses=record_var.get(),

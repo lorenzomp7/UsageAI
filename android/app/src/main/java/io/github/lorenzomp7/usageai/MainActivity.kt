@@ -39,6 +39,8 @@ class MainActivity : Activity() {
     private lateinit var paceBox: CheckBox
     private lateinit var marginField: EditText
     private lateinit var dailyBox: CheckBox
+    private lateinit var resetBox: CheckBox
+    private lateinit var exactAlarmButton: Button
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
@@ -60,6 +62,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         render()
+        updateExactAlarmUi()
+        ResetAlarm.update(this)
     }
 
     override fun onDestroy() {
@@ -135,6 +139,21 @@ class MainActivity : Activity() {
         marginField = field("10").also { col.addView(indent(it)) }
         dailyBox = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
+        resetBox = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile")
+        exactAlarmButton = button("Consenti l'avviso all'ora esatta (Sveglie e promemoria)") {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val intent = Intent(
+                    android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName"),
+                )
+                try {
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Apri Impostazioni > App > UsageAI > Sveglie e promemoria", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.also { col.addView(indent(it)) }
+        resetBox.setOnCheckedChangeListener { _, _ -> updateExactAlarmUi() }
         col.addView(button("Salva impostazioni") { saveSettings() })
 
         col.addView(text(
@@ -243,6 +262,7 @@ class MainActivity : Activity() {
         paceBox.isChecked = s.paceEnabled
         marginField.setText(s.paceMargin.toString())
         dailyBox.isChecked = s.dailyEnabled
+        resetBox.isChecked = s.resetEnabled
     }
 
     private fun saveSettings() {
@@ -250,7 +270,8 @@ class MainActivity : Activity() {
             val margin = marginField.text.toString().trim().toIntOrNull()
                 ?: throw IllegalArgumentException("Il margine deve essere un numero intero")
             require(margin in 1..50) { "Il margine sul ritmo va da 1 a 50 punti" }
-            store.settings = AlertSettings(
+            // copy(): i campi che questa schermata non mostra (es. forecastEnabled) restano come sono.
+            store.settings = store.settings.copy(
                 shortEnabled = shortBox.isChecked,
                 longEnabled = longBox.isChecked,
                 thresholdsShort = parseThresholds(tShortField.text.toString()),
@@ -258,16 +279,24 @@ class MainActivity : Activity() {
                 paceEnabled = paceBox.isChecked,
                 paceMargin = margin,
                 dailyEnabled = dailyBox.isChecked,
+                resetEnabled = resetBox.isChecked,
             )
             store.notificationsEnabled = notifBox.isChecked
             store.authAlertsEnabled = authBox.isChecked
             store.backgroundEnabled = backgroundBox.isChecked
             UsageWorker.applySetting(this)
+            ResetAlarm.update(this)
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
             loadSettingsIntoFields()
         } catch (e: IllegalArgumentException) {
             Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** Il pulsante «all'ora esatta» serve solo da Android 12, senza permesso e con l'avviso di reset acceso. */
+    private fun updateExactAlarmUi() {
+        val show = Build.VERSION.SDK_INT >= 31 && !ResetAlarm.canExact(this) && resetBox.isChecked
+        exactAlarmButton.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     // ---------- account ----------

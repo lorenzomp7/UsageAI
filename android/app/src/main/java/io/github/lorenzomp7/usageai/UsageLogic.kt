@@ -227,6 +227,12 @@ fun evaluate(
         var ws = if (newWindow) WindowState(resetsAt = w.resetsAt?.toString()) else old!!
         ws = updateDay(ws, old, newWindow, w, today)
 
+        // Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
+        if (newWindow && old != null) {
+            ws = ws.copy(resetAlerted = old.resetAlerted)
+            if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
+        }
+
         val thresholds = when {
             w.isLong -> if (settings.longEnabled) settings.thresholdsLong else emptyList()
             else -> if (settings.shortEnabled) settings.thresholdsShort else emptyList()

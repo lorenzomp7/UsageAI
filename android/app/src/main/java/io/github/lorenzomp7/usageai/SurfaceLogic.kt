@@ -56,23 +56,38 @@ fun ringService(provider: String, errors: Map<String, String>): String {
     return if (provider in errors) "⚠ $name" else name
 }
 
+/** Testi fissi del widget ad anello e del riquadro (provati in RiquadroWidgetTest: devono stare nel 2×2). */
+object RingTexts {
+    const val UPDATING = "Aggiorno…"
+    const val WAITING_NETWORK = "In attesa di rete"
+    const val TAP_REFRESH = "Tocca per aggiornare"
+    const val TAP_CHOOSE = "Tocca per scegliere"
+    const val TO_CONFIGURE = "Da configurare"
+    const val NOT_CONFIGURED = "Non configurato"
+    const val SERVICE_OFF = "Servizio spento"
+}
+
 /** Motivo di criticità in forma breve per il 2×2 («finisce prima del reset» → «prima del reset»). */
 fun shortReason(reason: String): String = reason.removePrefix("finisce ").trim()
 
 /**
- * Riga sotto l'anello: sempre il reset in forma breve; se la finestra è critica il motivo va davanti,
- * es. «esaurita · ven 09:00», «prima del reset · tra 3 h».
+ * Riga sotto l'anello: sempre il reset in forma compatta. Se la finestra è critica il motivo va sulla
+ * prima riga e il reset sulla seconda, es. «esaurita\nven 09:00», «prima del reset\ntra 3h20».
  */
-fun ringSub(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-    val reason = criticalReason(w, now) ?: return compactReset(w.resetsAt, now, zone)
-    val whenText = compactWhen(w.resetsAt, now, zone) ?: return shortReason(reason)
-    return "${shortReason(reason)} · $whenText"
+fun ringSub(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
+    ringSubFor(criticalReason(w, now), w.resetsAt, now, zone)
+
+/** Come [ringSub], con il motivo già calcolato (null = nessun motivo). */
+fun ringSubFor(reason: String?, resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+    if (reason == null) return compactReset(resetsAt, now, zone)
+    val whenText = compactWhen(resetsAt, now, zone) ?: return shortReason(reason)
+    return "${shortReason(reason)}\n$whenText"
 }
 
 /**
- * Quando arriva il reset, senza la parola «reset»: «in corso», «tra 45 min», «tra 3 h», «tra 3 h 20 min»,
- * «ven 09:00» entro 6 giorni (144 h), «29/09 09:00» più avanti (mesi). null se non c'è un reset.
- * I minuti sono arrotondati per eccesso (minimo 1), così non compare mai «0 min».
+ * Quando arriva il reset, in forma compatta e senza la parola «reset»: «in corso», «tra 45 min»,
+ * «tra 3h», «tra 3h20», «ven 09:00» entro 6 giorni (144 h), «29/09» più avanti (mesi).
+ * null se non c'è un reset. I minuti sono arrotondati per eccesso (minimo 1), mai «0 min».
  */
 fun compactWhen(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? {
     if (resetsAt == null) return null
@@ -84,16 +99,16 @@ fun compactWhen(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDe
         val minutes = totalMinutes % 60
         return when {
             hours == 0L -> "tra $minutes min"
-            minutes == 0L -> "tra $hours h"
-            else -> "tra $hours h $minutes min"
+            minutes == 0L -> "tra ${hours}h"
+            else -> "tra %dh%02d".format(hours, minutes)
         }
     }
     val t = resetsAt.atZone(zone)
     return if (secs < 144L * 3600) "%s %02d:%02d".format(DAYS_IT[t.dayOfWeek.value - 1], t.hour, t.minute)
-    else "%02d/%02d %02d:%02d".format(t.dayOfMonth, t.monthValue, t.hour, t.minute)
+    else "%02d/%02d".format(t.dayOfMonth, t.monthValue)
 }
 
-/** Reset in forma breve: «nessun reset», «reset in corso», «reset tra 3 h 20 min», «reset ven 09:00», «reset 29/09 09:00». */
+/** Reset in forma compatta: «nessun reset», «reset in corso», «reset tra 3h20», «reset ven 09:00», «reset 29/09». */
 fun compactReset(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
     compactWhen(resetsAt, now, zone)?.let { "reset $it" } ?: "nessun reset"
 

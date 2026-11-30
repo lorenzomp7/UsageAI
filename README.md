@@ -23,7 +23,7 @@ Ci sono due app che fanno la stessa cosa:
 
 | | Android (`android/`) | Windows (`windows/`) |
 |---|---|---|
-| Dove la vedi | Notifiche + widget nella Home (il valore più alto di ogni servizio) | Icona nella barra delle notifiche con la % più alta; menu con tutti i servizi |
+| Dove la vedi | Notifiche + widget nella Home (il valore più alto di ogni servizio), widget 2×2 ad anello per un servizio, riquadro nelle Impostazioni rapide | Icona nella barra delle notifiche con la % più alta; menu con tutti i servizi |
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |

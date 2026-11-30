@@ -98,6 +98,9 @@ class Store(context: Context) {
     fun credential(provider: String): String? =
         prefs.getString("cred_$provider", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
 
+    /** Vero se il servizio ha una credenziale salvata, senza decifrarla (va bene sul thread principale). */
+    fun hasCredential(provider: String): Boolean = prefs.contains("cred_$provider")
+
     fun setCredential(provider: String, value: String?) {
         val e = prefs.edit()
         if (value.isNullOrBlank()) e.remove("cred_$provider") else e.putString("cred_$provider", Crypto.encrypt(value.trim()))

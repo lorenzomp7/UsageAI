@@ -48,7 +48,7 @@ class UsageTileService : TileService() {
         super.onClick()
         UsageWorker.runNow(applicationContext)
         val tile = qsTile ?: return
-        tile.subtitle = if (hasNetwork(applicationContext)) "Aggiorno…" else "In attesa di rete"
+        tile.subtitle = if (hasNetwork(applicationContext)) RingTexts.UPDATING else RingTexts.WAITING_NETWORK
         tile.updateTile()
     }
 
@@ -78,10 +78,14 @@ class UsageTileService : TileService() {
     }
 }
 
-/** Vero se c'è una rete con accesso a Internet. Se non si può sapere, si suppone di sì. */
+/**
+ * Vero se c'è una rete con Internet verificato (INTERNET e VALIDATED), come il vincolo CONNECTED
+ * di WorkManager che fa partire il controllo. Se non si può sapere, si suppone di sì.
+ */
 fun hasNetwork(context: Context): Boolean = runCatching {
     val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
     val network = cm.activeNetwork ?: return@runCatching false
     val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
-    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
 }.getOrDefault(true)

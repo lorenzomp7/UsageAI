@@ -107,11 +107,11 @@ class RiquadroWidgetTest {
     @Test fun ringSubAlwaysShowsReset() {
         assertEquals("reset dom 12:00", ringSub(codexWeek, now, utc))
         val exhausted = codexSession.copy(utilization = 100.0)
-        assertEquals("esaurita · tra 2 h", ringSub(exhausted, now, utc))
+        assertEquals("esaurita\ntra 2h", ringSub(exhausted, now, utc))
         val exhaustedFar = codexWeek.copy(utilization = 100.0)
-        assertEquals("esaurita · dom 12:00", ringSub(exhaustedFar, now, utc))
+        assertEquals("esaurita\ndom 12:00", ringSub(exhaustedFar, now, utc))
         assertEquals("esaurita", ringSub(exhausted.copy(resetsAt = null), now, utc))
-        assertEquals("esaurita · in corso", ringSub(exhausted.copy(resetsAt = now.minusSeconds(5)), now, utc))
+        assertEquals("esaurita\nin corso", ringSub(exhausted.copy(resetsAt = now.minusSeconds(5)), now, utc))
     }
 
     @Test fun shortReasonDropsVerb() {
@@ -123,12 +123,13 @@ class RiquadroWidgetTest {
         assertEquals("nessun reset", compactReset(null, now, utc))
         assertEquals("reset in corso", compactReset(now.minusSeconds(60), now, utc))
         assertEquals("reset in corso", compactReset(now, now, utc))
-        assertEquals("reset tra 3 h 20 min", compactReset(now.plus(Duration.ofMinutes(200)), now, utc))
-        assertEquals("reset tra 3 h", compactReset(now.plus(Duration.ofHours(3)), now, utc))
+        assertEquals("reset tra 3h20", compactReset(now.plus(Duration.ofMinutes(200)), now, utc))
+        assertEquals("reset tra 3h05", compactReset(now.plus(Duration.ofMinutes(185)), now, utc))
+        assertEquals("reset tra 3h", compactReset(now.plus(Duration.ofHours(3)), now, utc))
         assertEquals("reset tra 45 min", compactReset(now.plus(Duration.ofMinutes(45)), now, utc))
         assertEquals("reset ven 09:00", compactReset(Instant.parse("2026-09-11T09:00:00Z"), now, utc))
         assertEquals("reset gio 12:00", compactReset(now.plus(Duration.ofHours(24)), now, utc))
-        assertEquals("reset 29/09 12:00", compactReset(Instant.parse("2026-09-29T12:00:00Z"), now, utc))
+        assertEquals("reset 29/09", compactReset(Instant.parse("2026-09-29T12:00:00Z"), now, utc))
     }
 
     @Test fun compactResetRoundsMinutesUp() {
@@ -136,8 +137,8 @@ class RiquadroWidgetTest {
         assertEquals("reset tra 1 min", compactReset(now.plusSeconds(30), now, utc))
         assertEquals("reset tra 1 min", compactReset(now.plusSeconds(60), now, utc))
         assertEquals("reset tra 2 min", compactReset(now.plusSeconds(61), now, utc))
-        // 2 h 59 min 30 s → 3 h, non «2 h 59 min» né «3 h 0 min»
-        assertEquals("reset tra 3 h", compactReset(now.plusSeconds(3 * 3600 - 30), now, utc))
+        // 2 h 59 min 30 s → 3h, non «2h59» né «3h00»
+        assertEquals("reset tra 3h", compactReset(now.plusSeconds(3 * 3600 - 30), now, utc))
         // 23 h 59 min 30 s arrotondate a 24 h: si passa al giorno e all'ora
         assertEquals("reset gio 11:59", compactReset(now.plusSeconds(24 * 3600 - 30), now, utc))
     }
@@ -145,7 +146,7 @@ class RiquadroWidgetTest {
     @Test fun compactResetBoundaryAt144Hours() {
         val atBoundary = now.plus(Duration.ofHours(144))
         assertEquals("reset mar 11:59", compactReset(atBoundary.minusSeconds(60), now, utc))
-        assertEquals("reset 15/09 12:00", compactReset(atBoundary, now, utc))
+        assertEquals("reset 15/09", compactReset(atBoundary, now, utc))
     }
 
     @Test fun compactResetAcrossDaylightSavingChangeInRome() {
@@ -154,8 +155,49 @@ class RiquadroWidgetTest {
         assertEquals("reset sab 22:00", compactReset(Instant.parse("2026-10-24T20:00:00Z"), beforeChange, rome))
         val saturdayNoon = Instant.parse("2026-10-24T12:00:00Z")
         // la durata non cambia con l'ora legale: 19 h vere
-        assertEquals("reset tra 19 h", compactReset(Instant.parse("2026-10-25T07:00:00Z"), saturdayNoon, rome))
+        assertEquals("reset tra 19h", compactReset(Instant.parse("2026-10-25T07:00:00Z"), saturdayNoon, rome))
         assertEquals("reset lun 08:00", compactReset(Instant.parse("2026-10-26T07:00:00Z"), saturdayNoon, rome))
+    }
+
+    @Test fun ringSubForReasonFromForecastBranch() {
+        // Il branch della previsione darà «finisce prima del reset»: nel 2×2 diventa due righe.
+        val reset = now.plus(Duration.ofMinutes(200))
+        assertEquals("prima del reset\ntra 3h20", ringSubFor("finisce prima del reset", reset, now, utc))
+        assertEquals("reset tra 3h20", ringSubFor(null, reset, now, utc))
+    }
+
+    /**
+     * Tutti i testi possibili della riga sotto l'anello: al massimo 2 righe di 16 caratteri, così stanno
+     * nei ~94 dp del 2×2 anche a 7sp con la scala caratteri 1,3, e il reset non viene mai tagliato.
+     */
+    @Test fun ringTextsFitTheTwoByTwo() {
+        val maxLine = 16
+        val resets = listOf<Instant?>(
+            null, now.minusSeconds(10), now.plusSeconds(30), now.plus(Duration.ofMinutes(59)),
+            now.plus(Duration.ofMinutes(200)), now.plusSeconds(24 * 3600 - 61), now.plus(Duration.ofDays(2)),
+            now.plusSeconds(144 * 3600 - 60), now.plus(Duration.ofDays(200)),
+        )
+        val reasons = listOf(null, "esaurita", "finisce prima del reset")
+        for (zone in listOf(utc, rome)) for (r in resets) for (reason in reasons) {
+            val text = ringSubFor(reason, r, now, zone)
+            val lines = text.split("\n")
+            assertTrue(text, lines.size <= 2)
+            lines.forEach { assertTrue("«$it» troppo lunga", it.length <= maxLine) }
+            // con un motivo e un reset, il reset ha la sua riga e non viene tagliato
+            if (r != null && reason != null) assertEquals(text, 2, lines.size)
+        }
+        // Testi fissi della riga della finestra (una riga): al massimo 16 caratteri.
+        listOf(RingTexts.TO_CONFIGURE, RingTexts.NOT_CONFIGURED, RingTexts.SERVICE_OFF)
+            .forEach { assertTrue(it, it.length <= maxLine) }
+        // Testi fissi della riga sotto (due righe): devono potersi dividere in due righe da 16 a uno spazio.
+        listOf(RingTexts.UPDATING, RingTexts.WAITING_NETWORK, RingTexts.TAP_REFRESH, RingTexts.TAP_CHOOSE).forEach { t ->
+            if (t.length <= maxLine) return@forEach
+            val words = t.split(" ")
+            val fits = (1 until words.size).any { i ->
+                words.take(i).joinToString(" ").length <= maxLine && words.drop(i).joinToString(" ").length <= maxLine
+            }
+            assertTrue(t, fits)
+        }
     }
 
     @Test fun ringColorBoundaries() {

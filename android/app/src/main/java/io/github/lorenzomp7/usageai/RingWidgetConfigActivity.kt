@@ -86,7 +86,7 @@ class RingWidgetConfigActivity : Activity() {
         col.addView(text("Widget ad anello", 24f, bold = true))
 
         val savedService = RingConfig.provider(this, widgetId)
-        val services = SERVICES.filter { store.isEnabled(it.id) && store.credential(it.id) != null }
+        val services = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }
         if (services.isEmpty()) {
             val explanation = if (savedService == null) {
                 "Nessun servizio è configurato e attivo in UsageAI, quindi il widget non viene aggiunto. " +

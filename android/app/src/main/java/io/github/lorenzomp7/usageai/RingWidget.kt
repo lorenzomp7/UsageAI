@@ -37,7 +37,7 @@ class RingWidget : AppWidgetProvider() {
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
             // Solo la riga sotto: il resto resta com'è finché il controllo finisce (UsageWidget.updateAll).
             val views = RemoteViews(context.packageName, R.layout.widget_ring)
-            views.setTextViewText(R.id.ring_sub, if (hasNetwork(context)) "Aggiorno…" else "In attesa di rete")
+            views.setTextViewText(R.id.ring_sub, if (hasNetwork(context)) RingTexts.UPDATING else RingTexts.WAITING_NETWORK)
             AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(id, views)
         }
     }
@@ -59,20 +59,20 @@ class RingWidget : AppWidgetProvider() {
 
             if (provider == null) {
                 // Widget non ancora configurato: il tocco apre la scelta del servizio.
-                showMessage(context, views, id, side, context.getString(R.string.app_name), "Da configurare")
+                showMessage(context, views, id, side, context.getString(R.string.app_name), RingTexts.TO_CONFIGURE)
                 manager.updateAppWidget(id, views)
                 return
             }
 
             val store = Store(context)
             val name = PROVIDER_NAMES[provider] ?: provider
-            if (store.credential(provider) == null) {
-                showMessage(context, views, id, side, name, "Non configurato")
+            if (!store.hasCredential(provider)) {
+                showMessage(context, views, id, side, name, RingTexts.NOT_CONFIGURED)
                 manager.updateAppWidget(id, views)
                 return
             }
             if (!store.isEnabled(provider)) {
-                showMessage(context, views, id, side, name, "Servizio spento")
+                showMessage(context, views, id, side, name, RingTexts.SERVICE_OFF)
                 manager.updateAppWidget(id, views)
                 return
             }
@@ -83,7 +83,7 @@ class RingWidget : AppWidgetProvider() {
             views.setTextViewText(R.id.ring_label, service)
             if (w == null) {
                 views.setTextViewText(R.id.ring_window, "")
-                views.setTextViewText(R.id.ring_sub, "Tocca per aggiornare")
+                views.setTextViewText(R.id.ring_sub, RingTexts.TAP_REFRESH)
                 views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0, "–"))
                 views.setContentDescription(R.id.ring_image, "$service: nessun dato")
             } else {
@@ -101,7 +101,7 @@ class RingWidget : AppWidgetProvider() {
         private fun showMessage(context: Context, views: RemoteViews, id: Int, side: Int, title: String, message: String) {
             views.setTextViewText(R.id.ring_label, title)
             views.setTextViewText(R.id.ring_window, message)
-            views.setTextViewText(R.id.ring_sub, "Tocca per scegliere")
+            views.setTextViewText(R.id.ring_sub, RingTexts.TAP_CHOOSE)
             views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0, "–"))
             views.setContentDescription(R.id.ring_image, "$title: $message")
             views.setOnClickPendingIntent(R.id.ring_root, configureIntent(context, id))

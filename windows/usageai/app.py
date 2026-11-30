@@ -21,6 +21,7 @@ from .providers import base as providers_base
 from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
+from . import storico   # mod. 21
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -163,6 +164,7 @@ class UsageApp:
 
         fresh = statusline.merge_into_app(self, fresh, now)   # mod. 9
         self.last_check = now
+        storico.registra(storage.data_dir(), fresh, now)   # mod. 21
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         storage.save_state(self.state, self.caches)
         self.deliver(alerts, now)   # mod. 5, 38
@@ -390,6 +392,26 @@ class UsageApp:
             self.diag.clear()
             self.notify("UsageAI", "Registro cancellato")
 
+    # ---------- storico (mod. 21) ----------
+
+    _storico_open = threading.Lock()
+
+    def open_storico(self, *_):
+        threading.Thread(target=self._storico_thread, daemon=True).start()
+
+    def _storico_thread(self):
+        if not self._storico_open.acquire(blocking=False):
+            return  # già aperta
+        try:
+            from .storico_ui import open_storico
+            now = datetime.now(timezone.utc)
+            open_storico(self.all_windows(), storico.punti(storage.data_dir()), now)
+        except Exception:
+            log.exception("finestra Storico non aperta")
+        finally:
+            self._storico_open.release()
+
+
 
 def run():
     import pystray
@@ -418,6 +440,7 @@ def run():
         yield pystray.MenuItem("Apri pagina consumo", pystray.Menu(*pages))
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
+        yield pystray.MenuItem("Storico…", app.open_storico)   # mod. 21
         yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41
         yield pystray.MenuItem("Cancella il registro", app.clear_diag)
         yield pystray.MenuItem("Esci", app.quit)

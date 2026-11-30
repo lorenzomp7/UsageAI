@@ -300,6 +300,7 @@ class MainActivity : Activity() {
             val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             links.addView(smallButton("Pagina consumo") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(s.usagePage))) })
             if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { askLoginLink(s) })
+            links.addView(smallButton("Storico") { startActivity(Intent(this, StoricoActivity::class.java).putExtra(StoricoActivity.EXTRA_PROVIDER, s.id)) })   // mod. 21
             servicesBox.addView(links)
         }
 

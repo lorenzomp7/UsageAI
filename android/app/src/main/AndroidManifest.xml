@@ -43,6 +43,12 @@
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
 
+        <!-- mod. 21: storico di 30 giorni con il grafico del periodo -->
+        <activity
+            android:name=".StoricoActivity"
+            android:exported="false"
+            android:label="@string/storico_title" />
+
         <!-- mod. 22: riquadro nelle Impostazioni rapide -->
         <service
             android:name=".UsageTileService"

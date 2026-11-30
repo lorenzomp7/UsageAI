@@ -27,6 +27,7 @@ Ci sono due app che fanno la stessa cosa:
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |
+| Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
 | Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
 
 ## Avvisi
@@ -149,6 +150,23 @@ Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può l
 - Se «Scollega» non trova la barra salvata (`%APPDATA%\UsageAI\statusline-originale.json`), non tocca `settings.json` e indica l'ultima copia di sicurezza da ripristinare a mano.
 - Se la barra di prima si aggiornava a tempo (`refreshInterval`), con UsageAI lo fa al massimo ogni 30 secondi.
 - Claude Code usa la barra con questa precedenza: impostazioni gestite dall'organizzazione, poi `.claude/settings.local.json` e `.claude/settings.json` del progetto, poi `~/.claude/settings.json` (quella che cambia UsageAI). Se una delle prime ha una barra propria, vince quella. La barra resta vuota anche nelle cartelle non ancora considerate attendibili da Claude Code o con `disableAllHooks`.
+
+## Storico
+
+Ogni controllo aggiunge le percentuali lette a un file locale, così si vede come è andato il periodo.
+
+- **Cosa si salva**: per ogni finestra con una percentuale (non le righe informative) l'ora, la chiave della finestra,
+  la % con un decimale e l'ora del reset. Niente credenziali, account o altro. Android: `storico.txt` nella memoria
+  privata dell'app (escluso dal backup); Windows: `%APPDATA%\UsageAI\storico.txt`.
+- **Ogni quanto**: a ogni controllo, ma una misura si scrive solo se la % è cambiata di almeno 0,1, se il periodo è
+  ripartito (reset diverso) o se è passata almeno un'ora dall'ultima. Così il file resta piccolo.
+- **Quanto**: 30 giorni e al massimo circa 1 MB. Oltre 1 MB il file si riscrive tenendo le misure più nuove (fino a
+  circa 900 KB); le misure di oltre 30 giorni si tolgono al più tardi un giorno dopo.
+- **Il grafico** (Android: pulsante «Storico» sotto ogni servizio; Windows: menu «Storico…»): si sceglie la finestra
+  e si vede il periodo attuale, dall'inizio al reset, con la linea della % misurata (un punto per misura), la
+  diagonale tratteggiata del ritmo costante (con i giorni di uso, il fine settimana resta piatto), la linea di
+  «adesso» e le date di inizio e fine. Dopo un reset il periodo nuovo parte vuoto. Per le finestre senza reset o
+  durata (es. crediti) si vedono gli ultimi 30 giorni.
 
 ## Registro diagnostico
 

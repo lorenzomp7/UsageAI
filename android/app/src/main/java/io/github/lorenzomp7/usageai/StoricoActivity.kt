@@ -152,10 +152,16 @@ class StoricoActivity : Activity() {
 /**
  * Grafico dello storico (Canvas, senza librerie): griglia a 0, 25, 50, 75 e 100%, linea della % con un punto
  * per misura, diagonale tratteggiata del ritmo costante, linea di «adesso», date di inizio e fine in basso.
+ * Coordinate e Path si calcolano in set() e onSizeChanged(): onDraw disegna soltanto, senza allocare.
  */
 class StoricoChartView(context: Context) : View(context) {
     /** Colore del testo del tema (chiaro o scuro): lo imposta l'attività. */
     var ink: Int = Color.GRAY
+
+    private companion object {
+        val GRIGLIA = doubleArrayOf(0.0, 25.0, 50.0, 75.0, 100.0)
+        val GRIGLIA_TESTI = arrayOf("0%", "25%", "50%", "75%", "100%")
+    }
 
     private var punti: List<Punto> = emptyList()
     private var ideale: List<Pair<Long, Double>> = emptyList()
@@ -166,6 +172,7 @@ class StoricoChartView(context: Context) : View(context) {
     private var endText = ""
 
     private val density = resources.displayMetrics.density
+    private val pad = 30 * density
     private val grid = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
     private val label = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         textSize = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, 11f, resources.displayMetrics)
@@ -180,6 +187,18 @@ class StoricoChartView(context: Context) : View(context) {
     }
     private val nowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = density }
 
+    // Precalcolati da ricalcola().
+    private val gridY = FloatArray(GRIGLIA.size)
+    private val pathIdeale = Path()
+    private val pathPunti = Path()
+    private var conIdeale = false
+    private var dots = FloatArray(0)   // x, y di ogni misura
+    private var nowX = Float.NaN       // NaN: «adesso» fuori dal periodo
+    private var coloreLinea = 0
+    private var raggio = 0f
+    private var baseTesti = 0f
+    private var endTextX = 0f
+
     fun set(punti: List<Punto>, ideale: List<Pair<Long, Double>>, start: Long, end: Long, now: Long,
             startText: String, endText: String) {
         this.punti = punti
@@ -189,6 +208,7 @@ class StoricoChartView(context: Context) : View(context) {
         this.now = now
         this.startText = startText
         this.endText = endText
+        ricalcola()
         invalidate()
     }
 
@@ -197,53 +217,74 @@ class StoricoChartView(context: Context) : View(context) {
         setMeasuredDimension(w, maxOf((w * 0.6f).toInt(), (180 * density).toInt()))
     }
 
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        ricalcola()
+    }
+
+    /** Coordinate, Path e testi per la misura attuale della vista; senza misura non si disegna nulla. */
+    private fun ricalcola() {
+        val w = width.toFloat()
+        val h = height.toFloat()
+        pathIdeale.reset()
+        pathPunti.reset()
+        conIdeale = false
+        nowX = Float.NaN
+        if (w <= 0f || h <= 0f) {
+            dots = FloatArray(0)
+            return
+        }
+        for (i in GRIGLIA.indices) gridY[i] = chartXY(start, GRIGLIA[i], start, end, w, h, pad).second
+        // Linea di «adesso», solo se cade nel periodo mostrato.
+        if (now in start..end && end > start) nowX = chartXY(now, 0.0, start, end, w, h, pad).first
+        if (ideale.size >= 2) {
+            ideale.forEachIndexed { i, (t, u) ->
+                val (x, y) = chartXY(t, u, start, end, w, h, pad)
+                if (i == 0) pathIdeale.moveTo(x, y) else pathIdeale.lineTo(x, y)
+            }
+            conIdeale = true
+        }
+        val d = FloatArray(punti.size * 2)
+        punti.forEachIndexed { i, pt ->
+            val (x, y) = chartXY(pt.t, pt.u, start, end, w, h, pad)
+            d[2 * i] = x
+            d[2 * i + 1] = y
+            if (i == 0) pathPunti.moveTo(x, y) else pathPunti.lineTo(x, y)
+        }
+        dots = d
+        coloreLinea = if (punti.isNotEmpty()) barColor(punti.last().u) else 0
+        raggio = if (punti.size > 200) 1.5f * density else 2.5f * density
+        baseTesti = h - pad + label.textSize + 4 * density
+        endTextX = w - pad - label.measureText(endText)
+    }
+
     private fun withAlpha(color: Int, alpha: Int) = (color and 0x00FFFFFF) or (alpha shl 24)
 
     override fun onDraw(canvas: Canvas) {
         super.onDraw(canvas)
         val w = width.toFloat()
         val h = height.toFloat()
-        val pad = 30 * density
         grid.color = withAlpha(ink, 50)
         label.color = withAlpha(ink, 170)
         dash.color = withAlpha(ink, 170)
         nowPaint.color = withAlpha(ink, 110)
-        for (g in listOf(0.0, 25.0, 50.0, 75.0, 100.0)) {
-            val (_, y) = chartXY(start, g, start, end, w, h, pad)
-            canvas.drawLine(pad, y, w - pad, y, grid)
-            canvas.drawText("${g.toInt()}%", 2 * density, y + label.textSize / 3, label)
+        for (i in GRIGLIA.indices) {
+            canvas.drawLine(pad, gridY[i], w - pad, gridY[i], grid)
+            canvas.drawText(GRIGLIA_TESTI[i], 2 * density, gridY[i] + label.textSize / 3, label)
         }
-        // Linea di «adesso», solo se cade nel periodo mostrato.
-        if (now in start..end && end > start) {
-            val (x, _) = chartXY(now, 0.0, start, end, w, h, pad)
-            canvas.drawLine(x, pad, x, h - pad, nowPaint)
-        }
-        if (ideale.size >= 2) {
-            val p = Path()
-            ideale.forEachIndexed { i, (t, u) ->
-                val (x, y) = chartXY(t, u, start, end, w, h, pad)
-                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-            }
-            canvas.drawPath(p, dash)
-        }
-        if (punti.isNotEmpty()) {
-            val color = barColor(punti.last().u)
-            line.color = color
-            dot.color = color
-            val p = Path()
-            punti.forEachIndexed { i, pt ->
-                val (x, y) = chartXY(pt.t, pt.u, start, end, w, h, pad)
-                if (i == 0) p.moveTo(x, y) else p.lineTo(x, y)
-            }
-            if (punti.size >= 2) canvas.drawPath(p, line)
-            val r = if (punti.size > 200) 1.5f * density else 2.5f * density
-            for (pt in punti) {
-                val (x, y) = chartXY(pt.t, pt.u, start, end, w, h, pad)
-                canvas.drawCircle(x, y, r, dot)
+        if (!nowX.isNaN()) canvas.drawLine(nowX, pad, nowX, h - pad, nowPaint)
+        if (conIdeale) canvas.drawPath(pathIdeale, dash)
+        if (dots.isNotEmpty()) {
+            line.color = coloreLinea
+            dot.color = coloreLinea
+            if (dots.size >= 4) canvas.drawPath(pathPunti, line)
+            var i = 0
+            while (i < dots.size) {
+                canvas.drawCircle(dots[i], dots[i + 1], raggio, dot)
+                i += 2
             }
         }
-        val base = h - pad + label.textSize + 4 * density
-        canvas.drawText(startText, pad, base, label)
-        canvas.drawText(endText, w - pad - label.measureText(endText), base, label)
+        canvas.drawText(startText, pad, baseTesti, label)
+        canvas.drawText(endText, endTextX, baseTesti, label)
     }
 }

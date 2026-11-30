@@ -7,7 +7,8 @@ Logica pura, come android/.../History.kt.
 - L'ultimo campione è sempre la lettura più recente; quelli prima restano ad almeno 10 minuti l'uno dall'altro.
 - Ritmo recente: dall'ultimo campione di almeno 24 h fa (sessioni: 30 min fa) all'ultima lettura; se non c'è,
   dal campione più vecchio. In ogni caso servono almeno 20 h di tempo vero (sessioni: 20 min).
-- Con meno di 7 giorni di uso contano solo gli aumenti nei giorni di uso, divisi per il tempo di uso (almeno 6 h).
+- Con meno di 7 giorni di uso contano solo gli aumenti nei giorni di uso, divisi per il tempo di uso
+  (almeno 20 h di uso: dopo il fine settimana il lunedì non basta da solo).
 - Un campione è una lista [t_ms, %] (così va e torna da state.json senza conversioni).
 """
 from __future__ import annotations
@@ -79,7 +80,7 @@ def _recent_rate(samples: list, now: datetime, is_long: bool, work_days: int, tz
                 continue
             rise += (b[1] - a[1]) * work_millis(_from_ms(a[0]), _from_ms(b[0]), wd, tz) / span
         span_ms = work_millis(_from_ms(ref[0]), _from_ms(last[0]), wd, tz)
-        if span_ms < 6 * _HOUR_MS:
+        if span_ms < min_true_ms:
             return None
     else:
         rise = last[1] - ref[1]

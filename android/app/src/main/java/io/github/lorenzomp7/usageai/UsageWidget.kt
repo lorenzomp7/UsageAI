@@ -18,6 +18,12 @@ class UsageWidget : AppWidgetProvider() {
         render(context, manager, ids)
     }
 
+    /** Mod. 40: il widget ha cambiato dimensione: la barra si ridisegna alla nuova larghezza. */
+    override fun onAppWidgetOptionsChanged(context: Context, manager: AppWidgetManager, appWidgetId: Int, newOptions: android.os.Bundle) {
+        super.onAppWidgetOptionsChanged(context, manager, appWidgetId, newOptions)
+        render(context, manager, intArrayOf(appWidgetId))
+    }
+
     companion object {
         private val ROWS = listOf(
             intArrayOf(R.id.w_row1, R.id.w_label1, R.id.w_value1, R.id.w_bar1, R.id.w_sub1),
@@ -40,6 +46,11 @@ class UsageWidget : AppWidgetProvider() {
         }
 
         private fun render(context: Context, manager: AppWidgetManager, ids: IntArray) {
+            // Mod. 40: ogni widget ha la sua larghezza, quindi la sua barra.
+            if (ids.size > 1) {
+                ids.forEach { render(context, manager, intArrayOf(it)) }
+                return
+            }
             val store = Store(context)
             val now = Instant.now()
             val shown = headline(store.lastWindows, now)
@@ -48,10 +59,13 @@ class UsageWidget : AppWidgetProvider() {
 
             val views = RemoteViews(context.packageName, R.layout.widget_usage)
             // mod. 40: la barra come Bitmap alla dimensione vera (larghezza del widget meno il padding, alta 6 dp),
-            // così il segno tratteggiato non sbiadisce sugli schermi a bassa densità.
+            // così il segno tratteggiato non sbiadisce sugli schermi a bassa densità. In verticale la larghezza del
+            // widget è MIN_WIDTH, in orizzontale MAX_WIDTH.
             val density: Float = context.resources.displayMetrics.density
-            val widthDp: Int = ids.maxOfOrNull { manager.getAppWidgetOptions(it).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) }
-                ?.takeIf { it > 0 } ?: 250
+            val landscape: Boolean = context.resources.configuration.orientation ==
+                android.content.res.Configuration.ORIENTATION_LANDSCAPE
+            val widthKey: String = if (landscape) AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH else AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH
+            val widthDp: Int = ids.maxOfOrNull { manager.getAppWidgetOptions(it).getInt(widthKey, 0) }?.takeIf { it > 0 } ?: 250
             val barW: Int = ((widthDp - 24) * density).toInt().coerceIn(100, 1600)
             val barH: Int = (6 * density).toInt().coerceAtLeast(4)
             ROWS.forEachIndexed { i, r ->

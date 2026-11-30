@@ -19,7 +19,8 @@ import java.time.ZoneId
  * - L'ultimo campione è sempre la lettura più recente; quelli prima restano ad almeno 10 minuti l'uno dall'altro.
  * - Ritmo recente: dall'ultimo campione di almeno 24 h fa (sessioni: 30 min fa) all'ultima lettura; se non c'è,
  *   dal campione più vecchio. In ogni caso servono almeno 20 h di tempo vero (sessioni: 20 min).
- * - Con meno di 7 giorni di uso contano solo gli aumenti nei giorni di uso, divisi per il tempo di uso (almeno 6 h).
+ * - Con meno di 7 giorni di uso contano solo gli aumenti nei giorni di uso, divisi per il tempo di uso
+ *   (almeno 20 h di uso: dopo il fine settimana il lunedì non basta da solo).
  */
 
 /** Un campione: istante in millisecondi e % usata. */
@@ -70,7 +71,7 @@ private fun recentRate(samples: List<Sample>, now: Instant, isLong: Boolean, wor
         }
         rise = r
         spanMs = workMillis(Instant.ofEpochMilli(ref.t), Instant.ofEpochMilli(last.t), wd, zone)
-        if (spanMs < 6L * 3_600_000L) return null
+        if (spanMs < minTrueMs) return null
     } else {
         rise = last.u - ref.u
         spanMs = trueMs

@@ -268,10 +268,10 @@ def test_recent_respects_work_days():
     assert recent_per_hour(s, now, True, 7, rome) == pytest.approx(1 / 3, abs=1e-9)
     # con lun-ven: tempo di uso ven 12-24 e lun 0-12 = 24 h; aumento nei giorni di uso 24 × 24/72 = 8 punti
     assert recent_per_hour(s, now, True, 5, rome) == pytest.approx(8 / 24, abs=1e-9)
-    # da dom 12:00: metà del tratto è lunedì, quindi 12 punti in 12 h di uso
+    # da dom 12:00: solo 12 h di uso (lun 0-12), meno di 20 → niente ritmo recente
     s2 = [[to_ms(datetime(2026, 11, 22, 11, 0, tzinfo=UTC)), 10.0], [to_ms(now), 34.0]]
-    assert recent_per_hour(s2, now, True, 5, rome) == pytest.approx(1.0, abs=1e-9)
-    # lun 03:00: meno di 6 h di uso dopo il fine settimana → niente ritmo recente
+    assert recent_per_hour(s2, now, True, 5, rome) is None
+    # lun 03:00: 3 h di uso dopo il fine settimana → niente ritmo recente
     early = datetime(2026, 11, 23, 2, 0, tzinfo=UTC)
     assert recent_per_hour([[to_ms(early - timedelta(hours=30)), 10.0], [to_ms(early), 12.0]], early, True, 5, rome) \
         is None
@@ -363,6 +363,19 @@ def test_sunday_use_does_not_count_with_work_days():
     alerts, final = _simulate(reset, timedelta(minutes=15), usage, lambda t: True,
                               Settings(thresholds_long=[], daily_enabled=False, work_days=5))
     assert final == pytest.approx(62.0, abs=1e-6)
+    assert [a for a in alerts if a[0] == "forecast"] == []
+
+
+def test_monday_after_weekend_with_work_days_no_false_alert():
+    # lun-ven, uso 9-18 a 2,1 punti l'ora, PC acceso giorno e notte nei feriali e spento nel fine settimana;
+    # reset gio 17:00. Con 6 h di uso bastanti, lunedì alle 17 il ritmo di una sola giornata di lavoro valeva per
+    # tutte le ore di uso rimaste e partiva un avviso falso (si arriva al 94,5%).
+    reset = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
+    alerts, final = _simulate(reset, timedelta(minutes=15),
+                              lambda t: 2.1 * 0.25 if t.weekday() < 5 and 9 <= t.hour < 18 else 0.0,
+                              lambda t: t.weekday() < 5,
+                              Settings(thresholds_long=[], daily_enabled=False, work_days=5))
+    assert final == pytest.approx(94.5, abs=1e-6)
     assert [a for a in alerts if a[0] == "forecast"] == []
 
 

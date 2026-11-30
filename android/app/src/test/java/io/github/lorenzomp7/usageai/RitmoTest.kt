@@ -238,10 +238,10 @@ class RitmoTest {
         assertEquals(1.0 / 3.0, recentPerHour(s, now, true, 7, rome)!!, 1e-9)
         // con lun-ven: tempo di uso ven 12-24 e lun 0-12 = 24 h; aumento nei giorni di uso 24 × 24/72 = 8 punti
         assertEquals(8.0 / 24.0, recentPerHour(s, now, true, 5, rome)!!, 1e-9)
-        // da dom 12:00: metà del tratto è lunedì, quindi 12 punti in 12 h di uso
+        // da dom 12:00: solo 12 h di uso (lun 0-12), meno di 20 → niente ritmo recente
         val s2: List<Sample> = listOf(Sample(Instant.parse("2026-11-22T11:00:00Z").toEpochMilli(), 10.0), Sample(now.toEpochMilli(), 34.0))
-        assertEquals(1.0, recentPerHour(s2, now, true, 5, rome)!!, 1e-9)
-        // lun 03:00: meno di 6 h di uso dopo il fine settimana → niente ritmo recente
+        assertNull(recentPerHour(s2, now, true, 5, rome))
+        // lun 03:00: 3 h di uso dopo il fine settimana → niente ritmo recente
         val early: Instant = Instant.parse("2026-11-23T02:00:00Z")
         assertNull(recentPerHour(listOf(Sample(early.toEpochMilli() - 30L * h, 10.0), Sample(early.toEpochMilli(), 12.0)), early, true, 5, rome))
     }
@@ -335,6 +335,17 @@ class RitmoTest {
             { z -> if (weekday(z) && z.hour in 9..17) 0.3 else if (z.dayOfWeek.value == 7 && z.hour in 10..13) 0.5 else 0.0 },
             { true }, AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false, workDays = 5))
         assertEquals(62.0, final, 1e-6)
+        assertTrue(alerts.none { it.key.endsWith(":forecast") })
+    }
+
+    @Test fun mondayAfterWeekendWithWorkDaysNoFalseAlert() {
+        // lun-ven, uso 9-18 a 2,1 punti l'ora, PC acceso giorno e notte nei feriali e spento nel fine settimana;
+        // reset gio 17:00. Con 6 h di uso bastanti, lunedì alle 17 il ritmo di una sola giornata di lavoro valeva per
+        // tutte le ore di uso rimaste e partiva un avviso falso (si arriva al 94,5%).
+        val reset: Instant = Instant.parse("2026-11-26T17:00:00Z")
+        val (alerts, final) = simulate(reset, { z -> if (weekday(z) && z.hour in 9..17) 2.1 * 0.25 else 0.0 },
+            { z -> weekday(z) }, AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false, workDays = 5))
+        assertEquals(94.5, final, 1e-6)
         assertTrue(alerts.none { it.key.endsWith(":forecast") })
     }
 

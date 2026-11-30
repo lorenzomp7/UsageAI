@@ -183,7 +183,7 @@ def _same_window(old_iso: str | None, new: datetime | None) -> bool:
     return abs(old - new) <= NEW_WINDOW_TOLERANCE
 
 
-def format_reset(resets_at: datetime | None, now: datetime) -> str:
+def format_reset(resets_at: datetime | None, now: datetime, tz=None) -> str:
     if resets_at is None:
         return "nessuna finestra attiva"
     delta = resets_at - now
@@ -191,7 +191,7 @@ def format_reset(resets_at: datetime | None, now: datetime) -> str:
         return "reset in corso"
     hours, rem = divmod(int(delta.total_seconds()), 3600)
     minutes = rem // 60
-    local = resets_at.astimezone()
+    local = resets_at.astimezone(tz)
     days_it = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
     when = f"{days_it[local.weekday()]} {local.day:02d}/{local.month:02d} {local:%H:%M}" if hours >= 24 * 6 \
         else f"{days_it[local.weekday()]} {local:%H:%M}"
@@ -324,7 +324,7 @@ def forget_last_util(state: dict[str, WindowState], provider: str) -> dict[str, 
     return {k: (replace(v, last_util=None) if k.startswith(provider + ":") else v) for k, v in state.items()}
 
 
-def unused_alert(w: Window, now: datetime, settings: Settings) -> Alert | None:
+def unused_alert(w: Window, now: datetime, settings: Settings, tz=None) -> Alert | None:
     """Avviso di quota non usata prima del reset (mod. 5), uguale a unusedAlert di UnusedLogic.kt.
 
     Settimana o mese: mancano al massimo unused_long_hours ore al reset e resta più del unused_long_pct%.
@@ -342,7 +342,7 @@ def unused_alert(w: Window, now: datetime, settings: Settings) -> Alert | None:
         due = minutes <= settings.unused_short_minutes and left > settings.unused_short_pct
     if not due:
         return None
-    r = format_reset(w.resets_at, now)
+    r = format_reset(w.resets_at, now, tz)
     return Alert(key=w.key + ":unused", title=f"{w.full_label}: ancora {round_half_up(left)}% da usare",
                  text=r[:1].upper() + r[1:] + ". Quello che non usi prima del reset va perso.")
 
@@ -381,13 +381,6 @@ def evaluate(windows: list[Window], settings: Settings,
                 if ra is not None:
                     alerts.append(ra)
                     ws.reset_alerted = old.resets_at
-
-        # Quota non usata prima del reset (mod. 5): una volta per finestra, mai dopo l'avviso di previsione.
-        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified:
-            ua = unused_alert(w, now, settings)
-            if ua is not None:
-                alerts.append(ua)
-                ws.unused_notified = True
 
         if w.is_long:
             thresholds = settings.thresholds_long if settings.long_enabled else []
@@ -430,6 +423,16 @@ def evaluate(windows: list[Window], settings: Settings,
                       f"(100% / {w.length / timedelta(days=1):.0f} giorni). Ora sei al {w.utilization:.0f}%."),
             ))
             ws.day_notified = True
+
+        # Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
+        # previsione di questo stesso controllo, e mai con un calo sospetto prima del reset (risposta difettosa).
+        # mod. 5: dopo l'unione aggiungere anche forecast(...) == None
+        faulty_drop = old is not None and drop_before_reset(w, old, now)
+        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified and not faulty_drop:
+            ua = unused_alert(w, now, settings, tz)
+            if ua is not None:
+                alerts.append(ua)
+                ws.unused_notified = True
 
         new_state[w.key] = ws
 

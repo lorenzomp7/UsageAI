@@ -30,6 +30,26 @@ USAGE_PAGES = {
 log = logging.getLogger("usageai")
 
 
+# Limiti del fumetto di Windows (NOTIFYICONDATA: szInfo WCHAR[256], szInfoTitle WCHAR[64]); oltre, pystray
+# dà errore e la notifica non parte. Si contano le unità UTF-16, come fa Windows.
+TRAY_TEXT_MAX = 255
+TRAY_TITLE_MAX = 63
+
+
+def _utf16_len(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _fit(s: str, limit: int) -> str:
+    """Taglia s a limit unità UTF-16, con «…» in fondo se serve."""
+    if _utf16_len(s) <= limit:
+        return s
+    s = s[:limit]   # ogni carattere vale almeno 1 unità
+    while s and _utf16_len(s) + 1 > limit:
+        s = s[:-1]
+    return s + "…"
+
+
 def _default_http():
     from curl_cffi import requests as creq   # impronta TLS di Chrome: passa i controlli anti-bot
     return creq.Session(impersonate="chrome")
@@ -104,6 +124,7 @@ class UsageApp:
                 self.errors.pop(pid, None)
         if not active:
             self.general_error = "Nessun servizio attivo: apri Impostazioni."
+            self.deliver([], datetime.now(timezone.utc))   # mod. 38: la coda delle ore di silenzio si svuota lo stesso
             return []
         self.general_error = None
         now = datetime.now(timezone.utc)
@@ -174,33 +195,38 @@ class UsageApp:
         queue = getattr(self, "_quiet_queue", None)
         if queue is None:
             queue = quiet.load_queue(storage.data_dir())
-        post, new_queue, flushed = quiet.route(alerts, queue, now, self.settings)
+        windows = [w for ws in self.windows.values() for w in ws]
+        post, new_queue, flushed = quiet.route(alerts, queue, now, self.settings, windows=windows)
+        for a in post:
+            self.notify(a.title, a.text)
+        s = quiet.summary(quiet.drop_stale(flushed, now))
+        if s is not None and not self.notify(*s):
+            new_queue = flushed   # riassunto non partito: la coda resta e si riprova al prossimo controllo
         self._quiet_queue = new_queue
         if new_queue != queue:
             try:
                 quiet.save_queue(storage.data_dir(), new_queue)
             except OSError:
                 log.exception("coda delle ore di silenzio non salvata")
-        for a in post:
-            self.notify(a.title, a.text)
-        s = quiet.summary(flushed)
-        if s is not None:
-            self.notify(*s)
 
     def refresh_now(self, *_):
         self._wake.set()
 
     # ---------- interfaccia ----------
 
-    def notify(self, title: str, text: str):
+    def notify(self, title: str, text: str) -> bool:
+        """Mostra il fumetto; True se è partito. Testo e titolo si tagliano ai limiti di Windows (pystray)."""
         log.info("notifica: %s | %s", title, text)
         if not self.settings.notifications_enabled:
-            return
-        if self.tray is not None:
-            try:
-                self.tray.notify(text, title)
-            except Exception:
-                log.exception("notifica non mostrata")
+            return False
+        if self.tray is None:
+            return False
+        try:
+            self.tray.notify(_fit(text, TRAY_TEXT_MAX), _fit(title, TRAY_TITLE_MAX))
+            return True
+        except Exception:
+            log.exception("notifica non mostrata")
+            return False
 
     def all_windows(self) -> list[Window]:
         """Solo le finestre con una percentuale (le righe informative restano fuori)."""

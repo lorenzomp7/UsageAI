@@ -240,11 +240,6 @@ fun evaluate(
             if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
         }
 
-        // Quota non usata prima del reset (mod. 5): una volta per finestra, mai dopo l'avviso di previsione.
-        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified) {
-            unusedAlert(w, now, settings, zone)?.let { alerts += it; ws = ws.copy(unusedNotified = true) }
-        }
-
         val thresholds = when {
             w.isLong -> if (settings.longEnabled) settings.thresholdsLong else emptyList()
             else -> if (settings.shortEnabled) settings.thresholdsShort else emptyList()
@@ -288,6 +283,14 @@ fun evaluate(
                     "(100% / $days giorni). Ora sei al ${pct(w.utilization)}%.",
             )
             ws = ws.copy(dayNotified = true)
+        }
+
+        // Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
+        // previsione di questo stesso controllo, e mai con un calo sospetto prima del reset (risposta difettosa).
+        // mod. 5: dopo l'unione aggiungere anche forecast(...) == null
+        val faultyDrop: Boolean = old != null && dropBeforeReset(w, old, now)
+        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified && !faultyDrop) {
+            unusedAlert(w, now, settings, zone)?.let { alerts += it; ws = ws.copy(unusedNotified = true) }
         }
         newState[w.key] = ws
     }

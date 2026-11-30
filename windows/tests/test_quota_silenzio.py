@@ -10,7 +10,7 @@ import pytest
 
 from usageai import app as app_mod
 from usageai import quiet, storage
-from usageai.core import Alert, Settings, Window, WindowState, evaluate, format_reset, unused_alert
+from usageai.core import Alert, Settings, Window, WindowState, evaluate, unused_alert
 from usageai.providers import Provider
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)   # venerdì
@@ -20,9 +20,10 @@ WEEK = timedelta(days=7)
 
 def only_unused(enabled=True, **kw) -> Settings:
     """Tutto spento tranne la quota non usata."""
-    return Settings(short_enabled=False, thresholds_short=[], long_enabled=False, thresholds_long=[],
-                    pace_enabled=False, daily_enabled=False, forecast_enabled=False,
-                    reset_alerts_enabled=False, unused_alerts_enabled=enabled, **kw)
+    base = dict(short_enabled=False, thresholds_short=[], long_enabled=False, thresholds_long=[],
+                pace_enabled=False, daily_enabled=False, forecast_enabled=False,
+                reset_alerts_enabled=False, unused_alerts_enabled=enabled)
+    return Settings(**{**base, **kw})
 
 
 def week(util, resets_at):
@@ -60,10 +61,7 @@ def test_week_at_35_percent_ten_hours_before_reset_alerts():
     a = alerts[0]
     assert a.key == "claude:seven_day:unused"
     assert a.title == "Claude · Settimana: ancora 65% da usare"
-    r = format_reset(reset, NOW)   # ora locale del computer, come gli altri avvisi
-    assert a.text == r[:1].upper() + r[1:] + ". Quello che non usi prima del reset va perso."
-    assert a.text.startswith("Reset ven ") or a.text.startswith("Reset sab ")
-    assert a.text.endswith("(tra 10 h 0 min). Quello che non usi prima del reset va perso.")
+    assert a.text == "Reset ven 22:00 (tra 10 h 0 min). Quello che non usi prima del reset va perso."
     assert a.critical is False
     assert state["claude:seven_day"].unused_notified is True
 
@@ -113,6 +111,20 @@ def test_no_alert_after_forecast_when_off_or_without_reset():
     assert unused_alert(info, NOW, only_unused()) is None
     assert step({}, week(35, None), NOW)[0] == []
     assert unused_alert(week(35, NOW - timedelta(minutes=1)), NOW, only_unused()) is None
+
+
+def test_no_alert_on_a_suspicious_drop_before_the_reset():
+    # Risposta difettosa: nella stessa finestra il consumo crolla da 90 a 35 prima del reset.
+    reset = NOW + timedelta(hours=10)
+    before = {"claude:seven_day": WindowState(resets_at=reset.isoformat(), last_util=90.0)}
+    for reset_on in (False, True):
+        alerts, state = step(before, week(35, reset), NOW, only_unused(reset_alerts_enabled=reset_on))
+        assert not [a for a in alerts if a.key.endswith(":unused")], reset_on
+        assert state["claude:seven_day"].unused_notified is False
+    # Valori veri al controllo dopo (avviso di reset spento: l'ultimo consumo ora è 35): l'avviso arriva.
+    _, state = step(before, week(35, reset), NOW)
+    alerts, _ = step(state, week(36, reset), NOW + timedelta(minutes=15))
+    assert [a.key for a in alerts] == ["claude:seven_day:unused"]
 
 
 def test_custom_thresholds():
@@ -219,6 +231,20 @@ def test_queue_same_key_old_items_and_summary_lines():
     assert text.split("\n") == ["Avviso 1", "Avviso 2", "Avviso 3", "Avviso 4", "Avviso 5", "…e altri 2"]
 
 
+def test_queued_alerts_remember_their_window_and_are_dropped_when_stale():
+    tz = _rome()
+    t = rome(2026, 11, 27, 2, 0)
+    reset = rome(2026, 11, 27, 9, 0)
+    _, queue, _ = quiet.route([Alert("claude:seven_day:pace", "Veloce", ""), Alert("codex:primary", "Codex", "")],
+                              [], t, NIGHT, tz, windows=[week(80, reset)])
+    assert [e["window"] for e in queue] == ["claude:seven_day", None]
+    assert quiet.parse_datetime(queue[0]["resets_at"]) == reset and queue[1]["resets_at"] is None
+    # alle 8 il reset delle 9 non è ancora passato: restano tutti e due
+    assert len(quiet.drop_stale(queue, rome(2026, 11, 27, 8, 0))) == 2
+    # alle 10 il reset è passato: l'avviso della settimana non vale più, quello senza finestra resta
+    assert [e["key"] for e in quiet.drop_stale(queue, rome(2026, 11, 27, 10, 0))] == ["codex:primary"]
+
+
 def test_dst_change_october_2026():
     tz = _rome()
     # 25/10/2026: alle 03:00 di ora legale si torna alle 02:00, quindi le 02:30 ci sono due volte.
@@ -231,9 +257,14 @@ def test_dst_change_october_2026():
 
 
 def test_queue_file(tmp_path):
-    q = [{"key": "claude:seven_day", "title": "Titolo «è»", "text": "testo\nsu due righe", "at": 1_700_000_000.0}]
+    q = [{"key": "claude:seven_day", "title": "Titolo «è»", "text": "testo\nsu due righe", "at": 1_700_000_000.0,
+          "window": "claude:seven_day", "resets_at": "2026-11-27T08:00:00+00:00"}]
     quiet.save_queue(tmp_path, q)
     assert quiet.load_queue(tmp_path) == q
+    # coda salvata prima dei campi window e resets_at: si legge lo stesso
+    (tmp_path / quiet.QUEUE_FILE).write_text('[{"key": "k", "title": "T", "text": "", "at": 5}]', encoding="utf-8")
+    assert quiet.load_queue(tmp_path) == [{"key": "k", "title": "T", "text": "", "at": 5.0, "window": None,
+                                           "resets_at": None}]
     assert quiet.load_queue(tmp_path / "manca") == []
     (tmp_path / quiet.QUEUE_FILE).write_text("non json", encoding="utf-8")
     assert quiet.load_queue(tmp_path) == []
@@ -244,10 +275,14 @@ def test_queue_file(tmp_path):
 # ---------- l'app: coda salvata e riassunto nel fumetto ----------
 
 class FakeTray:
-    def __init__(self):
-        self.notes = []
+    """Come pystray su Windows: oltre 255 caratteri di testo o 63 di titolo la notifica non parte."""
+
+    def __init__(self, fail=False):
+        self.notes, self.fail = [], fail
 
     def notify(self, text, title):
+        if self.fail or len(text) > 255 or len(title) > 63:
+            raise ValueError("stringa troppo lunga")
         self.notes.append((title, text))
 
     def update_menu(self):
@@ -343,3 +378,67 @@ def test_settings_window_saves_unused_and_quiet_fields(monkeypatch):
     assert (s.unused_alerts_enabled, s.unused_long_hours, s.unused_long_pct, s.unused_short_minutes,
             s.unused_short_pct, s.quiet_enabled, s.quiet_start, s.quiet_end) == (True, 24, 30, 90, 60, True, 22, 6)
     assert s.forecast_enabled is False
+
+
+def test_long_summary_is_cut_to_the_windows_limits(tmp_path, monkeypatch):
+    long_titles = [f"Claude · Finestra con un nome molto lungo numero {i}: 80% (soglia 75%)" for i in range(7)]
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    queue = [{"key": f"k{i}", "title": t, "text": "", "at": datetime.now(timezone.utc).timestamp(),
+              "window": None, "resets_at": None} for i, t in enumerate(long_titles)]
+    quiet.save_queue(storage.data_dir(), queue)
+    h = datetime.now().astimezone().hour
+    b, tray = _app(tmp_path, monkeypatch, [], Settings(quiet_enabled=True, quiet_start=(h + 2) % 24,
+                                                         quiet_end=(h + 3) % 24))
+    b.deliver([], datetime.now(timezone.utc))
+    assert len(tray.notes) == 1
+    title, text = tray.notes[0]
+    assert title == "UsageAI: 7 avvisi durante le ore di silenzio"
+    assert len(text) == 255 and text.endswith("…")
+    assert text.startswith(long_titles[0] + "\n")
+    assert quiet.load_queue(storage.data_dir()) == []
+    # titolo troppo lungo: tagliato a 63 con «…»
+    assert b.notify("x" * 100, "testo") and tray.notes[-1][0] == "x" * 62 + "…"
+    assert app_mod._fit("ab😀cd", 4) == "ab…"   # l'emoji vale 2 unità UTF-16, come per Windows
+
+
+def test_queue_is_kept_if_the_summary_does_not_go_out(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    item = {"key": "k", "title": "Soglia", "text": "", "at": datetime.now(timezone.utc).timestamp(),
+            "window": None, "resets_at": None}
+    quiet.save_queue(storage.data_dir(), [item])
+    h = datetime.now().astimezone().hour
+    b, _ = _app(tmp_path, monkeypatch, [], Settings(quiet_enabled=True, quiet_start=(h + 2) % 24, quiet_end=(h + 3) % 24))
+    b.tray = FakeTray(fail=True)
+    b.deliver([], datetime.now(timezone.utc))
+    assert quiet.load_queue(storage.data_dir()) == [item]
+    b.tray = FakeTray()
+    b.deliver([], datetime.now(timezone.utc))
+    assert [n[0] for n in b.tray.notes] == ["UsageAI: 1 avviso durante le ore di silenzio"]
+    assert quiet.load_queue(storage.data_dir()) == []
+
+
+def test_queue_is_flushed_even_without_active_services(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    item = {"key": "k", "title": "Soglia", "text": "", "at": datetime.now(timezone.utc).timestamp(),
+            "window": None, "resets_at": None}
+    quiet.save_queue(storage.data_dir(), [item])
+    h = datetime.now().astimezone().hour
+    b, tray = _app(tmp_path, monkeypatch, [], Settings(quiet_enabled=True, quiet_start=(h + 2) % 24,
+                                                         quiet_end=(h + 3) % 24))
+    b.providers = []
+    assert b.check_once() == []
+    assert tray.notes == [("UsageAI: 1 avviso durante le ore di silenzio", "Soglia")]
+
+
+def test_stale_queued_alert_is_not_summarised(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    past = (datetime.now(timezone.utc) - timedelta(hours=1)).isoformat()
+    item = {"key": "claude:seven_day", "title": "Soglia", "text": "",
+            "at": datetime.now(timezone.utc).timestamp(), "window": "claude:seven_day", "resets_at": past}
+    quiet.save_queue(storage.data_dir(), [item])
+    h = datetime.now().astimezone().hour
+    b, tray = _app(tmp_path, monkeypatch, [], Settings(quiet_enabled=True, quiet_start=(h + 2) % 24,
+                                                         quiet_end=(h + 3) % 24))
+    b.deliver([], datetime.now(timezone.utc))
+    assert tray.notes == []
+    assert quiet.load_queue(storage.data_dir()) == []

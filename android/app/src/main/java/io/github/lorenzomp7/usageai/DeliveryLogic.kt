@@ -32,8 +32,19 @@ fun isQuiet(now: Instant, q: QuietHours, zone: ZoneId = ZoneId.systemDefault()):
     else h >= q.startHour || h < q.endHour
 }
 
-/** Avviso tenuto da parte durante le ore di silenzio; [at] in millisecondi. */
-data class QueuedAlert(val key: String, val title: String, val text: String, val at: Long)
+/**
+ * Avviso tenuto da parte durante le ore di silenzio; [at] in millisecondi. [windowKey] e [resetsAt] (ISO) sono
+ * la finestra dell'avviso e il suo reset quando è entrato in coda: alla fine del silenzio l'avviso si scarta se
+ * quel reset è passato o se la finestra è stata silenziata.
+ */
+data class QueuedAlert(
+    val key: String,
+    val title: String,
+    val text: String,
+    val at: Long,
+    val windowKey: String? = null,
+    val resetsAt: String? = null,
+)
 
 /** Da pubblicare subito, coda da salvare e avvisi usciti dalla coda (per il riassunto). */
 data class Routed(val post: List<Alert>, val queue: List<QueuedAlert>, val flushed: List<QueuedAlert>)
@@ -49,18 +60,34 @@ fun routeAlerts(
     now: Instant,
     q: QuietHours,
     zone: ZoneId = ZoneId.systemDefault(),
+    windows: List<UsageWindow> = emptyList(),
 ): Routed {
     val nowMs: Long = now.toEpochMilli()
     val maxAgeMs: Long = 24L * 3600 * 1000
     val kept: List<QueuedAlert> = queue.filter { nowMs - it.at <= maxAgeMs }
     if (!isQuiet(now, q, zone)) return Routed(alerts, emptyList(), kept)
+    val keys: List<String> = windows.map { it.key }
     var next: List<QueuedAlert> = kept
     for (a in alerts) {
         if (a.critical) continue
-        next = next.filter { it.key != a.key } + QueuedAlert(a.key, a.title, a.text, nowMs)
+        val wk: String? = windowKeyOf(a.key, keys)
+        val reset: Instant? = windows.firstOrNull { it.key == wk }?.resetsAt
+        next = next.filter { it.key != a.key } + QueuedAlert(a.key, a.title, a.text, nowMs, wk, reset?.toString())
     }
     return Routed(alerts.filter { it.critical }, next, emptyList())
 }
+
+/**
+ * Gli avvisi usciti dalla coda che valgono ancora: si scartano quelli il cui reset è già passato (la finestra
+ * è cambiata, l'avviso non è più vero) e quelli di una finestra silenziata con «Silenzia fino al reset».
+ */
+fun freshQueued(items: List<QueuedAlert>, muted: Map<String, String>, now: Instant): List<QueuedAlert> =
+    items.filter { e ->
+        val reset: Instant? = parseInstant(e.resetsAt)
+        val passed: Boolean = reset != null && !reset.isAfter(now)
+        val silenced: Boolean = e.windowKey != null && (muted[e.windowKey]?.let { sameWindow(it, reset) } ?: false)
+        !passed && !silenced
+    }
 
 /** Titolo e testo del riassunto di fine silenzio, o null se la coda era vuota. */
 fun quietSummary(items: List<QueuedAlert>): Pair<String, String>? {
@@ -80,6 +107,8 @@ fun queueToJson(q: List<QueuedAlert>): String = buildJsonArray {
             put("title", e.title)
             put("text", e.text)
             put("at", e.at)
+            put("window", e.windowKey)
+            put("resets_at", e.resetsAt)
         })
     }
 }.toString()
@@ -94,6 +123,8 @@ fun queueFromJson(s: String?): List<QueuedAlert> {
             title = (o["title"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null,
             text = (o["text"] as? JsonPrimitive)?.contentOrNull ?: "",
             at = (o["at"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null,
+            windowKey = (o["window"] as? JsonPrimitive)?.contentOrNull,
+            resetsAt = (o["resets_at"] as? JsonPrimitive)?.contentOrNull,
         )
     }
 }
@@ -105,6 +136,10 @@ fun providerOf(alertKey: String): String = alertKey.substringBefore(':')
 
 /** Un gruppo di notifiche per servizio. */
 fun groupKeyOf(alertKey: String): String = "usageai." + providerOf(alertKey)
+
+/** Canale della notifica riassuntiva del gruppo: «unused» (senza suono) se lo sono tutti i figli, se no «alerts». */
+fun groupChannelOf(childChannels: Collection<String>): String =
+    if (childChannels.isNotEmpty() && childChannels.all { it == "unused" }) "unused" else "alerts"
 
 /** La finestra a cui appartiene l'avviso: la chiave più lunga uguale alla chiave dell'avviso o suo prefisso. */
 fun windowKeyOf(alertKey: String, windowKeys: Collection<String>): String? =

@@ -102,6 +102,22 @@ class QuotaSilenzioTest {
         assertNull(unusedAlert(week(35.0, now.minus(m(1))), now, onlyUnused(), ZoneOffset.UTC))
     }
 
+    @Test fun noAlertOnASuspiciousDropBeforeTheReset() {
+        // Risposta difettosa: nella stessa finestra il consumo crolla da 90 a 35 prima del reset.
+        val reset = now.plus(h(10))
+        val before = mapOf("claude:seven_day" to WindowState(resetsAt = reset.toString(), lastUtil = 90.0))
+        for (resetOn in listOf(false, true)) {
+            val s = onlyUnused().copy(resetEnabled = resetOn)
+            val r = step(before, week(35.0, reset), now, s)
+            assertTrue("resetEnabled=$resetOn", r.first.none { it.key.endsWith(":unused") })
+            assertFalse(r.second.getValue("claude:seven_day").unusedNotified)
+        }
+        // Valori veri al controllo dopo (avviso di reset spento: l'ultimo consumo ora è 35): l'avviso arriva.
+        val r1 = step(before, week(35.0, reset), now)
+        val r2 = step(r1.second, week(36.0, reset), now.plus(m(15)))
+        assertEquals(listOf("claude:seven_day:unused"), r2.first.map { it.key })
+    }
+
     @Test fun customThresholds() {
         val s = onlyUnused().copy(unusedLongHours = 24, unusedLongPct = 70)
         assertEquals(1, step(emptyMap(), week(25.0, now.plus(h(20))), now, s).first.size)
@@ -198,11 +214,37 @@ class QuotaSilenzioTest {
         assertFalse(isQuiet(Instant.parse("2026-10-25T06:00:00Z"), night, rome))   // 07:00 ora solare
     }
 
+    @Test fun queuedAlertsRememberTheirWindowAndAreDroppedWhenStale() {
+        val t = rome(2026, 11, 27, 2, 0)
+        val reset = rome(2026, 11, 27, 9, 0)
+        val w = week(80.0, reset)
+        val r = routeAlerts(
+            listOf(Alert("claude:seven_day:pace", "Veloce", ""), Alert("codex:primary", "Codex", "")),
+            emptyList(), t, night, rome, listOf(w),
+        )
+        assertEquals(listOf("claude:seven_day", null), r.queue.map { it.windowKey })
+        assertEquals(listOf(reset.toString(), null), r.queue.map { it.resetsAt })
+        // alle 8 il reset delle 9 non è ancora passato: restano tutti e due
+        val at8 = rome(2026, 11, 27, 8, 0)
+        assertEquals(2, freshQueued(r.queue, emptyMap(), at8).size)
+        // alle 10 il reset è passato: l'avviso della settimana non vale più, quello senza finestra resta
+        assertEquals(listOf("codex:primary"), freshQueued(r.queue, emptyMap(), rome(2026, 11, 27, 10, 0)).map { it.key })
+        // finestra silenziata con lo stesso reset: scartato; silenzio di un'altra finestra: resta
+        val muted = muteWindow(emptyMap(), "claude:seven_day", reset.toString())
+        assertEquals(listOf("codex:primary"), freshQueued(r.queue, muted, at8).map { it.key })
+        val other = muteWindow(emptyMap(), "claude:seven_day", reset.plus(Duration.ofDays(7)).toString())
+        assertEquals(2, freshQueued(r.queue, other, at8).size)
+    }
+
     @Test fun quietQueueJson() {
         val q = listOf(QueuedAlert("claude:seven_day", "Titolo «è»", "testo\nsu due righe", 1_700_000_000_000L))
         assertEquals(q, queueFromJson(queueToJson(q)))
         assertTrue(queueFromJson(null).isEmpty())
         assertTrue(queueFromJson("non json").isEmpty())
         assertTrue(queueFromJson("""[{"key":"x"}]""").isEmpty())
+        val withWindow = listOf(QueuedAlert("claude:seven_day:pace", "T", "", 1L, "claude:seven_day", "2026-11-27T08:00:00Z"))
+        assertEquals(withWindow, queueFromJson(queueToJson(withWindow)))
+        // coda salvata prima di questi campi: si legge lo stesso
+        assertEquals(listOf(QueuedAlert("k", "T", "", 5L)), queueFromJson("""[{"key":"k","title":"T","text":"","at":5}]"""))
     }
 }

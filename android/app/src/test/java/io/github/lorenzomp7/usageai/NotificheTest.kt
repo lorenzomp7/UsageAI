@@ -27,6 +27,12 @@ class NotificheTest {
         assertEquals("claude", providerOf("claude:five_hour:unused"))
     }
 
+    @Test fun groupSummaryIsSilentOnlyIfAllChildrenAre() {
+        assertEquals("unused", groupChannelOf(listOf("unused", "unused")))
+        assertEquals("alerts", groupChannelOf(listOf("unused", "alerts")))
+        assertEquals("alerts", groupChannelOf(emptyList()))
+    }
+
     @Test fun windowKeyIsTheLongestPrefix() {
         val keys = windows.map { it.key }
         assertEquals("claude:five_hour", windowKeyOf("claude:five_hour:pace", keys))

@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
 import java.time.Instant
 
 /**
@@ -54,12 +56,14 @@ object AlertDelivery {
         val visible: List<Alert> = filterMuted(alerts, muted, windows)
 
         val queue: List<QueuedAlert> = store.quietQueue
-        val routed: Routed = routeAlerts(visible, queue, now, store.quietHours)
+        val routed: Routed = routeAlerts(visible, queue, now, store.quietHours, windows = windows)
         if (routed.queue != queue) store.quietQueue = routed.queue
+        // Alla fine del silenzio: niente avvisi di finestre già azzerate o silenziate nel frattempo.
+        val flushed: List<QueuedAlert> = freshQueued(routed.flushed, muted, now)
 
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
         val keys: List<String> = windows.map { it.key }
-        val posted = mutableMapOf<String, MutableMap<Int, String>>()   // servizio -> id -> titolo
+        val posted = mutableMapOf<String, MutableMap<Int, Child>>()   // servizio -> id -> figlio
         for (a in routed.post) {
             val id: Int = a.key.hashCode()
             val wk: String? = windowKeyOf(a.key, keys)
@@ -74,16 +78,18 @@ object AlertDelivery {
                 .setAutoCancel(true)
                 .setGroup(groupKeyOf(a.key))
                 .addAction(action(context, "Aggiorna", refreshIntent(context, id)))
+            // La finestra negli extra: «Silenzia» toglie tutte le notifiche di quella finestra.
+            if (wk != null) b.addExtras(Bundle().apply { putString(EXTRA_WINDOW, wk) })
             val resetsAt: Instant? = w?.resetsAt
             if (wk != null && resetsAt != null && canMute(a.key, w)) {
                 b.addAction(action(context, "Silenzia fino al reset", muteIntent(context, id, wk, resetsAt.toString())))
             }
             nm.notify(id, b.build())
-            posted.getOrPut(providerOf(a.key)) { mutableMapOf() }[id] = a.title
+            posted.getOrPut(providerOf(a.key)) { mutableMapOf() }[id] = Child(a.title, channel)
         }
-        for ((provider, mine) in posted) postGroupSummary(context, nm, provider, mine)
+        for ((provider, mine) in posted) updateGroupSummary(context, nm, provider, added = mine)
 
-        quietSummary(routed.flushed)?.let { (title, text) ->
+        quietSummary(flushed)?.let { (title, text) ->
             val n = Notification.Builder(context, CH_ALERTS)
                 .setSmallIcon(R.drawable.ic_stat_usage)
                 .setContentTitle(title)
@@ -96,22 +102,43 @@ object AlertDelivery {
         }
     }
 
-    /** Notifica riassuntiva del gruppo di un servizio: i titoli delle sue notifiche ancora visibili. */
-    private fun postGroupSummary(context: Context, nm: NotificationManager, provider: String, justPosted: Map<Int, String>) {
+    /** Una notifica figlia di un gruppo: titolo e canale. */
+    private data class Child(val title: String, val channel: String)
+
+    /**
+     * Notifica riassuntiva del gruppo di un servizio: i titoli dei figli ancora visibili, più quelli appena
+     * pubblicati ([added]) e meno quelli appena cancellati ([removed]), che potrebbero non essere ancora
+     * nell'elenco delle notifiche attive. Senza figli il riassunto si cancella. Il canale è «Quota non usata»
+     * se lo sono tutti i figli.
+     */
+    private fun updateGroupSummary(
+        context: Context,
+        nm: NotificationManager,
+        provider: String,
+        added: Map<Int, Child> = emptyMap(),
+        removed: Set<Int> = emptySet(),
+    ) {
         val group: String = groupKeyOf(provider)
-        val titles = linkedMapOf<Int, String>()
+        val summaryId: Int = ("group:$provider").hashCode()
+        val children = linkedMapOf<Int, Child>()
         runCatching {
             for (sbn in nm.activeNotifications) {
                 val n = sbn.notification
                 if (n.group != group || (n.flags and Notification.FLAG_GROUP_SUMMARY) != 0) continue
-                n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.let { titles[sbn.id] = it.toString() }
+                val title: String = n.extras?.getCharSequence(Notification.EXTRA_TITLE)?.toString() ?: continue
+                children[sbn.id] = Child(title, n.channelId ?: CH_ALERTS)
             }
         }
-        titles.putAll(justPosted)   // quelle appena pubblicate potrebbero non essere ancora nell'elenco
+        children.putAll(added)
+        removed.forEach { children.remove(it) }
+        if (children.isEmpty()) {
+            nm.cancel(summaryId)
+            return
+        }
         val name: String = PROVIDER_NAMES[provider] ?: provider
         val inbox = Notification.InboxStyle()
-        titles.values.forEach { inbox.addLine(it) }
-        val n = Notification.Builder(context, CH_ALERTS)
+        children.values.forEach { inbox.addLine(it.title) }
+        val n = Notification.Builder(context, groupChannelOf(children.values.map { it.channel }))
             .setSmallIcon(R.drawable.ic_stat_usage)
             .setContentTitle(name)
             .setContentText("Avvisi di $name")
@@ -122,24 +149,25 @@ object AlertDelivery {
             .setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
             .build()
-        nm.notify(("group:$provider").hashCode(), n)
+        nm.notify(summaryId, n)
     }
 
     /**
-     * Dopo «Silenzia»: toglie la notifica [cancelledId] e, se nel gruppo resta solo la riassuntiva, anche quella.
-     * [cancelledId] non si conta: la cancellazione potrebbe non essere ancora nell'elenco delle notifiche attive.
+     * Dopo «Silenzia»: toglie tutte le notifiche di quella finestra (la toccata e le altre con la stessa finestra
+     * negli extra), poi aggiorna il riassunto del gruppo o lo cancella se è rimasto senza figli.
      */
-    internal fun cancelAndTidyGroup(context: Context, provider: String, cancelledId: Int) {
+    internal fun cancelWindow(context: Context, windowKey: String, tappedId: Int) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return
-        if (cancelledId != 0) nm.cancel(cancelledId)
-        val group: String = groupKeyOf(provider)
-        val children: Int = runCatching {
-            nm.activeNotifications.count { sbn ->
-                sbn.id != cancelledId && sbn.notification.group == group &&
-                    (sbn.notification.flags and Notification.FLAG_GROUP_SUMMARY) == 0
+        val ids = mutableSetOf<Int>()
+        if (tappedId != 0) ids += tappedId
+        runCatching {
+            for (sbn in nm.activeNotifications) {
+                if (sbn.notification.extras?.getString(EXTRA_WINDOW) == windowKey) ids += sbn.id
             }
-        }.getOrDefault(1)
-        if (children == 0) nm.cancel(("group:$provider").hashCode())
+        }
+        ids.forEach { nm.cancel(it) }
+        createChannels(context)
+        updateGroupSummary(context, nm, providerOf(windowKey), removed = ids)
     }
 
     internal fun mute(context: Context, windowKey: String, resetsAtIso: String) {
@@ -193,13 +221,16 @@ class NotificationActionReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
         val i: Intent = intent ?: return
         when (i.action) {
-            AlertDelivery.ACTION_REFRESH -> UsageWorker.runNow(context)
+            AlertDelivery.ACTION_REFRESH -> {
+                UsageWorker.runNow(context)
+                Toast.makeText(context, "Aggiornamento in corso", Toast.LENGTH_SHORT).show()
+            }
             AlertDelivery.ACTION_MUTE -> {
                 val windowKey: String = i.getStringExtra(AlertDelivery.EXTRA_WINDOW) ?: return
                 val resetsAt: String = i.getStringExtra(AlertDelivery.EXTRA_RESETS_AT) ?: return
                 AlertDelivery.mute(context, windowKey, resetsAt)
                 val id: Int = i.getIntExtra(AlertDelivery.EXTRA_NOTIF_ID, 0)
-                AlertDelivery.cancelAndTidyGroup(context, providerOf(windowKey), id)
+                AlertDelivery.cancelWindow(context, windowKey, id)
             }
         }
     }

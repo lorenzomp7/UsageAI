@@ -14,14 +14,14 @@
         android:id="@+id/multi_image"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginEnd="26dp"
+        android:layout_marginEnd="30dp"
         android:scaleType="fitCenter" />
 
     <TextView
         android:id="@+id/multi_message"
         android:layout_width="match_parent"
         android:layout_height="match_parent"
-        android:layout_marginEnd="26dp"
+        android:layout_marginEnd="30dp"
         android:autoSizeMaxTextSize="13sp"
         android:autoSizeMinTextSize="7sp"
         android:autoSizeStepGranularity="1sp"
@@ -31,13 +31,17 @@
         android:textColor="#E6FFFFFF"
         android:visibility="gone" />
 
+    <!-- Area toccabile 48 dp (icona 22 dp): esce nel margine del widget e copre un poco il disegno,
+         dove il tocco aggiorna comunque. -->
     <ImageView
         android:id="@+id/multi_refresh"
-        android:layout_width="24dp"
-        android:layout_height="24dp"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
         android:layout_gravity="top|end"
+        android:layout_marginTop="-6dp"
+        android:layout_marginEnd="-6dp"
         android:contentDescription="@string/refresh"
-        android:padding="3dp"
+        android:padding="13dp"
         android:src="@drawable/ic_refresh" />
 
     <TextView
@@ -45,7 +49,7 @@
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginEnd="26dp"
+        android:layout_marginEnd="30dp"
         android:background="@drawable/widget_status_bg"
         android:maxLines="1"
         android:paddingStart="8dp"

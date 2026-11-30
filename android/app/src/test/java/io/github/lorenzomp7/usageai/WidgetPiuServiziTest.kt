@@ -106,10 +106,19 @@ class WidgetPiuServiziTest {
     @Test fun multiSlotsAutoTakesTheMostCritical() {
         val slots = multiSlots(MultiSpec(auto = true, count = 3), allServices, active, now)
         assertEquals(listOf(gemini90, claude70, codex60), slots.map { it.window })
-        assertEquals(1, multiSlots(MultiSpec(count = 1), allServices, active, now).size)
-        // Più posti che servizi: solo quelli che ci sono.
-        assertEquals(4, multiSlots(MultiSpec(count = 4), allServices, active, now).size)
-        assertEquals(2, multiSlots(MultiSpec(count = 4), allServices, setOf("claude", "codex"), now).size)
+        assertEquals(listOf("gemini", "claude", "codex"), slots.map { it.provider })
+        assertEquals(listOf<String?>(null, null, null), slots.map { it.message })
+        assertEquals(listOf(gemini90), multiSlots(MultiSpec(count = 1), allServices, active, now).map { it.window })
+        // Una finestra per servizio: Claude entra con la settimana (70%), non con la sessione (20%).
+        assertEquals(listOf(gemini90, claude70, codex60, cursor10),
+            multiSlots(MultiSpec(count = 4), allServices, active, now).map { it.window })
+        // Solo i servizi attivi; più posti che servizi: solo quelli che ci sono.
+        assertEquals(listOf(claude70, codex60),
+            multiSlots(MultiSpec(count = 4), allServices, setOf("claude", "codex"), now).map { it.window })
+        // Il primo cambia quando un altro servizio lo supera.
+        val codexUp = codex60.copy(utilization = 95.0)
+        assertEquals(listOf(codexUp, gemini90, claude70),
+            multiSlots(MultiSpec(count = 3), listOf(claude20, claude70, codexUp, gemini90, cursor10), active, now).map { it.window })
         assertTrue(multiSlots(MultiSpec(count = 3), emptyList(), active, now).isEmpty())
     }
 
@@ -127,15 +136,18 @@ class WidgetPiuServiziTest {
     @Test fun multiBitmapSizeStaysInsideTheLimits() {
         for ((w, h, d) in listOf(Triple(250, 110, 2.75f), Triple(400, 400, 3.5f), Triple(600, 100, 4f), Triple(110, 40, 1f), Triple(0, 0, 3f))) {
             val (pw, ph) = multiBitmapSize(w, h, d)
-            assertTrue("$w×$h: lato $pw×$ph", pw <= 800 && ph <= 800)
-            assertTrue("$w×$h: area $pw×$ph", pw.toLong() * ph <= 720L * 360)
+            assertTrue("$w×$h: lato $pw×$ph", pw <= 1600 && ph <= 1600)
+            assertTrue("$w×$h: area $pw×$ph", pw.toLong() * ph <= 1_200_000L)
             assertTrue(pw >= 1 && ph >= 1)
         }
         // Piccolo: nessuna riduzione.
         assertEquals(110 to 40, multiBitmapSize(110, 40, 1f))
-        // Il rapporto resta quasi lo stesso.
-        val (pw, ph) = multiBitmapSize(250, 110, 2.75f)
-        assertEquals(250.0 / 110, pw.toDouble() / ph, 0.02)
+        // Un 4×1 comune resta alla densità reale (niente testo sgranato).
+        assertEquals(687 to 302, multiBitmapSize(250, 110, 2.75f))
+        // Grande: ridotto, con il rapporto quasi uguale.
+        val (pw, ph) = multiBitmapSize(400, 400, 3.5f)
+        assertEquals(1.0, pw.toDouble() / ph, 0.01)
+        assertTrue(pw < 1400)
     }
 
     @Test fun slotCaptionTexts() {
@@ -176,6 +188,7 @@ class WidgetPiuServiziTest {
         assertEquals("reset mer 15:20 (tra 3 h 20 min)", listRowSub(soon, now, utc))
         val full = win("claude", "seven_day", 100.0, Instant.parse("2026-09-11T09:00:00Z"))
         assertEquals("esaurita · reset ven 09:00 (tra 1 g 21 h)", listRowSub(full, now, utc))
-        assertEquals("nessuna finestra attiva", listRowSub(codex60, now, utc))
+        assertEquals("nessun reset", listRowSub(codex60, now, utc))
+        assertEquals("esaurita · nessun reset", listRowSub(win("claude", "seven_day", 100.0), now, utc))
     }
 }

@@ -6,10 +6,14 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.Vibrator
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import java.time.Instant
@@ -37,10 +41,17 @@ class MultiWidget : AppWidgetProvider() {
         super.onReceive(context, intent)
         if (intent.action != ACTION_MULTI_REFRESH) return
         val id = intent.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
-        // Vibrazione breve (mod. 62): Android può ignorarla se l'app è in background, e l'aggiornamento parte comunque.
+        // Vibrazione breve (mod. 62) con la categoria «notifica», ammessa anche con l'app in background: segue
+        // le impostazioni di vibrazione delle notifiche e «Non disturbare». L'aggiornamento parte comunque.
         runCatching {
-            context.getSystemService(Vibrator::class.java)
-                ?.vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+            val vibrator = context.getSystemService(Vibrator::class.java)
+            val effect = VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                vibrator?.vibrate(effect, VibrationAttributes.createForUsage(VibrationAttributes.USAGE_NOTIFICATION))
+            } else {
+                @Suppress("DEPRECATION")
+                vibrator?.vibrate(effect, AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION).build())
+            }
         }
         UsageWorker.runNow(context.applicationContext)
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
@@ -64,6 +75,8 @@ class MultiWidget : AppWidgetProvider() {
 
         fun render(context: Context, manager: AppWidgetManager, id: Int) {
             val views = RemoteViews(context.packageName, R.layout.widget_multi)
+            // Il launcher riapplica le azioni allo stesso layout: «Aggiorno…» va nascosto in ogni caso.
+            views.setViewVisibility(R.id.multi_status, View.GONE)
             val spec = MultiConfig.spec(context, id)
             if (spec == null) {
                 // Widget non ancora configurato: il tocco apre la scelta.
@@ -98,20 +111,26 @@ class MultiWidget : AppWidgetProvider() {
                 wDp = DEFAULT_WIDTH_DP
                 hDp = DEFAULT_HEIGHT_DP
             }
-            // Tolgo il margine del layout (6 dp per lato) e la colonna del pulsante a destra (26 dp).
-            val imgW = (wDp - 12 - 26).coerceAtLeast(1)
+            // Tolgo il margine del layout (6 dp per lato) e la colonna del pulsante a destra (30 dp).
+            val imgW = (wDp - 12 - 30).coerceAtLeast(1)
             val imgH = (hDp - 12).coerceAtLeast(1)
-            val (pw, ph) = multiBitmapSize(imgW, imgH, context.resources.displayMetrics.density)
+            val metrics = context.resources.displayMetrics
+            val (pw, ph) = multiBitmapSize(imgW, imgH, metrics.density)
+            // Testo minimo circa 10 sp (segue la scala dei caratteri), riportato ai px della Bitmap.
+            val bitmapScale = pw / (imgW * metrics.density)
+            val minTextPx = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, MIN_TEXT_SP, metrics) * bitmapScale
+            val errors = store.errors.keys
             views.setViewVisibility(R.id.multi_image, View.VISIBLE)
             views.setViewVisibility(R.id.multi_message, View.GONE)
-            views.setImageViewBitmap(R.id.multi_image, drawMulti(pw, ph, spec.look, slots, now))
-            views.setContentDescription(R.id.multi_image, describe(slots, now))
+            views.setImageViewBitmap(R.id.multi_image, drawMulti(pw, ph, spec.look, slots, now, errors, minTextPx))
+            views.setContentDescription(R.id.multi_image, describe(slots, errors, now))
             manager.updateAppWidget(id, views)
         }
 
         /** Il testo dentro la Bitmap non segue la scala dei caratteri: lo leggono i lettori di schermo da qui. */
-        private fun describe(slots: List<MultiSlot>, now: Instant): String = slots.joinToString("; ") { slot ->
-            val (service, sub) = slotCaption(slot, now)
+        private fun describe(slots: List<MultiSlot>, errors: Set<String>, now: Instant): String = slots.joinToString("; ") { slot ->
+            val (name, sub) = slotCaption(slot, now)
+            val service = if (slot.provider in errors) "$name (errore all'ultimo controllo)" else name
             val w = slot.window
             if (w == null) "$service: $sub" else "$service, ${w.label}: ${pctLabel(w.utilization)}, reset $sub"
         }
@@ -125,6 +144,7 @@ class MultiWidget : AppWidgetProvider() {
 
         private const val DEFAULT_WIDTH_DP = 250
         private const val DEFAULT_HEIGHT_DP = 110
+        private const val MIN_TEXT_SP = 10f
 
         // requestCode e data diversi per ogni widget: gli extra non distinguono i PendingIntent.
         private fun refreshIntent(context: Context, id: Int): PendingIntent {

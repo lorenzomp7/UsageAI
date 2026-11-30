@@ -107,7 +107,14 @@ class RingWidget : AppWidgetProvider() {
         private fun renderAny(context: Context, manager: AppWidgetManager, views: RemoteViews, id: Int, side: Int) {
             val store = Store(context)
             val now = Instant.now()
-            val w = ringPickAny(store.lastWindows, now)
+            // Senza servizi configurati e accesi non c'è niente da aggiornare: il tocco riapre la configurazione.
+            val active = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }.map { it.id }.toSet()
+            if (active.isEmpty()) {
+                showMessage(context, views, id, side, "Il più critico", RingTexts.NONE_ACTIVE)
+                manager.updateAppWidget(id, views)
+                return
+            }
+            val w = ringPickAny(store.lastWindows.filter { it.provider in active }, now)
             // «⚠» come per il servizio singolo: l'ultimo controllo di quel servizio non è andato a buon fine.
             val title = if (w != null && w.provider in store.errors) "⚠ Il più critico" else "Il più critico"
             views.setTextViewText(R.id.ring_label, title)

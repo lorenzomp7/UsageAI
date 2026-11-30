@@ -9,13 +9,13 @@
     android:gravity="center_vertical"
     android:orientation="horizontal"
     android:paddingStart="12dp"
-    android:paddingTop="4dp"
-    android:paddingEnd="4dp"
-    android:paddingBottom="4dp">
+    android:paddingEnd="0dp">
 
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="wrap_content"
+        android:layout_marginTop="4dp"
+        android:layout_marginBottom="4dp"
         android:layout_weight="1"
         android:orientation="vertical">
 
@@ -62,12 +62,14 @@
             android:textSize="10sp" />
     </LinearLayout>
 
+    <!-- Area toccabile larga 48 dp e alta quanto il widget (almeno 40 dp), icona 22 dp. -->
     <ImageView
         android:id="@+id/small_refresh"
-        android:layout_width="32dp"
-        android:layout_height="32dp"
-        android:layout_marginStart="4dp"
+        android:layout_width="48dp"
+        android:layout_height="match_parent"
         android:contentDescription="@string/refresh"
-        android:padding="6dp"
+        android:paddingStart="13dp"
+        android:paddingEnd="13dp"
+        android:scaleType="fitCenter"
         android:src="@drawable/ic_refresh" />
 </LinearLayout>

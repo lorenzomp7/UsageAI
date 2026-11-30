@@ -5,5 +5,6 @@
     <string name="multi_widget_description">Da 1 a 4 servizi con anello, barra, numero grande o semaforo; un tocco aggiorna</string>
     <string name="refresh">Aggiorna</string>
     <string name="list_widget_name">UsageAI · elenco</string>
+    <string name="list_empty">Ancora nessun dato: tocca per aprire UsageAI</string>
     <string name="list_widget_description">Tutte le finestre di tutti i servizi, dalla più critica; ridimensionabile, con pulsante aggiorna</string>
 </resources>

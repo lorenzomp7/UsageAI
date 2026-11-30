@@ -11,9 +11,12 @@ import java.time.ZoneId
 /** Righe dell'elenco: tutte le finestre con percentuale di tutti i servizi, dalla più critica. */
 fun listRows(windows: List<UsageWindow>, now: Instant): List<UsageWindow> = criticalFirst(windows.filter { !it.isInfo }, now)
 
-/** Riga sotto la barra: il motivo, se la finestra è critica, e il reset, es. «esaurita · reset ven 09:00 (tra 1 g 21 h)». */
+/**
+ * Riga sotto la barra: il motivo, se la finestra è critica, e il reset, es. «esaurita · reset ven 09:00 (tra 1 g 21 h)».
+ * Senza reset «nessun reset» (formatReset direbbe «nessuna finestra attiva», che qui confonde).
+ */
 fun listRowSub(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
-    (criticalReason(w, now)?.let { "$it · " } ?: "") + formatReset(w.resetsAt, now, zone)
+    (criticalReason(w, now)?.let { "$it · " } ?: "") + (w.resetsAt?.let { formatReset(it, now, zone) } ?: "nessun reset")
 
 /** Vero se il widget è alto meno di 100 dp: si mostra solo la riga più critica. 0 (misura mancante) = elenco. */
 fun listCompact(heightDp: Int): Boolean = heightDp in 1 until 100

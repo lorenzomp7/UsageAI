@@ -65,6 +65,7 @@ object RingTexts {
     const val TO_CONFIGURE = "Da configurare"
     const val NOT_CONFIGURED = "Non configurato"
     const val SERVICE_OFF = "Servizio spento"
+    const val NONE_ACTIVE = "Nessuno attivo"   // mod. 63: «il più critico» senza servizi configurati e accesi
 }
 
 /** Motivo di criticità in forma breve per il 2×2 («finisce prima del reset» → «prima del reset»). */

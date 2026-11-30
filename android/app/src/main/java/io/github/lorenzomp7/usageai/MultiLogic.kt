@@ -95,8 +95,9 @@ fun multiGrid(n: Int, widthDp: Int, heightDp: Int): Pair<Int, Int> {
 }
 
 /**
- * Misure in px della Bitmap per un'area di [widthDp]×[heightDp]: con lo stesso rapporto, ma al massimo
- * 800 px di lato e 720×360 px di area, per restare nel limite di memoria dei RemoteViews. Minimo 1×1.
+ * Misure in px della Bitmap per un'area di [widthDp]×[heightDp]: alla densità reale dello schermo, così il
+ * testo resta nitido, e ridotta con lo stesso rapporto solo oltre 1600 px di lato o 1,2 Mpx di area (circa
+ * 4,8 MB), per restare nel limite di memoria dei RemoteViews. Minimo 1×1.
  */
 fun multiBitmapSize(widthDp: Int, heightDp: Int, density: Float): Pair<Int, Int> {
     val w = max(1.0, widthDp * density.toDouble())
@@ -107,8 +108,8 @@ fun multiBitmapSize(widthDp: Int, heightDp: Int, density: Float): Pair<Int, Int>
     return max(1, floor(w * s).toInt()) to max(1, floor(h * s).toInt())
 }
 
-private const val MULTI_MAX_SIDE = 800.0
-private const val MULTI_MAX_AREA = 720.0 * 360.0
+private const val MULTI_MAX_SIDE = 1600.0
+private const val MULTI_MAX_AREA = 1_200_000.0
 
 /**
  * Le due righe sotto il disegno (mod. 63.3): il servizio e quando arriva il reset in forma compatta

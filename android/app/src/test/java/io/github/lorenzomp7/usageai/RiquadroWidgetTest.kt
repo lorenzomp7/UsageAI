@@ -187,7 +187,7 @@ class RiquadroWidgetTest {
             if (r != null && reason != null) assertEquals(text, 2, lines.size)
         }
         // Testi fissi della riga della finestra (una riga): al massimo 16 caratteri.
-        listOf(RingTexts.TO_CONFIGURE, RingTexts.NOT_CONFIGURED, RingTexts.SERVICE_OFF)
+        listOf(RingTexts.TO_CONFIGURE, RingTexts.NOT_CONFIGURED, RingTexts.SERVICE_OFF, RingTexts.NONE_ACTIVE)
             .forEach { assertTrue(it, it.length <= maxLine) }
         // Testi fissi della riga sotto (due righe): devono potersi dividere in due righe da 16 a uno spazio.
         listOf(RingTexts.UPDATING, RingTexts.WAITING_NETWORK, RingTexts.TAP_REFRESH, RingTexts.TAP_CHOOSE).forEach { t ->

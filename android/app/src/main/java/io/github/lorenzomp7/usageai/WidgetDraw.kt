@@ -1,0 +1,130 @@
+package io.github.lorenzomp7.usageai
+
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.graphics.Typeface
+import java.time.Instant
+import kotlin.math.min
+
+/**
+ * Disegno del widget «UsageAI · più servizi» (mod. 63) su una sola Bitmap.
+ * Ogni posto ha l'anello e accanto o sotto due righe: il servizio e il reset compatto
+ * (mod. 63.3). Il testo è disegnato nella Bitmap, quindi cresce e cala con il widget; la scala dei caratteri
+ * si compensa con contentDescription in MultiWidget.
+ */
+fun drawMulti(widthPx: Int, heightPx: Int, look: WidgetLook, slots: List<MultiSlot>, now: Instant): Bitmap {
+    val bmp = Bitmap.createBitmap(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
+    if (slots.isEmpty()) return bmp
+    val canvas = Canvas(bmp)
+    val (cols, rows) = multiGrid(slots.size, widthPx, heightPx)
+    val cellW = widthPx.toFloat() / cols
+    val cellH = heightPx.toFloat() / rows
+    slots.take(cols * rows).forEachIndexed { i, slot ->
+        val left = (i % cols) * cellW
+        val top = (i / cols) * cellH
+        drawSlot(canvas, RectF(left, top, left + cellW, top + cellH), look, slot, now)
+    }
+    return bmp
+}
+
+private const val DRAW_TRACK = 0x33FFFFFF
+private const val DRAW_WHITE = 0xFFFFFFFF.toInt()
+private const val DRAW_DIM = 0xB3FFFFFF.toInt()
+
+/** Da questo rapporto larghezza/altezza in su la cella è «bassa e larga» (es. un solo servizio nel 4×1). */
+private const val DRAW_WIDE_CELL = 1.6f
+
+/**
+ * Un posto. Cella bassa e larga: disegno quadrato a sinistra e le due righe a destra, così il testo resta
+ * leggibile anche nel 4×1. Altrimenti disegno in alto e le due righe sotto (circa il 30% dell'altezza).
+ */
+private fun drawSlot(canvas: Canvas, cell: RectF, look: WidgetLook, slot: MultiSlot, now: Instant) {
+    val pad = min(cell.width(), cell.height()) * 0.06f
+    val inner = RectF(cell.left + pad, cell.top + pad, cell.right - pad, cell.bottom - pad)
+    if (inner.width() <= 2f || inner.height() <= 2f) return
+    val (service, sub) = slotCaption(slot, now)
+
+    if (inner.width() >= inner.height() * DRAW_WIDE_CELL) {
+        val art = RectF(inner.left, inner.top, inner.left + inner.height(), inner.bottom)
+        drawArt(canvas, art, look, slot)
+        val textLeft = art.right + pad
+        val textWidth = inner.right - textLeft
+        if (textWidth <= 4f) return
+        val lineH = min(inner.height() * 0.34f, textWidth * 0.2f)
+        val cy = inner.centerY()
+        drawFitted(canvas, service, textLeft, cy - lineH * 0.12f, textWidth,
+            textPaint(lineH * 0.85f, DRAW_WHITE, bold = true, align = Paint.Align.LEFT))
+        drawFitted(canvas, sub, textLeft, cy + lineH * 0.88f, textWidth,
+            textPaint(lineH * 0.75f, DRAW_DIM, bold = false, align = Paint.Align.LEFT))
+        return
+    }
+
+    val lineH = min(inner.height() * 0.15f, inner.width() * 0.16f)
+    val art = RectF(inner.left, inner.top, inner.right, inner.bottom - 2f * lineH - pad * 0.5f)
+    drawArt(canvas, art, look, slot)
+    drawFitted(canvas, service, inner.centerX(), art.bottom + pad * 0.5f + lineH * 0.85f, inner.width(),
+        textPaint(lineH * 0.85f, DRAW_WHITE, bold = true))
+    drawFitted(canvas, sub, inner.centerX(), art.bottom + pad * 0.5f + lineH * 1.85f, inner.width(),
+        textPaint(lineH * 0.75f, DRAW_DIM, bold = false))
+}
+
+/** Il disegno con la % e il colore del livello (ringColor); senza dati «–» grigio. Per ora solo l'anello. */
+@Suppress("UNUSED_PARAMETER")
+private fun drawArt(canvas: Canvas, art: RectF, look: WidgetLook, slot: MultiSlot) {
+    if (art.width() <= 2f || art.height() <= 2f) return
+    val w = slot.window
+    val util = w?.utilization ?: 0.0
+    val pct = if (w != null) pctLabel(util) else "–"
+    val color = if (w != null) ringColor(util) else DRAW_TRACK
+    drawRing(canvas, art, if (w != null) ringSweep(util) else 0f, color, pct)
+}
+
+/** Anello come nel 2×2 (RingWidget), con la % al centro. */
+private fun drawRing(canvas: Canvas, area: RectF, sweep: Float, color: Int, pct: String) {
+    val side = min(area.width(), area.height())
+    if (side <= 2f) return
+    val stroke = side * 0.11f
+    val half = side / 2f - stroke / 2f
+    val rect = RectF(area.centerX() - half, area.centerY() - half, area.centerX() + half, area.centerY() + half)
+    val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    paint.style = Paint.Style.STROKE
+    paint.strokeWidth = stroke
+    paint.strokeCap = Paint.Cap.ROUND
+    paint.color = DRAW_TRACK
+    canvas.drawArc(rect, 0f, 360f, false, paint)
+    if (sweep > 0f) {
+        paint.color = color
+        canvas.drawArc(rect, -90f, sweep, false, paint)
+    }
+    val text = textPaint(side * 0.26f, DRAW_WHITE, bold = true)
+    drawCentered(canvas, pct, area.centerX(), area.centerY(), (side - 2f * stroke) * 0.78f, text)
+}
+
+private fun textPaint(size: Float, color: Int, bold: Boolean, align: Paint.Align = Paint.Align.CENTER): Paint {
+    val p = Paint(Paint.ANTI_ALIAS_FLAG)
+    p.color = color
+    p.typeface = if (bold) Typeface.DEFAULT_BOLD else Typeface.DEFAULT
+    p.textAlign = align
+    p.textSize = size.coerceAtLeast(1f)
+    return p
+}
+
+/** Testo centrato in verticale su [cy]; se è più largo di [maxWidth] si rimpicciolisce. */
+private fun drawCentered(canvas: Canvas, s: String, cx: Float, cy: Float, maxWidth: Float, paint: Paint) {
+    shrinkToFit(s, maxWidth, paint)
+    canvas.drawText(s, cx, cy - (paint.descent() + paint.ascent()) / 2f, paint)
+}
+
+/** Testo con la linea di base in [baseline] (x secondo l'allineamento del Paint); se è più largo di [maxWidth] si rimpicciolisce. */
+private fun drawFitted(canvas: Canvas, s: String, x: Float, baseline: Float, maxWidth: Float, paint: Paint) {
+    if (s.isEmpty()) return
+    shrinkToFit(s, maxWidth, paint)
+    canvas.drawText(s, x, baseline, paint)
+}
+
+private fun shrinkToFit(s: String, maxWidth: Float, paint: Paint) {
+    val width = paint.measureText(s)
+    if (width > maxWidth && width > 0f) paint.textSize = (paint.textSize * maxWidth / width).coerceAtLeast(1f)
+}

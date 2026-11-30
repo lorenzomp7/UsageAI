@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Sfondo della scritta di stato dei widget («Aggiorno…») sopra il disegno. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
+    <solid android:color="#CC000000" />
+    <corners android:radius="8dp" />
+</shape>

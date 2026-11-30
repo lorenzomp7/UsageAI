@@ -31,6 +31,7 @@ class UsageWidget : AppWidgetProvider() {
             val ids = manager.getAppWidgetIds(ComponentName(context, UsageWidget::class.java))
             if (ids.isNotEmpty()) render(context, manager, ids)
             RingWidget.updateAll(context)   // mod. 23
+            MultiWidget.updateAll(context)   // mod. 62 e 63
         }
 
         /** La finestra più consumata di ogni servizio; se sono più di 4, le 4 più alte. */

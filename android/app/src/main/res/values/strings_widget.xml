@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stringhe dei widget del branch riquadro-widget (mod. 63, 62 e 24), in un file a parte da strings.xml. -->
+<resources>
+    <string name="multi_widget_name">UsageAI · più servizi</string>
+    <string name="multi_widget_description">I servizi più critici, da 1 a 4 anelli; un tocco aggiorna</string>
+</resources>

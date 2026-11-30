@@ -67,6 +67,29 @@
             </intent-filter>
         </activity>
 
+        <!-- mod. 63: widget con 1, 3 o 4 anelli dei servizi più critici, 4×1 e 4×2 -->
+        <receiver
+            android:name=".MultiWidget"
+            android:exported="false"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/multi_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/multi_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".MultiWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/multi_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
         <receiver
             android:name=".UsageWidget"
             android:exported="false"

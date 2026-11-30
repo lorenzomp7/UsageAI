@@ -1,7 +1,9 @@
 package io.github.lorenzomp7.usageai
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
@@ -45,5 +47,101 @@ class WidgetPiuServiziTest {
         assertEquals("Claude · esaurita\nven 09:00", ringSubAny(full, now, utc))
         // Motivo senza reset: una riga sola.
         assertEquals("Claude · esaurita", ringSubAny(win("claude", "seven_day", 100.0), now, utc))
+    }
+
+    // ---------- mod. 63 e 62: widget con più servizi (logica) ----------
+
+    @Test fun multiSpecRoundTrip() {
+        val specs = listOf(
+            MultiSpec(),
+            MultiSpec(WidgetLook.BAR, auto = true, count = 3),
+            MultiSpec(WidgetLook.LIGHT, auto = false, count = 1, services = listOf("codex", "claude")),
+            MultiSpec(WidgetLook.NUMBER, auto = false, count = 4, services = listOf("claude", "codex", "gemini", "cursor")),
+        )
+        for (s in specs) assertEquals(s, decodeMultiSpec(encodeMultiSpec(s)))
+        assertEquals("look=ring;auto=1;count=3;services=", encodeMultiSpec(MultiSpec(count = 3)))
+        assertEquals("look=bar;auto=0;count=1;services=claude,codex",
+            encodeMultiSpec(MultiSpec(WidgetLook.BAR, auto = false, services = listOf("claude", "codex"))))
+    }
+
+    @Test fun multiSpecInvalidValuesGoBackToDefault() {
+        assertEquals(MultiSpec(), decodeMultiSpec(null))
+        assertEquals(MultiSpec(), decodeMultiSpec(""))
+        assertEquals(MultiSpec(), decodeMultiSpec("rotto"))
+        assertEquals(MultiSpec(), decodeMultiSpec("look=cerchio;auto=1;count=2"))
+        assertEquals(WidgetLook.RING, WidgetLook.of("x"))
+        // Servizi sconosciuti o doppi tolti; senza servizi validi si torna ai più critici.
+        assertEquals(listOf("claude"), decodeMultiSpec("auto=0;services=claude,nessuno,claude").services)
+        assertTrue(decodeMultiSpec("auto=0;services=nessuno").auto)
+        // Un quinto servizio viene tagliato.
+        val five = decodeMultiSpec("look=bar;auto=0;services=claude,codex,gemini,cursor,copilot")
+        assertEquals(listOf("claude", "codex", "gemini", "cursor"), five.services)
+        assertEquals(WidgetLook.BAR, five.look)
+    }
+
+    private val claude70 = win("claude", "seven_day", 70.0)
+    private val claude20 = win("claude", "five_hour", 20.0, label = "Sessione 5 ore")
+    private val codex60 = win("codex", "secondary", 60.0)
+    private val gemini90 = win("gemini", "daily", 90.0)
+    private val cursor10 = win("cursor", "month", 10.0)
+    private val allServices = listOf(claude20, claude70, codex60, gemini90, cursor10)
+    private val active = setOf("claude", "codex", "gemini", "cursor")
+
+    @Test fun multiSlotsChosenServicesKeepTheirOrder() {
+        val spec = MultiSpec(auto = false, services = listOf("codex", "claude"))
+        val slots = multiSlots(spec, allServices, active, now)
+        assertEquals(listOf("codex", "claude"), slots.map { it.provider })
+        assertEquals(codex60, slots[0].window)
+        assertEquals(claude70, slots[1].window)   // la più critica di Claude
+        assertEquals(listOf<String?>(null, null), slots.map { it.message })
+    }
+
+    @Test fun multiSlotsMessages() {
+        val spec = MultiSpec(auto = false, services = listOf("claude", "copilot", "perplexity"))
+        val slots = multiSlots(spec, allServices, active + "copilot", now)
+        assertEquals(MultiSlot("copilot", null, "nessun dato"), slots[1])
+        assertEquals(MultiSlot("perplexity", null, "servizio spento"), slots[2])
+    }
+
+    @Test fun multiSlotsAutoTakesTheMostCritical() {
+        val slots = multiSlots(MultiSpec(auto = true, count = 3), allServices, active, now)
+        assertEquals(listOf(gemini90, claude70, codex60), slots.map { it.window })
+        assertEquals(1, multiSlots(MultiSpec(count = 1), allServices, active, now).size)
+        // Più posti che servizi: solo quelli che ci sono.
+        assertEquals(4, multiSlots(MultiSpec(count = 4), allServices, active, now).size)
+        assertEquals(2, multiSlots(MultiSpec(count = 4), allServices, setOf("claude", "codex"), now).size)
+        assertTrue(multiSlots(MultiSpec(count = 3), emptyList(), active, now).isEmpty())
+    }
+
+    @Test fun multiGridShapes() {
+        assertEquals(4 to 1, multiGrid(4, 250, 110))
+        assertEquals(2 to 2, multiGrid(4, 250, 250))
+        assertEquals(3 to 1, multiGrid(3, 250, 110))
+        assertEquals(3 to 1, multiGrid(3, 250, 250))
+        assertEquals(1 to 2, multiGrid(2, 110, 250))
+        assertEquals(2 to 1, multiGrid(2, 250, 110))
+        assertEquals(1 to 1, multiGrid(1, 250, 110))
+        assertEquals(4 to 1, multiGrid(4, 250, 0))   // misure mancanti: come un 4×1
+    }
+
+    @Test fun multiBitmapSizeStaysInsideTheLimits() {
+        for ((w, h, d) in listOf(Triple(250, 110, 2.75f), Triple(400, 400, 3.5f), Triple(600, 100, 4f), Triple(110, 40, 1f), Triple(0, 0, 3f))) {
+            val (pw, ph) = multiBitmapSize(w, h, d)
+            assertTrue("$w×$h: lato $pw×$ph", pw <= 800 && ph <= 800)
+            assertTrue("$w×$h: area $pw×$ph", pw.toLong() * ph <= 720L * 360)
+            assertTrue(pw >= 1 && ph >= 1)
+        }
+        // Piccolo: nessuna riduzione.
+        assertEquals(110 to 40, multiBitmapSize(110, 40, 1f))
+        // Il rapporto resta quasi lo stesso.
+        val (pw, ph) = multiBitmapSize(250, 110, 2.75f)
+        assertEquals(250.0 / 110, pw.toDouble() / ph, 0.02)
+    }
+
+    @Test fun slotCaptionTexts() {
+        val reset = win("claude", "five_hour", 40.0, now.plus(Duration.ofMinutes(200)), "Sessione 5 ore")
+        assertEquals("Claude" to "tra 3h20", slotCaption(MultiSlot("claude", reset, null), now, utc))
+        assertEquals("ChatGPT/Codex" to "nessun reset", slotCaption(MultiSlot("codex", codex60, null), now, utc))
+        assertEquals("Copilot" to "nessun dato", slotCaption(MultiSlot("copilot", null, "nessun dato"), now, utc))
     }
 }

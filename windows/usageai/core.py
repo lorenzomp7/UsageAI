@@ -119,6 +119,8 @@ class Settings:
     interval_min: int = 5      # solo Windows
     record_responses: bool = True   # solo Windows: salva (pulite) le risposte con campi nuovi
     icon_style: str = "numero"   # mod. 31: "numero" o "barrette" (solo Windows)
+    cost_enabled: bool = True   # mod. 12: costo stimato dai log locali di Claude Code e Codex (solo Windows)
+    eur_per_usd: float = 0.92   # mod. 12: cambio 1 $ = … €; 0,92 è un'approssimazione, si cambia nelle Impostazioni
 
 
 @dataclass

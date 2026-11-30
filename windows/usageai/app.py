@@ -22,6 +22,7 @@ from .providers import base as providers_base
 from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
+from . import costi, storico   # mod. 12 e 21
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -166,6 +167,7 @@ class UsageApp:
 
         fresh = statusline.merge_into_app(self, fresh, now)   # mod. 9
         self.last_check = now
+        storico.registra(storage.data_dir(), fresh, now)   # mod. 21
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         alerts = alerts + saldi.avvisi(self, now)   # mod. 52
         storage.save_state(self.state, self.caches)
@@ -320,6 +322,7 @@ class UsageApp:
                         lines.append(f"      Oggi: {tt.removeprefix('oggi ')}")
             if err:
                 lines.append(f"   ⚠ {err}")
+        lines += costi.menu_lines(self)   # mod. 12
         if self.general_error:
             lines.append(f"⚠ {self.general_error}")
         if self.last_check:
@@ -412,6 +415,42 @@ class UsageApp:
             self.diag.clear()
             self.notify("UsageAI", "Registro cancellato")
 
+    # ---------- storico (mod. 21) e costo stimato (mod. 12) ----------
+
+    _storico_open = threading.Lock()
+    _costi_open = threading.Lock()
+
+    def open_storico(self, *_):
+        threading.Thread(target=self._storico_thread, daemon=True).start()
+
+    def _storico_thread(self):
+        if not self._storico_open.acquire(blocking=False):
+            return  # già aperta
+        try:
+            from .storico_ui import open_storico
+            now = datetime.now(timezone.utc)
+            open_storico(self.all_windows(), storico.punti(storage.data_dir()), now)
+        except Exception:
+            log.exception("finestra Storico non aperta")
+        finally:
+            self._storico_open.release()
+
+    def open_costi(self, *_):
+        threading.Thread(target=self._costi_thread, daemon=True).start()
+
+    def _costi_thread(self):
+        if not self._costi_open.acquire(blocking=False):
+            return  # già aperta
+        try:
+            from .costi_ui import open_costi
+            stato = getattr(self, "_costi_stato", None) or costi.carica_stato(storage.data_dir())
+            r = costi.rapporto(stato, datetime.now(timezone.utc), self.settings.eur_per_usd)
+            open_costi(r, self.settings.eur_per_usd, self.settings.cost_enabled)
+        except Exception:
+            log.exception("finestra Costo stimato non aperta")
+        finally:
+            self._costi_open.release()
+
 
 def run():
     import pystray
@@ -441,6 +480,8 @@ def run():
         yield from app.status_items(pystray)   # mod. 8
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
+        yield pystray.MenuItem("Storico…", app.open_storico)   # mod. 21
+        yield pystray.MenuItem("Costo stimato…", app.open_costi)   # mod. 12
         yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41
         yield pystray.MenuItem("Cancella il registro", app.clear_diag)
         yield pystray.MenuItem("Esci", app.quit)
@@ -457,5 +498,6 @@ def run():
         # mod. 9: menu aggiornato appena Claude Code scrive un record; mod. 35: controllo aggiornamenti
         threading.Thread(target=statusline.watch, args=(app, storage.data_dir(), app._stop), daemon=True).start()
         threading.Thread(target=updater.loop, args=(app,), daemon=True).start()
+        threading.Thread(target=costi.loop, args=(app,), daemon=True).start()   # mod. 12
 
     tray.run(setup=setup)

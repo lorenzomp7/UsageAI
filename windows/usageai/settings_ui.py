@@ -302,6 +302,15 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     r += 1
     note("Numero: colore dalla finestra più critica (arancione dal 60%, rosso dall'85%). Barrette: "
          "periodo lungo = settimana o mese; verde sotto il 50%, arancione dal 50%, rosso dall'80%.")
+    # mod. 12: costo stimato dai log locali e cambio $/€
+    cost_var = check("Costo stimato dai log di Claude Code e Codex (solo su questo PC)", settings.cost_enabled)
+    cambio = entry("Cambio: 1 $ = … €", f"{settings.eur_per_usd:g}".replace(".", ","))
+
+    def cambio_valore() -> float:
+        try:
+            return float(cambio.get().strip().replace(",", "."))
+        except ValueError:
+            raise ValueError("Cambio: un numero fra 0,5 e 2") from None
 
     # ---- una scheda per servizio ----
     cred_vars: dict[str, tk.StringVar] = {}
@@ -376,11 +385,15 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 interval_min=int(interval.get()),
                 record_responses=record_var.get(),
                 icon_style=next((k for k, v in icon_styles.items() if v == icon_var.get()), "numero"),
+                cost_enabled=cost_var.get(),   # mod. 12
+                eur_per_usd=cambio_valore(),
             )
             if not 1 <= new.pace_margin <= 50:
                 raise ValueError("Il margine sul ritmo va da 1 a 50 punti.")
             if not 1 <= new.interval_min <= 60:
                 raise ValueError("L'intervallo va da 1 a 60 minuti.")
+            if not 0.5 <= new.eur_per_usd <= 2:   # mod. 12 (anche NaN e infinito)
+                raise ValueError("Cambio: un numero fra 0,5 e 2")
             if not 1 <= new.unused_long_hours <= 48:
                 raise ValueError("Ore prima del reset: da 1 a 48")
             if not (1 <= new.unused_long_pct <= 99 and 1 <= new.unused_short_pct <= 99):

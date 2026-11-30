@@ -70,6 +70,7 @@ object UsageChecker {
         val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
         val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState
+        Storico.registra(context, fresh, now)   // mod. 21: storico di 30 giorni
         store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente

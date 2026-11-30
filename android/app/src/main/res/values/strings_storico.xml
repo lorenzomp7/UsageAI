@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Stringhe dello storico (mod. 21), in un file a parte da strings.xml. -->
+<resources>
+    <string name="storico_title">UsageAI · Storico</string>
+</resources>

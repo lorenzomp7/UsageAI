@@ -29,6 +29,7 @@ Ci sono due app che fanno la stessa cosa:
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |
+| Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
 | Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
 | Barra di stato e automazioni | Notifica fissa con barra (Live Update su Android 16), % accanto all'orologio per 1-3 servizi, Tasker e Automate | – |
 
@@ -60,6 +61,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
 | Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
+| Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
 
 Come funzionano:
 
@@ -212,6 +214,57 @@ Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può l
 - Se «Scollega» non trova la barra salvata (`%APPDATA%\UsageAI\statusline-originale.json`), non tocca `settings.json` e indica l'ultima copia di sicurezza da ripristinare a mano.
 - Se la barra di prima si aggiornava a tempo (`refreshInterval`), con UsageAI lo fa al massimo ogni 30 secondi.
 - Claude Code usa la barra con questa precedenza: impostazioni gestite dall'organizzazione, poi `.claude/settings.local.json` e `.claude/settings.json` del progetto, poi `~/.claude/settings.json` (quella che cambia UsageAI). Se una delle prime ha una barra propria, vince quella. La barra resta vuota anche nelle cartelle non ancora considerate attendibili da Claude Code o con `disableAllHooks`.
+
+## Storico
+
+Ogni controllo aggiunge le percentuali lette a un file locale, così si vede come è andato il periodo.
+
+- **Cosa si salva**: per ogni finestra con una percentuale (non le righe informative) l'ora, la chiave della finestra,
+  la % con un decimale e l'ora del reset. Niente credenziali, account o altro. Android: `storico.txt` nella memoria
+  privata dell'app (escluso dal backup); Windows: `%APPDATA%\UsageAI\storico.txt`.
+- **Ogni quanto**: a ogni controllo, ma una misura si scrive solo se la % è cambiata di almeno 0,1, se il periodo è
+  ripartito (reset diverso) o se è passata almeno un'ora dall'ultima. Così il file resta piccolo.
+- **Quanto**: 30 giorni e al massimo circa 1 MB. Oltre 1 MB il file si riscrive tenendo le misure più nuove (fino a
+  circa 900 KB); le misure di oltre 30 giorni si tolgono al più tardi un giorno dopo.
+- **Il grafico** (Android: pulsante «Storico» sotto ogni servizio; Windows: menu «Storico…»): si sceglie la finestra
+  e si vede il periodo attuale, dall'inizio al reset, con la linea della % misurata (un punto per misura), la
+  diagonale tratteggiata del ritmo costante (con i giorni di uso, il fine settimana resta piatto), la linea di
+  «adesso» e le date di inizio e fine. Dopo un reset il periodo nuovo parte vuoto. Per le finestre senza reset o
+  durata (es. crediti) si vedono gli ultimi 30 giorni.
+
+## Costo stimato (solo Windows)
+
+Quanto costerebbe alle tariffe delle API l'uso che fai di Claude Code e di Codex con l'abbonamento. **È solo una
+stima: il costo reale è l'abbonamento.** Nel menu: «Oggi ≈ 4,20 € in API · settimana ≈ 18 €» (settimana = ultimi
+7 giorni, oggi compreso); «Costo stimato…» apre la tabella dei 30 giorni (Claude Code, Codex, totale), i modelli
+degli ultimi 7 giorni e i modelli senza prezzo.
+
+- **Cartelle lette**: Claude Code `%CLAUDE_CONFIG_DIR%\projects` (se impostata), `~/.config/claude/projects` e
+  `~/.claude/projects`; Codex `%CODEX_HOME%` (o `~/.codex`), dentro `sessions/` e `archived_sessions/`. Solo i file
+  `*.jsonl`, in sola lettura.
+- **Cosa si legge**: delle righe dei log solo i contatori dei token (ingresso, cache, uscita), il modello e l'ora.
+  **Non si leggono** il testo delle conversazioni, le credenziali, i token o le impostazioni delle CLI, e **niente
+  esce dal PC**. In `%APPDATA%\UsageAI\costi.json` restano i totali per file, giorno e modello (60 giorni) e fin
+  dove ogni file è stato letto: si leggono solo le righe nuove, al massimo 50 MB per passata, e il file si
+  riscrive solo quando c'è qualcosa di nuovo. I file sono indicati da un'impronta (sha256) del percorso e le
+  risposte già contate da un'impronta corta dei loro ID: in `costi.json` non ci sono percorsi, nomi di progetti
+  né ID di messaggi o sessioni.
+- **Regole** (da CodexBar e Token View): per Claude le righe ripetute della stessa risposta contano una volta
+  (nello stesso file l'ultima; tra file diversi, ad esempio una sessione ripresa, la prima, ricordando le ultime
+  20.000 risposte), le richieste incomplete e il modello `<synthetic>` no; per Codex si contano le differenze del totale
+  di ogni sessione, la parte in cache al suo prezzo, e oltre 272K token in ingresso l'ingresso costa il doppio e
+  l'uscita 1,5 volte. I file cancellati da Claude Code restano contati.
+- **Prezzi**: listini ufficiali di Anthropic e OpenAI copiati il 30/11/2026 (`windows/usageai/prezzi.py`, con le
+  fonti). Un modello senza prezzo compare come «prezzo mancante» con i suoi token e non viene mai contato come 0.
+  Si riconoscono anche i nomi di Vertex (`claude-sonnet-4-5@20250929`) e di Bedrock
+  (`us.anthropic.claude-sonnet-4-5-20250929-v1:0`). Limiti: niente prezzo del lungo contesto per Claude (Sonnet
+  sopra i 200K token in ingresso e Haiku 5.5 sopra i 100K costano di più: non applicato) e le scritture in cache
+  a 1 ora contate come quelle a 5 minuti.
+- **Cambio**: 1 $ = 0,92 € di default, un'approssimazione da cambiare nelle Impostazioni (da 0,5 a 2).
+- **Da confermare**: i nomi dei campi dei log non sono documentati; sono quelli descritti da CodexBar
+  (`message.usage`, `message.model`, `token_count`, `turn_context`…) e i test usano righe costruite. Se con log
+  veri i totali restano a 0, mandami una riga di log di Claude Code e una di Codex ripulite dal testo.
+- Si spegne con «Costo stimato dai log di Claude Code e Codex» nelle Impostazioni: da spento non legge nulla.
 
 ## Registro diagnostico
 

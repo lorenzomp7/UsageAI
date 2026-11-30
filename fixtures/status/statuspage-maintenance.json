@@ -1,0 +1,13 @@
+{
+  "page": {
+    "id": "esempio",
+    "name": "Esempio",
+    "url": "https://status.example.com",
+    "time_zone": "Etc/UTC",
+    "updated_at": "2026-11-30T10:00:00.000Z"
+  },
+  "status": {
+    "indicator": "maintenance",
+    "description": "Service Under Maintenance"
+  }
+}

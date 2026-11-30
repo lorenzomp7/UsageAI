@@ -152,6 +152,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
+    status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",
+                       settings.status_enabled)   # mod. 8
+    status_alert_var = check("Notifica quando inizia un disservizio grave", settings.status_alerts_enabled)
     # Quota non usata prima del reset (mod. 5) e ore di silenzio (mod. 38)
     unused_var = check("Quota non usata: avviso quando una finestra sta per azzerarsi con molta quota libera",
                        settings.unused_alerts_enabled)
@@ -239,6 +242,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
                 reset_alerts_enabled=reset_var.get(),
+                status_enabled=status_var.get(),   # mod. 8
+                status_alerts_enabled=status_alert_var.get(),
                 unused_alerts_enabled=unused_var.get(),
                 unused_long_hours=int(unused_long_h.get()),
                 unused_long_pct=int(unused_long_pct.get()),

@@ -16,6 +16,7 @@
     <!-- mod. 28: da Android 11 un broadcast arriva solo alle app visibili: Tasker e Automate, nessun'altra -->
     <queries>
         <package android:name="net.dinglisch.android.taskerm" />
+        <package android:name="net.dinglisch.android.tasker" />
         <package android:name="com.llamalab.automate" />
     </queries>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />

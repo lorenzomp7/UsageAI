@@ -68,6 +68,39 @@ fun liveTimeoutMs(w: UsageWindow, now: Instant): Long? {
 
 // ---------- mod. 39: percentuali nella barra di stato ----------
 
+/** Intervallo dei controlli periodici (UsageWorker: 15 minuti, il minimo concesso da Android). */
+const val CHECK_INTERVAL_MS: Long = 15 * 60 * 1000L
+
+/** Età massima di un'icona: senza un controllo che la aggiorni entro due intervalli, sparisce da sola. */
+const val PIN_MAX_AGE_MS: Long = 2 * CHECK_INTERVAL_MS
+
+/**
+ * Millisecondi per setTimeoutAfter dell'icona: fino al reset della finestra mostrata (dopo il reset la % è
+ * vecchia), ma mai oltre [capMs]; senza reset, o con il reset passato, [capMs].
+ */
+fun pinTimeoutMs(w: UsageWindow, now: Instant, capMs: Long = PIN_MAX_AGE_MS): Long =
+    liveTimeoutMs(w, now)?.coerceAtMost(capMs) ?: capMs
+
+/** Ultima icona pubblicata in una posizione: contenuto (numero, titolo, testo) e scadenza in ms dall'epoca. */
+data class PinShown(val key: String, val deadlineMs: Long)
+
+/** Contenuto di un'icona per il confronto con quella già pubblicata. */
+fun pinKey(number: String, title: String, text: String): String = "$number\u0000$title\u0000$text"
+
+/** Di quanto una nuova scadenza può allungare quella pubblicata senza ripubblicare l'icona. */
+const val PIN_REPOST_SLACK_MS: Long = 5 * 60 * 1000L
+
+/**
+ * Vero se l'icona va ripubblicata: non è più attiva (scorsa via, scaduta, mai pubblicata), il contenuto è cambiato,
+ * la nuova scadenza è prima di quella pubblicata (oltre 1 s di arrotondamento) o la allunga di più di [slackMs].
+ * Così l'icona resta al massimo [PIN_MAX_AGE_MS] dall'ultima pubblicazione e almeno PIN_MAX_AGE_MS − [slackMs]
+ * dall'ultimo controllo, senza ridisegnarla a ogni «Aggiorna ora» con gli stessi dati.
+ */
+fun pinNeedsRepost(prev: PinShown?, key: String, deadlineMs: Long, active: Boolean,
+                   slackMs: Long = PIN_REPOST_SLACK_MS): Boolean =
+    !active || prev == null || prev.key != key ||
+        deadlineMs < prev.deadlineMs - 1000 || deadlineMs - prev.deadlineMs > slackMs
+
 /** Numero dell'icona: per difetto sotto 100 (99,6 → «99»), arrotondato da 100 in su, al massimo «999». */
 fun pinText(util: Double): String {
     if (util.isNaN()) return "0"
@@ -164,4 +197,46 @@ fun taskerExtras(w: UsageWindow, now: Instant): List<Pair<String, String>> {
         "resets_at" to (reset?.toString() ?: ""),
         "resets_in_min" to minutes,
     )
+}
+
+/**
+ * Limite alle risposte di TaskerQueryReceiver, che è esportato: qualunque app può chiedere la condizione.
+ * La stessa condizione (servizio, finestra, soglia) si valuta al massimo una volta in [windowMs]: le richieste
+ * ripetute nel frattempo ricevono la risposta già data. Per ogni servizio al massimo [perService] valutazioni
+ * in [windowMs] (più condizioni di Tasker sullo stesso servizio, chieste insieme); oltre: null («sconosciuta»).
+ * Al massimo [maxKeys] condizioni ricordate: le chiavi le sceglie chi chiede.
+ */
+class TaskerQueryLimiter(private val perService: Int = 8, private val windowMs: Long = 1000L, private val maxKeys: Int = 64) {
+    private val answers = LinkedHashMap<String, Pair<Long, Int>>()   // condizione → (istante, risposta)
+    private val counts = HashMap<String, Pair<Long, Int>>()           // servizio → (inizio finestra, valutazioni)
+
+    private fun recent(t: Long, nowMs: Long): Boolean = nowMs >= t && nowMs - t < windowMs
+
+    @Synchronized
+    fun answer(c: TaskerCondition, nowMs: Long, evaluate: () -> Int): Int? {
+        val key = "${c.service}\u0000${c.windowKey}\u0000${c.threshold}"
+        answers[key]?.let { (t, code) -> if (recent(t, nowMs)) return code }
+        val (start, n) = counts[c.service]?.takeIf { recent(it.first, nowMs) } ?: (nowMs to 0)
+        if (n >= perService) return null
+        counts[c.service] = start to n + 1
+        val code: Int = evaluate()
+        answers.remove(key)
+        answers[key] = nowMs to code
+        if (answers.size > maxKeys) {
+            answers.entries.removeAll { !recent(it.value.first, nowMs) }
+            while (answers.size > maxKeys) answers.remove(answers.keys.first())
+        }
+        return code
+    }
+}
+
+/**
+ * Riga del registro diagnostico per un errore di una superficie (notifica fissa, icone, Tasker): solo il nome della
+ * superficie e la classe dell'eccezione, ripulita (mai il messaggio, che potrebbe contenere dati).
+ */
+fun surfaceErrorLine(at: Instant, surface: String, errorClass: String?, zone: ZoneId = ZoneId.systemDefault()): String {
+    val cls: String = errorClass.orEmpty().filter { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '_' || it == '.' || it == '$' }
+        .take(100).ifEmpty { "Errore" }
+    val time: String = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(at.atZone(zone))
+    return listOf(time, "usageai", "errore interno", "HTTP –", surface, cls).joinToString(" · ")
 }

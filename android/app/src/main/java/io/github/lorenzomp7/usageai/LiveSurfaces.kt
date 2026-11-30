@@ -62,26 +62,42 @@ object LiveSurfaces {
 
     /** Tasker e Automate: gli unici destinatari dei broadcast (espliciti, con setPackage). Un permesso dell'app non
      *  servirebbe: un'altra app non può dichiararlo, quindi un broadcast protetto non li raggiungerebbe. */
-    val TASKER_PACKAGES = listOf("net.dinglisch.android.taskerm", "com.llamalab.automate")
+    val TASKER_PACKAGES = listOf("net.dinglisch.android.taskerm", "net.dinglisch.android.tasker", "com.llamalab.automate")
 
     /** Extra di Notification per chiedere la promozione (Live Update). Sull'API 36 non ha ancora un nome pubblico
      *  né Builder.setRequestPromotedOngoing (arrivano con la 36.1): è lo stesso valore che scrivono loro e
      *  NotificationCompat. */
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
-    /** Dopo ogni controllo (UsageWorker) e dopo il salvataggio delle impostazioni (BarraStatoActivity). */
+    /** Ultima icona pubblicata per posizione (0..2), per non ripubblicarla uguale. Solo in memoria. */
+    private val shownPins = HashMap<Int, PinShown>()
+
+    /**
+     * Dopo ogni controllo (UsageWorker) e dopo il salvataggio delle impostazioni (BarraStatoActivity e schermata
+     * principale, per l'interruttore delle notifiche).
+     */
     fun afterCheck(context: Context, windows: List<UsageWindow>, now: Instant) {
         // Un problema di una sola superficie non deve fermare il controllo né le altre superfici.
-        runCatching { updateLive(context, windows, now) }
-        runCatching { updatePins(context, windows, now) }
-        runCatching { sendTasker(context, windows, now) }
+        runCatching { updateLive(context, windows, now) }.onFailure { logError(context, "notifica fissa", it) }
+        runCatching { updatePins(context, windows, now) }.onFailure { logError(context, "icone nella barra di stato", it) }
+        runCatching { sendTasker(context, windows, now) }.onFailure { logError(context, "Tasker e Automate", it) }
+    }
+
+    /** Una riga nel registro diagnostico (mod. 41): solo superficie e classe dell'errore, mai il messaggio. */
+    private fun logError(context: Context, surface: String, e: Throwable) {
+        runCatching { DiagLog.internal(context, surfaceErrorLine(Instant.now(), surface, e.javaClass.simpleName.ifEmpty { e.javaClass.name })) }
     }
 
     /** Toglie notifica fissa e icone (tutto spento). */
     fun clearAll(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.cancel(LIVE_ID)
-        for (i in 0 until 3) nm.cancel(PIN_ID + i)
+        for (i in 0 until 3) cancelPin(nm, i)
+    }
+
+    private fun cancelPin(nm: NotificationManager, i: Int) {
+        nm.cancel(PIN_ID + i)
+        synchronized(shownPins) { shownPins.remove(i) }
     }
 
     private fun canShow(context: Context): Boolean =
@@ -144,7 +160,7 @@ object LiveSurfaces {
             if (BarraPrefs.pinsOn(context) && canShow(context)) pinPicks(BarraPrefs.pins(context), windows, now) else emptyList()
         // Servizi tolti, o senza dati: la loro icona sparisce.
         for (i in 0 until 3) {
-            if (picks.getOrNull(i)?.second == null) nm.cancel(PIN_ID + i)
+            if (picks.getOrNull(i)?.second == null) cancelPin(nm, i)
         }
         if (picks.none { it.second != null }) return
         // IMPORTANCE_LOW e non MIN: con MIN Android non mostra l'icona nella barra di stato.
@@ -155,14 +171,26 @@ object LiveSurfaces {
                     setShowBadge(false)
                 }
         )
+        // Icone ancora visibili: una scorsa via o scaduta va ripubblicata anche se il contenuto è lo stesso.
+        val active: Set<Int> = runCatching { nm.activeNotifications.filter { it.tag == null }.map { it.id }.toSet() }
+            .getOrDefault(emptySet())
         for ((i, pick) in picks.withIndex()) {
             val w: UsageWindow = pick.second ?: continue
             val name: String = PROVIDER_NAMES[pick.first] ?: pick.first
+            val number: String = pinText(w.utilization)
+            val title = "$name ${pctLabel(w.utilization)}"
+            val text = "${w.label} · ${compactReset(w.resetsAt, now)}"
+            // Sparisce da sola al reset, o se nessun controllo la aggiorna entro due intervalli (dati vecchi).
+            val timeout: Long = pinTimeoutMs(w, now)
+            val shown = PinShown(pinKey(number, title, text), now.toEpochMilli() + timeout)
+            val prev: PinShown? = synchronized(shownPins) { shownPins[i] }
+            if (!pinNeedsRepost(prev, shown.key, shown.deadlineMs, (PIN_ID + i) in active)) continue
             val n = Notification.Builder(context, CH_PINNED)
                 // Icona disegnata al volo con il numero (eccezione voluta all'icona di UsageAI).
-                .setSmallIcon(Icon.createWithBitmap(pinBitmap(context, pinText(w.utilization))))
-                .setContentTitle("$name ${pctLabel(w.utilization)}")
-                .setContentText("${w.label} · ${compactReset(w.resetsAt, now)}")
+                .setSmallIcon(Icon.createWithBitmap(pinBitmap(context, number)))
+                .setContentTitle(title)
+                .setContentText(text)
+                .setTimeoutAfter(timeout)
                 .setOngoing(true)
                 .setOnlyAlertOnce(true)
                 .setShowWhen(false)
@@ -172,6 +200,7 @@ object LiveSurfaces {
                 .setContentIntent(openApp(context, PIN_ID + i))
                 .build()
             nm.notify(PIN_ID + i, n)
+            synchronized(shownPins) { shownPins[i] = shown }
         }
     }
 

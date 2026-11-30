@@ -394,6 +394,8 @@ class MainActivity : Activity() {
             store.quietHours = QuietHours(quietBox.isChecked, quietStart, quietEnd)
             UsageWorker.applySetting(this)
             ResetAlarm.update(this)
+            // mod. 25 e 39: notifiche spente → notifica fissa e icone spariscono subito (riaccese: tornano subito)
+            io.github.lorenzomp7.usageai.LiveSurfaces.afterCheck(this, store.lastWindows, java.time.Instant.now())
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
             loadSettingsIntoFields()
             // mod. 3: la schermata applica subito i giorni di uso; per il widget li riscrive un controllo nuovo

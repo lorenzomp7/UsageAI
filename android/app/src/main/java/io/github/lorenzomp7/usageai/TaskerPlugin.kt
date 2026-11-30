@@ -209,24 +209,34 @@ class TaskerConditionActivity : Activity() {
  * È esportato: rivela solo «sopra o sotto la soglia», e solo con l'integrazione accesa. Mai le credenziali.
  */
 class TaskerQueryReceiver : BroadcastReceiver() {
+    companion object {
+        /** Per tutto il processo: la stessa condizione al massimo una volta al secondo (vedi TaskerQueryLimiter). */
+        private val limiter = TaskerQueryLimiter()
+    }
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != LocaleApi.ACTION_QUERY_CONDITION) return
-        val code: Int = try {
+        // Tasker chiede con un broadcast ordinato: in uno non ordinato la risposta non arriverebbe a nessuno,
+        // quindi niente valutazione (vale «sconosciuta») e niente resultCode, che lì Android rifiuta.
+        if (!isOrderedBroadcast) return
+        resultCode = try {
             answer(context, intent)
         } catch (e: Exception) {
             LocaleApi.RESULT_CONDITION_UNKNOWN
         }
-        if (isOrderedBroadcast) resultCode = code
     }
 
     private fun answer(context: Context, intent: Intent): Int {
         if (!BarraPrefs.taskerOn(context)) return LocaleApi.RESULT_CONDITION_UNKNOWN
         val c: TaskerCondition = LocaleApi.conditionOf(intent.getBundleExtra(LocaleApi.EXTRA_BUNDLE))
             ?: return LocaleApi.RESULT_CONDITION_UNKNOWN
-        return when (conditionSatisfied(c, Store(context).lastWindows, Instant.now())) {
-            true -> LocaleApi.RESULT_CONDITION_SATISFIED
-            false -> LocaleApi.RESULT_CONDITION_UNSATISFIED
-            null -> LocaleApi.RESULT_CONDITION_UNKNOWN
-        }
+        val now: Instant = Instant.now()
+        return limiter.answer(c, now.toEpochMilli()) {
+            when (conditionSatisfied(c, Store(context).lastWindows, now)) {
+                true -> LocaleApi.RESULT_CONDITION_SATISFIED
+                false -> LocaleApi.RESULT_CONDITION_UNSATISFIED
+                null -> LocaleApi.RESULT_CONDITION_UNKNOWN
+            }
+        } ?: LocaleApi.RESULT_CONDITION_UNKNOWN
     }
 }

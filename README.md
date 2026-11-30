@@ -111,12 +111,14 @@ si salvano con «Salva».
   normale con la barra.
 - **Percentuali nella barra di stato**: per 1-3 servizi scelti, una notifica silenziosa per servizio con una piccola
   icona disegnata al volo con la % della sua finestra più critica (es. «72»; da 100 in su «100», «120»), aggiornata
-  a ogni controllo. Il canale «Percentuali nella barra di stato» è a importanza bassa e non minima: con la minima
+  a ogni controllo. Ogni icona sparisce da sola al reset della finestra mostrata o, se nessun controllo la aggiorna
+  entro 30 minuti (due intervalli), perché i dati sono vecchi; ricompare al controllo dopo. Con gli stessi dati non
+  viene ridisegnata. Il canale «Percentuali nella barra di stato» è a importanza bassa e non minima: con la minima
   Android non mostra l'icona nella barra di stato. L'ordine delle icone lo decide Android e, se manca spazio, ne
-  mostra meno.
+  mostra meno. Spegnendo le notifiche dalla schermata principale («Salva») notifica fissa e icone spariscono subito.
 - **Tasker e Automate**: a ogni controllo, per ogni finestra con percentuale, un broadcast con azione
-  `io.github.lorenzomp7.usageai.UPDATE` mandato **solo** ai pacchetti di Tasker (`net.dinglisch.android.taskerm`) e
-  Automate (`com.llamalab.automate`), mai alle altre app e mai con credenziali. Extra, tutti come testo:
+  `io.github.lorenzomp7.usageai.UPDATE` mandato **solo** ai pacchetti di Tasker (`net.dinglisch.android.taskerm` e
+  `net.dinglisch.android.tasker`) e Automate (`com.llamalab.automate`), mai alle altre app e mai con credenziali. Extra, tutti come testo:
 
   | Extra | Esempio |
   |---|---|
@@ -135,7 +137,10 @@ si salvano con «Salva».
   Plugin → UsageAI · servizio oltre X% → Claude, Sessione 5 ore, 80 → task che spegne l'automazione. La condizione è
   vera quando la finestra è alla soglia o oltre, falsa sotto la soglia o dopo il reset, sconosciuta se mancano i dati
   o se l'integrazione è spenta. A ogni controllo UsageAI chiede a Tasker di rivalutarla subito. Chiunque può chiedere
-  la condizione a UsageAI, ma la risposta dice solo «sopra o sotto la soglia» e solo con l'integrazione accesa.
+  la condizione a UsageAI, ma la risposta dice solo «sopra o sotto la soglia» e solo con l'integrazione accesa; arriva
+  solo con un broadcast ordinato (come lo manda Tasker). La stessa condizione si valuta al massimo una volta al
+  secondo (le richieste ripetute ricevono la stessa risposta) e ogni servizio al massimo 8 volte al secondo: oltre,
+  la risposta è «sconosciuta».
 
 ## Scaricare le app
 

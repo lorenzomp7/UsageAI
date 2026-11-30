@@ -420,6 +420,13 @@ def unused_alert(w: Window, now: datetime, settings: Settings, tz=None) -> Alert
                  text=r[:1].upper() + r[1:] + ". Quello che non usi prima del reset va perso.")
 
 
+def _runs_out_before_reset(w: Window, now: datetime, tz=None) -> bool:
+    """Vero se la previsione (propria o del servizio) dice che w finisce prima del reset."""
+    from .forecast import forecast   # qui dentro: forecast.py importa da core
+    f = forecast(w, now, tz)
+    return f is not None and f.runs_out_at is not None
+
+
 def evaluate(windows: list[Window], settings: Settings,
              state: dict[str, WindowState], now: datetime, tz=None
              ) -> tuple[list[Alert], dict[str, WindowState]]:
@@ -437,6 +444,13 @@ def evaluate(windows: list[Window], settings: Settings,
             continue
         old = state.get(w.key)
         new_window = old is None or not _same_window(old.resets_at, w.resets_at)
+        # Calo sospetto nella stessa finestra prima del reset (risposta difettosa, es. 0% per un momento): lo stato
+        # resta quello di prima, senza campione, quota di oggi né avvisi. Così il ritmo e la previsione non si
+        # riarmano (niente secondo «stai andando troppo veloce» al controllo dopo), la quota di oggi non riparte
+        # da 0 e l'ultimo consumo vero resta per riconoscere le letture difettose di seguito (mod. 4 e 5).
+        # L'avviso di reset qui non può scattare: stessa finestra e reset non ancora passato.
+        if not new_window and drop_before_reset(w, old, now):
+            continue
         if new_window:
             ws = WindowState(resets_at=w.resets_at.isoformat() if w.resets_at else None)
         else:
@@ -450,10 +464,6 @@ def evaluate(windows: list[Window], settings: Settings,
         if old is not None:
             if new_window:
                 ws.reset_alerted = old.reset_alerted
-            # Calo sospetto: l'ultimo consumo vero resta, così anche le letture difettose di seguito si riconoscono
-            # (serve all'avviso di reset, mod. 4, e alla quota non usata, mod. 5).
-            elif (settings.reset_alerts_enabled or settings.unused_alerts_enabled) and drop_before_reset(w, old, now):
-                ws.last_util = old.last_util
             if settings.reset_alerts_enabled:
                 ra = reset_alert(w, old, now)
                 if ra is not None:
@@ -529,10 +539,11 @@ def evaluate(windows: list[Window], settings: Settings,
             ws.day_notified = True
 
         # Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
-        # previsione di questo stesso controllo, e mai con un calo sospetto prima del reset (risposta difettosa).
-        # mod. 5: dopo l'unione aggiungere anche forecast(...) == None
+        # previsione di questo stesso controllo, mai con un calo sospetto prima del reset (risposta difettosa) e
+        # mai se al ritmo attuale la finestra finisce prima del reset (previsione propria o del servizio, mod. 1/56).
         faulty_drop = old is not None and drop_before_reset(w, old, now)
-        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified and not faulty_drop:
+        if settings.unused_alerts_enabled and not ws.unused_notified and not ws.forecast_notified and not faulty_drop \
+                and not _runs_out_before_reset(wf, now, tz):
             ua = unused_alert(w, now, settings, tz)
             if ua is not None:
                 alerts.append(ua)

@@ -37,9 +37,6 @@ object Notifier {
         Build.VERSION.SDK_INT < 33 ||
             context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
-    fun alert(context: Context, alert: Alert) =
-        post(context, CH_ALERTS, alert.key.hashCode(), alert.title, alert.text)
-
     fun authExpired(context: Context, serviceName: String, detail: String) =
         post(context, CH_ACCOUNT, ("auth:$serviceName").hashCode(), "UsageAI: accesso a $serviceName scaduto",
             detail.ifBlank { "Apri l'app e rifai l'accesso per continuare a ricevere gli avvisi." })

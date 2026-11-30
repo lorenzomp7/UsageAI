@@ -7,15 +7,14 @@ import webbrowser
 from datetime import datetime, timezone
 
 from . import storage
-from .core import Window, evaluate, format_reset, pace_text, today_text
+from .core import (Window, evaluate, forget_last_util, format_reset, next_reset_check,   # mod. 4 e 57
+                   round_pct, today_text)
 from .critical import most_critical
-from .core import round_pct
 from .forecast import forecast_text
 from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
-from .core import forget_last_util, next_reset_check   # mod. 4 e 57
 from . import quiet   # mod. 38
 from .providers import base as providers_base
 from .registra import Registratore
@@ -192,10 +191,14 @@ class UsageApp:
 
     def forget_provider(self, pid: str) -> None:
         """Credenziale cambiata (forse un altro account): dimentica le finestre mostrate e l'ultimo consumo
-        del servizio, così il calo dal vecchio account non sembra un reset (mod. 4). Il resto dello stato resta."""
+        del servizio, così il calo dal vecchio account non sembra un reset (mod. 4). Il resto dello stato resta.
+        Per Claude dimentica anche i dati del sessionKey vecchio (mod. 9), sotto lo stesso lock di apply_live:
+        un record della barra che arriva subito dopo non rimette le finestre del vecchio account."""
         with self._check_lock:
             self.state = forget_last_util(self.state, pid)
             self.windows.pop(pid, None)
+            if pid == "claude":
+                statusline.forget_session(self)
             storage.save_state(self.state, self.caches)
 
     def deliver(self, alerts: list, now: datetime) -> None:
@@ -342,8 +345,6 @@ class UsageApp:
                     storage.set_autostart(autostart)
                 except OSError:
                     log.exception("avvio automatico non impostato")
-                if "claude" in credentials:   # mod. 9: i dati del sessionKey vecchio non valgono più
-                    statusline.forget_session(self)
                 self.refresh_tray()   # mod. 31: lo stile dell'icona cambia subito
                 self.refresh_now()
 

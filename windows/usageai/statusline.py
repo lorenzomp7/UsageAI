@@ -15,6 +15,7 @@ senza pystray, PIL o curl_cffi.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import math
@@ -196,12 +197,18 @@ def _same_window(a: datetime | None, b: datetime | None) -> bool:
     return abs(a - b) <= NEW_WINDOW_TOLERANCE
 
 
+def _without_vendor(w: Window) -> Window:
+    """La finestra senza la previsione del servizio (mod. 56): serve quando % o reset vengono dalla barra."""
+    return replace(w, vendor_at_reset=None, vendor_runs_out_at=None, vendor_text=None)
+
+
 def merge(session: list[Window] | None, rec: dict | None, session_time: datetime | None,
           now: datetime) -> list[Window]:
     """Unisce i dati del sessionKey (fonte principale) con l'ultimo record della barra.
 
     - sessionKey riuscito: nella stessa finestra (stesso reset) vale la % più alta, perché dentro una
-      finestra l'uso non scende; se il reset è diverso vince la fonte più recente. Le altre righe restano;
+      finestra l'uso non scende; se il reset è diverso vince la fonte più recente. Le altre righe restano.
+      Quando % o reset vengono dalla barra, la previsione di Claude (mod. 56) si toglie: era per il dato vecchio;
     - sessionKey assente o scaduto: le finestre del record più una riga «Fonte» con la nota.
     """
     if rec is None:
@@ -217,9 +224,14 @@ def merge(session: list[Window] | None, rec: dict | None, session_time: datetime
             if r is None:
                 out.append(w)
             elif _same_window(w.resets_at, r.resets_at):
-                out.append(replace(w, utilization=max(w.utilization, r.utilization)))
+                if r.utilization > w.utilization:
+                    # % della barra: la previsione di Claude (mod. 56) era per la % del sessionKey, non vale più
+                    out.append(_without_vendor(replace(w, utilization=r.utilization)))
+                else:
+                    out.append(w)
             elif rec_newer:
-                out.append(replace(w, utilization=r.utilization, resets_at=r.resets_at))
+                # finestra nuova vista dalla barra: la previsione di Claude era della finestra vecchia
+                out.append(_without_vendor(replace(w, utilization=r.utilization, resets_at=r.resets_at)))
             else:
                 out.append(w)
         if rec_newer:
@@ -692,6 +704,7 @@ SESSION_MAX_AGE_CHECKS = 3     # dopo un errore i dati del sessionKey valgono pe
 
 def forget_session(app) -> None:
     """Dimentica gli ultimi dati del sessionKey (scaduto, cambiato o cancellato)."""
+    app.claude_session_ok = False
     app.claude_session_windows = None
     app.claude_session_time = None
 
@@ -740,13 +753,20 @@ def merge_into_app(app, fresh: list[Window], now: datetime) -> list[Window]:
 
 
 def apply_live(app, now: datetime) -> None:
-    """Record nuovo dalla barra: aggiorna solo quello che si vede (menu, icona), senza notifiche."""
-    if "claude" in app.settings.disabled_providers:
-        return
-    merged = _claude_view(app, now)
-    if merged:
+    """Record nuovo dalla barra: aggiorna solo quello che si vede (menu, icona), senza notifiche.
+
+    Prende lo stesso lock dei controlli: così non si mescola a un controllo in corso né a un cambio di credenziale
+    (che dimentica i dati del sessionKey vecchio sotto lo stesso lock).
+    """
+    lock = getattr(app, "_check_lock", None) or contextlib.nullcontext()
+    with lock:
+        if "claude" in app.settings.disabled_providers:
+            return
+        merged = _claude_view(app, now)
+        if not merged:
+            return
         app.windows["claude"] = merged
-        app.refresh_tray()
+    app.refresh_tray()
 
 
 def watch(app, folder: Path, stop: threading.Event, interval: float = 3.0) -> None:

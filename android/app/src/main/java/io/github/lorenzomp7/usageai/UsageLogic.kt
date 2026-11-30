@@ -264,6 +264,12 @@ fun evaluate(
         if (w.isInfo) continue
         val old = state[w.key]
         val newWindow = old == null || !sameWindow(old.resetsAt, w.resetsAt)
+        // Calo sospetto nella stessa finestra prima del reset (risposta difettosa, es. 0% per un momento): lo stato
+        // resta quello di prima, senza campione, quota di oggi né avvisi. Così il ritmo e la previsione non si
+        // riarmano (niente secondo «stai andando troppo veloce» al controllo dopo), la quota di oggi non riparte
+        // da 0 e l'ultimo consumo vero resta per riconoscere le letture difettose di seguito (mod. 4 e 5).
+        // L'avviso di reset qui non può scattare: stessa finestra e reset non ancora passato.
+        if (old != null && !newWindow && dropBeforeReset(w, old, now)) continue
         var ws = if (newWindow) WindowState(resetsAt = w.resetsAt?.toString()) else old!!
         ws = ws.copy(samples = addSample(ws.samples, now, w.utilization, w.isLong))   // mod. 54
         val wf: UsageWindow = enrichWindow(w, ws, settings.workDays, now, zone)        // mod. 3 e 54
@@ -272,9 +278,6 @@ fun evaluate(
         // Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
         if (old != null) {
             if (newWindow) ws = ws.copy(resetAlerted = old.resetAlerted)
-            // Calo sospetto: l'ultimo consumo vero resta, così anche le letture difettose di seguito si riconoscono
-            // (serve all'avviso di reset, mod. 4, e alla quota non usata, mod. 5).
-            else if ((settings.resetEnabled || settings.unusedEnabled) && dropBeforeReset(w, old, now)) ws = ws.copy(lastUtil = old.lastUtil)
             if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
         }
 
@@ -341,10 +344,12 @@ fun evaluate(
         }
 
         // Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
-        // previsione di questo stesso controllo, e mai con un calo sospetto prima del reset (risposta difettosa).
-        // mod. 5: dopo l'unione aggiungere anche forecast(...) == null
+        // previsione di questo stesso controllo, mai con un calo sospetto prima del reset (risposta difettosa) e
+        // mai se al ritmo attuale la finestra finisce prima del reset (previsione propria o del servizio, mod. 1/56).
         val faultyDrop: Boolean = old != null && dropBeforeReset(w, old, now)
-        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified && !faultyDrop) {
+        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified && !faultyDrop &&
+            forecast(wf, now, zone)?.runsOutAt == null
+        ) {
             unusedAlert(w, now, settings, zone)?.let { alerts += it; ws = ws.copy(unusedNotified = true) }
         }
         newState[w.key] = ws

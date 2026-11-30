@@ -97,7 +97,7 @@ data class WindowState(
     val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
 )
 
-data class Alert(val key: String, val title: String, val text: String)
+data class Alert(val key: String, val title: String, val text: String, val critical: Boolean = false)
 
 // ---------- utilità ----------
 

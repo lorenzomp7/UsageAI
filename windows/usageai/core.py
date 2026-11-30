@@ -97,6 +97,7 @@ class Alert:
     key: str
     title: str
     text: str
+    critical: bool = False   # mod. 38: passa anche nelle ore di silenzio
 
 
 # ---------- numeri e articoli (come Forecast.kt) ----------

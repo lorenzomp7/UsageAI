@@ -272,14 +272,29 @@ def reset_alert(w: Window, old: WindowState, now: datetime) -> Alert | None:
     return Alert(key=w.key + ":reset", title=f"{w.full_label}: di nuovo disponibile", text=text)
 
 
-def next_reset_check(windows: list[Window], now: datetime) -> datetime | None:
+def drop_before_reset(w: Window, old: WindowState, now: datetime) -> bool:
+    """Calo di almeno 30 punti nella stessa finestra, prima dell'ora del reset: è una risposta difettosa
+    (es. 0% per un momento), quindi l'ultimo consumo salvato non va abbassato, o l'avviso vero andrebbe perso."""
+    if old.last_util is None or w.utilization > old.last_util - RESET_ALERT_MIN_DROP:
+        return False
+    old_reset = parse_datetime(old.resets_at)
+    return old_reset is not None and now < old_reset
+
+
+def next_reset_check(windows: list[Window], now: datetime,
+                     state: dict[str, WindowState] | None = None) -> datetime | None:
     """Quando fare il prossimo controllo per l'avviso di reset (mod. 57), o None.
 
-    Conta solo le finestre quasi esaurite (almeno all'80%) con un orario di reset.
+    Conta solo le finestre quasi esaurite (almeno all'80%) con un orario di reset. Con state vale anche
+    l'ultimo consumo salvato (se una risposta difettosa ha mostrato un calo prima del reset).
     """
     best: datetime | None = None
     for w in windows:
-        if w.is_info or w.resets_at is None or w.utilization < RESET_ALERT_MIN_BEFORE:
+        if w.is_info or w.resets_at is None:
+            continue
+        old = (state or {}).get(w.key)
+        util = max(w.utilization, old.last_util if old is not None and old.last_util is not None else 0.0)
+        if util < RESET_ALERT_MIN_BEFORE:
             continue
         at = w.resets_at + RESET_ALARM_DELAY
         if at <= now:
@@ -292,9 +307,11 @@ def next_reset_check(windows: list[Window], now: datetime) -> datetime | None:
     return best
 
 
-def forget_provider(state: dict[str, WindowState], provider: str) -> dict[str, WindowState]:
-    """Stato senza le finestre di provider: si usa quando cambia la credenziale (può essere un altro account)."""
-    return {k: v for k, v in state.items() if not k.startswith(provider + ":")}
+def forget_last_util(state: dict[str, WindowState], provider: str) -> dict[str, WindowState]:
+    """Credenziale cambiata (forse un altro account): dimentica solo l'ultimo consumo delle finestre di provider,
+    così il calo verso il nuovo account non sembra un reset. Soglie già avvisate, ritmo e quota di oggi restano:
+    con lo stesso account non tornano avvisi già dati."""
+    return {k: (replace(v, last_util=None) if k.startswith(provider + ":") else v) for k, v in state.items()}
 
 
 def evaluate(windows: list[Window], settings: Settings,
@@ -324,6 +341,8 @@ def evaluate(windows: list[Window], settings: Settings,
         if old is not None:
             if new_window:
                 ws.reset_alerted = old.reset_alerted
+            elif settings.reset_alerts_enabled and drop_before_reset(w, old, now):
+                ws.last_util = old.last_util
             if settings.reset_alerts_enabled:
                 ra = reset_alert(w, old, now)
                 if ra is not None:

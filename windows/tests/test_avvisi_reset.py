@@ -7,7 +7,8 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from usageai import storage
-from usageai.core import Settings, Window, WindowState, evaluate, forget_provider, next_reset_check, round_half_up
+from usageai.core import (Settings, Window, WindowState, evaluate, forget_last_util, next_reset_check,
+                          round_half_up)
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
 H5 = timedelta(hours=5)
@@ -112,14 +113,47 @@ def test_scenario_a_account_change_before_reset():
     assert alerts == []
 
 
-def test_scenario_a_credential_change_forgets_state():
+def test_scenario_a_credential_change_forgets_last_util():
     _, state = step({}, session(95, NOW + timedelta(hours=1)), NOW)
     state["codex:week"] = WindowState(resets_at=None, last_util=50)
-    state = forget_provider(state, "claude")
-    assert list(state) == ["codex:week"]
+    state = forget_last_util(state, "claude")
+    assert state["claude:five_hour"].last_util is None and state["codex:week"].last_util == 50
     # anche dopo l'ora del vecchio reset il nuovo account non dà un avviso
     alerts, _ = step(state, session(10, NOW + timedelta(hours=6)), NOW + timedelta(hours=1, minutes=5))
     assert alerts == []
+
+
+def test_same_account_login_again_no_repeated_alerts():
+    """Nuovo accesso con lo stesso account: soglie, ritmo e quota di oggi già avvisati non tornano."""
+    s = Settings(reset_alerts_enabled=True)          # tutti gli avvisi accesi (default)
+    ws = [session(95, NOW + timedelta(hours=1)), week(90, NOW + timedelta(days=1))]
+    alerts, state = evaluate(ws, s, {}, NOW, tz=timezone.utc)
+    assert alerts                                      # soglie e ritmo avvisati la prima volta
+    state = forget_last_util(state, "claude")
+    alerts, state = evaluate(ws, s, state, NOW + timedelta(minutes=5), tz=timezone.utc)
+    assert alerts == []
+    assert state["claude:five_hour"].last_util == 95
+
+
+def test_faulty_drop_before_reset_keeps_last_util():
+    """Stessa finestra, prima del reset: un calo di 30 punti (0% difettoso) non abbassa l'ultimo consumo,
+    l'allarme resta e al reset vero l'avviso arriva."""
+    reset = NOW + timedelta(hours=1)
+    _, state = step({}, session(95, reset), NOW)
+    alerts, state = step(state, session(0, reset), NOW + timedelta(minutes=20))
+    assert alerts == []
+    assert state["claude:five_hour"].last_util == 95
+    assert next_reset_check([session(0, reset)], NOW + timedelta(minutes=20), state) == reset + timedelta(minutes=1)
+    assert next_reset_check([session(0, reset)], NOW + timedelta(minutes=20)) is None
+    alerts, _ = step(state, session(0, reset), reset + timedelta(minutes=2))
+    assert [a.key for a in alerts] == ["claude:five_hour:reset"]
+
+
+def test_small_drop_before_reset_updates_last_util():
+    reset = NOW + timedelta(hours=1)
+    _, state = step({}, session(95, reset), NOW)
+    _, state = step(state, session(80, reset), NOW + timedelta(minutes=20))
+    assert state["claude:five_hour"].last_util == 80
 
 
 def test_scenario_g_faulty_zero_then_real_reset():
@@ -257,15 +291,55 @@ def test_loop_wakes_up_after_reset(tmp_path, monkeypatch):
     assert a.next_wait() == 15 * 60
 
 
-def test_credential_change_forgets_provider_state(tmp_path, monkeypatch):
+def test_credential_change_forgets_last_util_only(tmp_path, monkeypatch):
     from usageai import app as app_mod
     monkeypatch.setenv("APPDATA", str(tmp_path))
     a = app_mod.UsageApp(providers=[], http=object(), tray=None)
-    a.state = {"claude:five_hour": WindowState(last_util=95), "codex:week": WindowState(last_util=10)}
+    a.state = {"claude:five_hour": WindowState(notified=[80], last_util=95), "codex:week": WindowState(last_util=10)}
     a.windows["claude"] = [session(95, NOW)]
     a.forget_provider("claude")
-    assert list(a.state) == ["codex:week"] and "claude" not in a.windows
-    assert list(storage.load_state()[0]) == ["codex:week"]
+    assert "claude" not in a.windows
+    assert a.state["claude:five_hour"].notified == [80] and a.state["claude:five_hour"].last_util is None
+    saved = storage.load_state()[0]
+    assert saved["claude:five_hour"].notified == [80] and saved["codex:week"].last_util == 10
+
+
+def test_same_account_login_again_in_app(tmp_path, monkeypatch):
+    """Windows: stessa chiave reincollata → nessun avviso ripetuto al controllo dopo."""
+    from usageai import app as app_mod
+    from usageai.providers import Provider
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(storage, "get_credential", lambda pid: "k")
+
+    class Claude(Provider):
+        id, name = "claude", "Claude"
+
+        def auto_credential(self):
+            return None
+
+        def fetch(self, credential, http, cache):
+            now = datetime.now(timezone.utc)
+            return [session(95, now + timedelta(hours=1)), week(90, now + timedelta(days=1))]
+
+    tray_notes = []
+
+    class Tray:
+        def notify(self, text, title):
+            tray_notes.append(title)
+
+    a = app_mod.UsageApp(providers=[Claude()], http=object(), tray=Tray())
+    a.settings = Settings(reset_alerts_enabled=True)
+    assert a.check_once()
+    a.forget_provider("claude")
+    assert a.check_once() == []
+
+
+def test_check_lock_is_reentrant_for_credential_change(tmp_path, monkeypatch):
+    from usageai import app as app_mod
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    a = app_mod.UsageApp(providers=[], http=object(), tray=None)
+    with a._check_lock:
+        a.forget_provider("claude")       # dentro on_save il lock è già preso: non deve bloccarsi
 
 
 def test_settings_window_keeps_fields_it_does_not_show(monkeypatch):

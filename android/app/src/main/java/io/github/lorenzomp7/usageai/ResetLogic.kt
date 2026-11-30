@@ -59,13 +59,27 @@ fun resetAlert(w: UsageWindow, old: WindowState, now: Instant): Alert? {
 }
 
 /**
- * Quando far partire il prossimo controllo per l'avviso di reset, o null.
- * Contano solo le finestre quasi esaurite (almeno all'80%) con un orario di reset.
+ * Calo di almeno 30 punti nella stessa finestra, prima dell'ora del reset: è una risposta difettosa
+ * (es. 0% per un momento), quindi l'ultimo consumo salvato non va abbassato, o l'avviso vero andrebbe perso.
  */
-fun nextResetAlarmAt(windows: List<UsageWindow>, now: Instant): Instant? {
+fun dropBeforeReset(w: UsageWindow, old: WindowState, now: Instant): Boolean {
+    val before: Double = old.lastUtil ?: return false
+    if (w.utilization > before - RESET_ALERT_MIN_DROP) return false
+    val oldReset: Instant = parseInstant(old.resetsAt) ?: return false
+    return now.isBefore(oldReset)
+}
+
+/**
+ * Quando far partire il prossimo controllo per l'avviso di reset, o null.
+ * Contano solo le finestre quasi esaurite (almeno all'80%) con un orario di reset. Con [state] vale
+ * anche l'ultimo consumo salvato (se una risposta difettosa ha mostrato un calo prima del reset).
+ */
+fun nextResetAlarmAt(windows: List<UsageWindow>, now: Instant, state: Map<String, WindowState> = emptyMap()): Instant? {
     var best: Instant? = null
     for (w in windows) {
-        if (w.isInfo || w.utilization < RESET_ALERT_MIN_BEFORE) continue
+        if (w.isInfo) continue
+        val util: Double = maxOf(w.utilization, state[w.key]?.lastUtil ?: 0.0)
+        if (util < RESET_ALERT_MIN_BEFORE) continue
         val reset: Instant = w.resetsAt ?: continue
         var at: Instant = reset.plus(RESET_ALARM_DELAY)
         if (!at.isAfter(now)) {
@@ -81,6 +95,10 @@ fun nextResetAlarmAt(windows: List<UsageWindow>, now: Instant): Instant? {
 fun shouldScheduleResetAlarm(settings: AlertSettings, notificationsEnabled: Boolean, backgroundEnabled: Boolean): Boolean =
     settings.resetEnabled && notificationsEnabled && backgroundEnabled
 
-/** Stato senza le finestre di [provider]: si usa quando cambia la credenziale (può essere un altro account). */
-fun forgetProvider(state: Map<String, WindowState>, provider: String): Map<String, WindowState> =
-    state.filterKeys { !it.startsWith("$provider:") }
+/**
+ * Credenziale cambiata (forse un altro account): dimentica solo l'ultimo consumo delle finestre di [provider],
+ * così il calo verso il nuovo account non sembra un reset. Soglie già avvisate, ritmo e quota di oggi restano:
+ * con lo stesso account non tornano avvisi già dati.
+ */
+fun forgetLastUtil(state: Map<String, WindowState>, provider: String): Map<String, WindowState> =
+    state.mapValues { (k, v) -> if (k.startsWith("$provider:")) v.copy(lastUtil = null) else v }

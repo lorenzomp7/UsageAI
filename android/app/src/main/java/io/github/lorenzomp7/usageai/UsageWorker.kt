@@ -12,13 +12,24 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /** Un controllo completo di tutti i servizi configurati: scarica, valuta, notifica, aggiorna il widget. */
 object UsageChecker {
+    /** Un controllo alla volta (periodico, «Aggiorna ora», allarme del reset): niente stato perso né avvisi doppi. */
+    private val mutex = Mutex()
+
     suspend fun check(context: Context) {
+        mutex.withLock { checkLocked(context) }
+    }
+
+    private suspend fun checkLocked(context: Context) {
         val store = Store(context)
+        // Credenziali cambiate prima di questo controllo (mod. 4); quelle cambiate durante restano per il prossimo.
+        val changed = store.credentialChanged
         val http = Http(context)
         val now = Instant.now()
         val previous = store.lastWindows
@@ -54,8 +65,10 @@ object UsageChecker {
         }
 
         val activeIds = active.map { it.first.id }.toSet()
-        val (alerts, newState) = evaluate(fresh, store.settings, store.state, now)
+        val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
+        val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState
+        store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         store.lastWindows = (fresh + kept).filter { it.provider in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } }
         store.errors = errors.filterKeys { it in activeIds }

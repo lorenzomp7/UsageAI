@@ -56,7 +56,7 @@ object ResetAlarm {
         val store = Store(context)
         val pi = pendingIntent(context)
         val on = shouldScheduleResetAlarm(store.settings, store.notificationsEnabled, store.backgroundEnabled)
-        val at: Instant? = if (on) nextResetAlarmAt(store.lastWindows, now) else null
+        val at: Instant? = if (on) nextResetAlarmAt(store.lastWindows, now, store.state) else null
         if (at == null) {
             am.cancel(pi)
             return

@@ -107,9 +107,14 @@ class Store(context: Context) {
         errors = errors - provider
         authWarned = authWarned - provider
         lastWindows = lastWindows.filter { it.provider != provider }
-        // Forse è un altro account: senza lo stato vecchio il calo di consumo non sembra un reset (mod. 4).
-        state = forgetProvider(state, provider)
+        // Forse è un altro account: il prossimo controllo dimentica l'ultimo consumo (mod. 4), dentro il suo Mutex.
+        credentialChanged = credentialChanged + provider
     }
+
+    /** Servizi con la credenziale cambiata, in attesa del prossimo controllo (UsageChecker). */
+    var credentialChanged: Set<String>
+        get() = prefs.getStringSet("cred_changed", emptySet())?.toSet() ?: emptySet()
+        set(v) { prefs.edit().putStringSet("cred_changed", v).apply() }
 
     /** Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre. */
     fun updateCredential(provider: String, value: String) {

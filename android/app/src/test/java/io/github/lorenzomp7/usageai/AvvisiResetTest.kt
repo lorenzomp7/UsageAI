@@ -108,14 +108,45 @@ class AvvisiResetTest {
         assertTrue(r2.first.isEmpty())
     }
 
-    @Test fun scenarioACredentialChangeForgetsState() {
+    @Test fun scenarioACredentialChangeForgetsLastUtil() {
         val r = step(emptyMap(), session(95.0, now.plus(h(1))), now)
         val withOther = r.second + ("codex:week" to WindowState(lastUtil = 50.0))
-        val state = forgetProvider(withOther, "claude")
-        assertEquals(setOf("codex:week"), state.keys)
+        val state = forgetLastUtil(withOther, "claude")
+        assertNull(state["claude:five_hour"]?.lastUtil)
+        assertEquals(50.0, state["codex:week"]?.lastUtil)
         // anche dopo l'ora del vecchio reset il nuovo account non dà un avviso
         val r2 = step(state, session(10.0, now.plus(h(6))), now.plus(h(1)).plus(m(5)))
         assertTrue(r2.first.isEmpty())
+    }
+
+    @Test fun sameAccountLoginAgainNoRepeatedAlerts() {
+        // nuovo accesso con lo stesso account: soglie, ritmo e quota di oggi già avvisati non tornano
+        val s = AlertSettings(resetEnabled = true)   // tutti gli avvisi accesi (default)
+        val ws = listOf(session(95.0, now.plus(h(1))), week(90.0, now.plus(Duration.ofDays(1))))
+        val r = evaluate(ws, s, emptyMap(), now, ZoneOffset.UTC)
+        assertTrue(r.first.isNotEmpty())
+        val r2 = evaluate(ws, s, forgetLastUtil(r.second, "claude"), now.plus(m(5)), ZoneOffset.UTC)
+        assertTrue(r2.first.map { it.title }.toString(), r2.first.isEmpty())
+        assertEquals(95.0, r2.second["claude:five_hour"]?.lastUtil)
+    }
+
+    @Test fun faultyDropBeforeResetKeepsLastUtil() {
+        val reset = now.plus(h(1))
+        var r = step(emptyMap(), session(95.0, reset), now)
+        r = step(r.second, session(0.0, reset), now.plus(m(20)))
+        assertTrue(r.first.isEmpty())
+        assertEquals(95.0, r.second["claude:five_hour"]?.lastUtil)
+        assertEquals(reset.plus(m(1)), nextResetAlarmAt(listOf(session(0.0, reset)), now.plus(m(20)), r.second))
+        assertNull(nextResetAlarmAt(listOf(session(0.0, reset)), now.plus(m(20))))
+        r = step(r.second, session(0.0, reset), reset.plus(m(2)))
+        assertEquals(listOf("claude:five_hour:reset"), r.first.map { it.key })
+    }
+
+    @Test fun smallDropBeforeResetUpdatesLastUtil() {
+        val reset = now.plus(h(1))
+        var r = step(emptyMap(), session(95.0, reset), now)
+        r = step(r.second, session(80.0, reset), now.plus(m(20)))
+        assertEquals(80.0, r.second["claude:five_hour"]?.lastUtil)
     }
 
     @Test fun scenarioGFaultyZeroThenRealReset() {

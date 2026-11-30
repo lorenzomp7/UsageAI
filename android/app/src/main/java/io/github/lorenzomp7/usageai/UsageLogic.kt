@@ -230,6 +230,7 @@ fun evaluate(
         // Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
         if (old != null) {
             if (newWindow) ws = ws.copy(resetAlerted = old.resetAlerted)
+            else if (settings.resetEnabled && dropBeforeReset(w, old, now)) ws = ws.copy(lastUtil = old.lastUtil)
             if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
         }
 

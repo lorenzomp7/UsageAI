@@ -29,6 +29,9 @@ RESET_ALERT_MAX_LATE = timedelta(hours=12)
 # azzera il consumo prima di aggiornare l'ora: deve restare l'avviso di reset).
 DROP_ACCEPT_AFTER = timedelta(minutes=60)
 DROP_HOLD_BEFORE_RESET = timedelta(hours=1)
+# Se tra due letture sospette passano più di 30 minuti (PC spento, telefono in Doze) il calo non si può dire
+# continuo: si riparte a contare da capo.
+DROP_MAX_GAP = timedelta(minutes=30)
 # Controllo all'ora del reset (mod. 57): un minuto dopo il reset; se il reset è passato da poco
 # (al massimo 10 minuti) si riprova dopo 2 minuti.
 RESET_ALARM_DELAY = timedelta(minutes=1)
@@ -46,6 +49,8 @@ PROVIDER_NAMES = {
     "mistral": "Mistral",
     "openrouter": "OpenRouter",
     "kimi": "Kimi Code",
+    "zai": "z.ai",
+    "deepseek": "DeepSeek",
 }
 
 
@@ -67,6 +72,8 @@ class Window:
     recent_per_hour: float | None = None   # mod. 54: ritmo recente (punti all'ora), calcolato dall'app
     recent_hours: float | None = None      # mod. 54: ore vere coperte dal ritmo recente (per la frase)
     work_days: int = 7                     # mod. 3: giorni di uso a settimana (solo periodi lunghi)
+    amount: float | None = None            # mod. 14: saldo prepagato (numero), solo righe informative
+    expires_at: datetime | None = None     # mod. 52: scadenza dei crediti, solo righe informative
 
     @property
     def is_info(self) -> bool:
@@ -96,6 +103,8 @@ class Settings:
     forecast_enabled: bool = True        # mod. 1: avviso «finisci prima del reset»
     reset_alerts_enabled: bool = False   # mod. 4: avviso di reset avvenuto (spento di default)
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
+    expiry_alerts_enabled: bool = False   # mod. 52: avviso 3 giorni prima della scadenza dei crediti
+    balance_low: float = 5.0             # mod. 14: sotto questa cifra il saldo è «basso»
     unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
     unused_long_hours: int = 12
     unused_long_pct: int = 40
@@ -126,6 +135,7 @@ class WindowState:
     reset_alerted: str | None = None     # mod. 4: resets_at della finestra il cui reset è già stato avvisato
     unused_notified: bool = False        # mod. 5: avviso di quota non usata già dato in questa finestra
     drop_since: str | None = None        # ISO: da quando dura un calo sospetto prima del reset (None = nessuno)
+    drop_last: str | None = None         # ISO: ultima lettura sospetta del calo (per i buchi oltre DROP_MAX_GAP)
 
 
 @dataclass(frozen=True)
@@ -403,6 +413,15 @@ def forget_last_util(state: dict[str, WindowState], provider: str) -> dict[str, 
     return {k: (replace(v, last_util=None) if k.startswith(provider + ":") else v) for k, v in state.items()}
 
 
+def accept_drop(ws: WindowState, utilization: float) -> WindowState:
+    """Calo vero accettato (dura più di 60 minuti): da qui in poi è come una finestra nuova. Restano avvisate solo
+    le soglie fino al valore attuale; previsione, ritmo e quota non usata si riarmano; i campioni del consumo di
+    prima si buttano (il ritmo recente non deve vedere il salto). Restano quota di oggi e avviso di reset."""
+    return replace(ws, notified=[t for t in ws.notified if t <= utilization], forecast_notified=False,
+                   pace_notified=False, pace_early=False, unused_notified=False, samples=[],
+                   drop_since=None, drop_last=None)
+
+
 def unused_alert(w: Window, now: datetime, settings: Settings, tz=None) -> Alert | None:
     """Avviso di quota non usata prima del reset (mod. 5), uguale a unusedAlert di UnusedLogic.kt.
 
@@ -455,18 +474,25 @@ def evaluate(windows: list[Window], settings: Settings,
         # riarmano (niente secondo «stai andando troppo veloce» al controllo dopo), la quota di oggi non riparte
         # da 0 e l'ultimo consumo vero resta per riconoscere le letture difettose di seguito (mod. 4 e 5).
         # L'avviso di reset qui non può scattare: stessa finestra e reset non ancora passato.
-        # Se il calo dura più di 60 minuti (drop_since) è vero e si accetta, tranne nell'ultima ora prima del reset.
+        # Se il calo dura più di 60 minuti (drop_since) è vero e si accetta, tranne nell'ultima ora prima del reset;
+        # un buco di più di 30 minuti tra due letture sospette (drop_last) fa ripartire il conto.
+        accepted = False
         if not new_window and drop_before_reset(w, old, now):
             since = parse_datetime(old.drop_since)
-            if since is None:
-                new_state[w.key] = replace(old, drop_since=now.isoformat())
+            last = parse_datetime(old.drop_last) or since
+            if since is None or last is None or now - last > DROP_MAX_GAP:
+                new_state[w.key] = replace(old, drop_since=now.isoformat(), drop_last=now.isoformat())
                 continue
             if now - since < DROP_ACCEPT_AFTER or parse_datetime(old.resets_at) - now <= DROP_HOLD_BEFORE_RESET:
+                new_state[w.key] = replace(old, drop_last=now.isoformat())
                 continue
+            accepted = True
         if new_window:
             ws = WindowState(resets_at=w.resets_at.isoformat() if w.resets_at else None)
+        elif accepted:
+            ws = accept_drop(old, w.utilization)   # calo vero: come una finestra nuova
         else:
-            ws = replace(old, notified=list(old.notified), drop_since=None)   # lettura normale o calo accettato
+            ws = replace(old, notified=list(old.notified), drop_since=None, drop_last=None)   # lettura normale
         from .history import add_sample, enrich   # qui dentro: history.py importa da core
         ws.samples = add_sample(ws.samples, now, w.utilization, w.is_long)   # mod. 54
         wf = enrich(w, ws, settings.work_days, now, tz)                       # mod. 3 e 54

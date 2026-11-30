@@ -48,12 +48,12 @@ class UnioneTest {
             val (b, st2) = evaluate(listOf(week(0.0, r)), s, st, t1, utc)
             assertTrue(b.isEmpty())
             // stato invariato; si ricorda solo da quando dura il calo
-            assertEquals("reset $resetOn", before.copy(dropSince = t1.toString()), st2.getValue("claude:seven_day"))
+            assertEquals("reset $resetOn", before.copy(dropSince = t1.toString(), dropLast = t1.toString()), st2.getValue("claude:seven_day"))
             val (c, st3) = evaluate(listOf(week(61.0, r)), s, st2, now.plus(m(30)), utc)
             assertTrue("nessun secondo avviso di ritmo (reset $resetOn): $c", c.isEmpty())
             val ws = st3.getValue("claude:seven_day")
             assertTrue(ws.paceNotified); assertTrue(ws.forecastNotified); assertEquals(61.0, ws.lastUtil!!, 0.0)
-            assertNull(ws.dropSince)
+            assertNull(ws.dropSince); assertNull(ws.dropLast)
         }
     }
 
@@ -91,7 +91,7 @@ class UnioneTest {
         for (t in listOf(t1, now.plus(m(20)))) {
             val (a, next) = evaluate(listOf(week(0.0, r)), s, st, t, utc)
             assertTrue(a.isEmpty())
-            assertEquals(before.copy(dropSince = t1.toString()), next.getValue("claude:seven_day"))
+            assertEquals(before.copy(dropSince = t1.toString(), dropLast = t.toString()), next.getValue("claude:seven_day"))
             st = next
         }
         val (a, st2) = evaluate(listOf(week(60.0, r)), s, st, now.plus(m(25)), utc)
@@ -124,7 +124,7 @@ class UnioneTest {
         val (a, st0) = evaluate(listOf(week(80.0, r)), s, emptyMap(), now, utc)
         assertEquals(listOf("claude:seven_day:pace"), a.map { it.key })
         var st = st0
-        for (n in listOf(10L, 40L, 75L)) {   // 65 minuti di calo vero
+        for (n in listOf(10L, 40L, 70L, 75L)) {   // 65 minuti di calo vero, letture ogni 30 minuti o meno
             val (b, next) = evaluate(listOf(week(20.0, r)), s, st, now.plus(m(n)), utc)
             assertTrue(b.isEmpty()); st = next
         }
@@ -140,7 +140,7 @@ class UnioneTest {
         val r = now.plus(Duration.ofHours(1))   // reset alle 13:00
         val (_, st0) = evaluate(listOf(session(95.0, r)), s, emptyMap(), r.minus(Duration.ofHours(2)), utc)
         var st = st0
-        for (t in listOf(r.minus(m(90)), r.minus(m(40)), r.minus(m(20)))) {   // alle 12:40: 70 minuti di calo
+        for (t in listOf(r.minus(m(90)), r.minus(m(60)), r.minus(m(30)), r.minus(m(20)))) {   // 70 minuti di calo
             val (a, next) = evaluate(listOf(session(2.0, r)), s, st, t, utc)
             assertTrue(a.isEmpty()); assertEquals(95.0, next.getValue("claude:five_hour").lastUtil!!, 0.0)
             st = next
@@ -150,9 +150,90 @@ class UnioneTest {
         assertNull(st2.getValue("claude:five_hour").dropSince)
     }
 
+    @Test fun caloAccettatoRiparteComeUnaFinestraNuova() {
+        // Restano avvisate solo le soglie fino al valore attuale, previsione, ritmo e quota non usata si riarmano,
+        // i campioni vecchi si buttano; quota di oggi e avviso di reset restano. Come test_unione.py.
+        val s = AlertSettings(shortEnabled = false, thresholdsShort = emptyList(), longEnabled = true,
+            thresholdsLong = listOf(10, 50, 75, 90), paceEnabled = false, dailyEnabled = true, forecastEnabled = false,
+            resetEnabled = false, unusedEnabled = false)
+        val r = now.plus(Duration.ofDays(4))
+        val (_, st0) = evaluate(listOf(week(92.0, r)), s, emptyMap(), now, utc)
+        val before = st0.getValue("claude:seven_day").let {
+            it.copy(forecastNotified = true, paceNotified = true, paceEarly = true, unusedNotified = true,
+                resetAlerted = "2026-11-20T12:00:00Z", samples = listOf(Sample(1, 5.0), Sample(2, 6.0)) + it.samples)
+        }
+        assertEquals(listOf(10, 50, 75, 90), before.notified)
+        var st = st0 + ("claude:seven_day" to before)
+        var t = now
+        for (n in listOf(20L, 50L, 80L)) {
+            t = now.plus(m(n))
+            val (a, next) = evaluate(listOf(week(55.0, r)), s, st, t, utc)
+            assertTrue(a.isEmpty()); st = next
+        }
+        val ws = st.getValue("claude:seven_day")
+        assertEquals(listOf(10, 50), ws.notified); assertEquals(55.0, ws.lastUtil!!, 0.0)
+        assertFalse(ws.forecastNotified || ws.paceNotified || ws.paceEarly || ws.unusedNotified)
+        assertEquals(listOf(Sample(t.toEpochMilli(), 55.0)), ws.samples)   // solo la lettura di adesso
+        assertEquals(before.day, ws.day); assertEquals(55.0, ws.dayStart!!, 0.0); assertEquals(before.dayNotified, ws.dayNotified)
+        assertEquals(before.resetAlerted, ws.resetAlerted); assertEquals(before.resetsAt, ws.resetsAt)
+        assertNull(ws.dropSince); assertNull(ws.dropLast)
+        // da 55 di nuovo a 76: la soglia del 75% torna a scattare
+        val (a, _) = evaluate(listOf(week(76.0, r)), s.copy(dailyEnabled = false), st, t.plus(m(15)), utc)
+        assertEquals(listOf("Claude · Settimana: 76% (soglia 75%)"), a.map { it.title })
+    }
+
+    @Test fun caloConUnBucoOltre30MinutiRiparteDaCapo() {
+        val s = only(pace = true)
+        val r = now.plus(Duration.ofDays(4))
+        val (_, st0) = evaluate(listOf(week(80.0, r)), s, emptyMap(), now, utc)
+        val t1 = now.plus(m(5)); val t2 = now.plus(m(35)); val t3 = now.plus(m(66))
+        var st = evaluate(listOf(week(10.0, r)), s, st0, t1, utc).second
+        st = evaluate(listOf(week(10.0, r)), s, st, t2, utc).second   // 30 minuti esatti: il calo continua
+        assertEquals(t1.toString(), st.getValue("claude:seven_day").dropSince)
+        assertEquals(t2.toString(), st.getValue("claude:seven_day").dropLast)
+        st = evaluate(listOf(week(10.0, r)), s, st, t3, utc).second   // 31 minuti di buco: si riparte
+        st.getValue("claude:seven_day").let {
+            assertEquals(t3.toString(), it.dropSince); assertEquals(t3.toString(), it.dropLast); assertEquals(80.0, it.lastUtil!!, 0.0)
+        }
+        st = evaluate(listOf(week(10.0, r)), s, st, t3.plus(m(30)), utc).second
+        assertEquals(80.0, st.getValue("claude:seven_day").lastUtil!!, 0.0)   // 30 minuti dal nuovo inizio: non basta
+        for (n in listOf(55L, 60L)) st = evaluate(listOf(week(10.0, r)), s, st, t3.plus(m(n)), utc).second
+        assertEquals(10.0, st.getValue("claude:seven_day").lastUtil!!, 0.0); assertNull(st.getValue("claude:seven_day").dropSince)
+        // stato salvato da una versione senza dropLast: vale dropSince come ultima lettura
+        val old = st0 + ("claude:seven_day" to st0.getValue("claude:seven_day").copy(dropSince = now.toString()))
+        val st2 = evaluate(listOf(week(10.0, r)), s, old, now.plus(m(45)), utc).second
+        assertEquals(now.plus(m(45)).toString(), st2.getValue("claude:seven_day").dropSince)
+    }
+
+    @Test fun caloLungoAccettatoTraUnaETreOrePrimaDelReset() {
+        for (minutesLeft in listOf(63L, 120L, 180L)) {
+            val s = only(pace = true)
+            val end = now.plus(Duration.ofHours(2))   // ora in cui il calo compie 60 minuti
+            val r = end.plus(m(minutesLeft))
+            var st = evaluate(listOf(session(90.0, r)), s, emptyMap(), end.minus(m(90)), utc).second
+            for (n in listOf(60L, 30L, 1L)) {
+                st = evaluate(listOf(session(20.0, r)), s, st, end.minus(m(n)), utc).second
+                assertEquals("$minutesLeft", 90.0, st.getValue("claude:five_hour").lastUtil!!, 0.0)
+            }
+            st = evaluate(listOf(session(20.0, r)), s, st, end, utc).second
+            assertEquals("$minutesLeft", 20.0, st.getValue("claude:five_hour").lastUtil!!, 0.0)
+            assertNull(st.getValue("claude:five_hour").dropSince)
+        }
+    }
+
+    @Test fun caloNonAccettatoAUnOraEsattaDalReset() {
+        val end = now.plus(Duration.ofHours(2))
+        val r = end.plus(Duration.ofHours(1))
+        var st = evaluate(listOf(session(90.0, r)), only(), emptyMap(), end.minus(m(90)), utc).second
+        for (n in listOf(60L, 30L, 0L)) st = evaluate(listOf(session(20.0, r)), only(), st, end.minus(m(n)), utc).second
+        assertEquals(90.0, st.getValue("claude:five_hour").lastUtil!!, 0.0)
+        assertEquals(end.toString(), st.getValue("claude:five_hour").dropLast)
+    }
+
     @Test fun dropSinceSalvatoNelloStato() {
         val st = mapOf(
-            "claude:seven_day" to WindowState(resetsAt = now.toString(), lastUtil = 60.0, dropSince = now.toString()),
+            "claude:seven_day" to WindowState(resetsAt = now.toString(), lastUtil = 60.0, dropSince = now.toString(),
+                dropLast = now.plus(m(20)).toString()),
             "claude:five_hour" to WindowState(lastUtil = 10.0),
         )
         assertEquals(st, stateFromJson(stateToJson(st)))

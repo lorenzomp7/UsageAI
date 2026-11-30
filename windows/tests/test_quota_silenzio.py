@@ -253,6 +253,26 @@ def test_queued_alerts_remember_their_window_and_are_dropped_when_stale():
     assert [e["key"] for e in quiet.drop_stale(queue, rome(2026, 11, 27, 10, 0))] == ["codex:primary"]
 
 
+def test_expired_credits_alert_is_dropped_from_the_summary():
+    """Mod. 52: l'avviso «crediti in scadenza» messo in coda di notte non entra nel riassunto se i crediti
+    sono già scaduti alla fine del silenzio (usa expires_at della riga)."""
+    tz = _rome()
+    t = rome(2026, 11, 27, 2, 0)
+    exp = rome(2026, 11, 27, 6, 30)
+    row = Window("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, None, None,
+                 note="4,20 $ scadono il 27/11", expires_at=exp)
+    key = f"perplexity:expiring:{int(exp.timestamp())}"
+    _, queue, _ = quiet.route([Alert(key, "Perplexity: crediti in scadenza", ""), Alert("codex:primary", "Codex", "")],
+                              [], t, NIGHT, tz, windows=[row])
+    assert [e["window"] for e in queue] == ["perplexity:expiring", None]
+    assert quiet.parse_datetime(queue[0]["expires_at"]) == exp and queue[0]["resets_at"] is None
+    assert len(quiet.drop_stale(queue, rome(2026, 11, 27, 6, 29))) == 2
+    assert [e["key"] for e in quiet.drop_stale(queue, rome(2026, 11, 27, 6, 30))] == ["codex:primary"]
+    _, _, flushed = quiet.route([], queue, rome(2026, 11, 27, 7, 0), NIGHT, tz)
+    assert quiet.summary(quiet.drop_stale(flushed, rome(2026, 11, 27, 7, 0))) == (
+        "UsageAI: 1 avviso durante le ore di silenzio", "Codex")
+
+
 def test_dst_change_october_2026():
     tz = _rome()
     # 25/10/2026: alle 03:00 di ora legale si torna alle 02:00, quindi le 02:30 ci sono due volte.
@@ -266,13 +286,15 @@ def test_dst_change_october_2026():
 
 def test_queue_file(tmp_path):
     q = [{"key": "claude:seven_day", "title": "Titolo «è»", "text": "testo\nsu due righe", "at": 1_700_000_000.0,
-          "window": "claude:seven_day", "resets_at": "2026-11-27T08:00:00+00:00"}]
+          "window": "claude:seven_day", "resets_at": "2026-11-27T08:00:00+00:00", "expires_at": None},
+         {"key": "perplexity:expiring:1", "title": "Crediti", "text": "", "at": 1.0, "window": "perplexity:expiring",
+          "resets_at": None, "expires_at": "2026-11-29T08:00:00+00:00"}]
     quiet.save_queue(tmp_path, q)
     assert quiet.load_queue(tmp_path) == q
-    # coda salvata prima dei campi window e resets_at: si legge lo stesso
+    # coda salvata prima dei campi window, resets_at ed expires_at: si legge lo stesso
     (tmp_path / quiet.QUEUE_FILE).write_text('[{"key": "k", "title": "T", "text": "", "at": 5}]', encoding="utf-8")
     assert quiet.load_queue(tmp_path) == [{"key": "k", "title": "T", "text": "", "at": 5.0, "window": None,
-                                           "resets_at": None}]
+                                           "resets_at": None, "expires_at": None}]
     assert quiet.load_queue(tmp_path / "manca") == []
     (tmp_path / quiet.QUEUE_FILE).write_text("non json", encoding="utf-8")
     assert quiet.load_queue(tmp_path) == []
@@ -412,7 +434,7 @@ def test_long_summary_is_cut_to_the_windows_limits(tmp_path, monkeypatch):
 def test_queue_is_kept_if_the_summary_does_not_go_out(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     item = {"key": "k", "title": "Soglia", "text": "", "at": datetime.now(timezone.utc).timestamp(),
-            "window": None, "resets_at": None}
+            "window": None, "resets_at": None, "expires_at": None}
     quiet.save_queue(storage.data_dir(), [item])
     h = datetime.now().astimezone().hour
     b, _ = _app(tmp_path, monkeypatch, [], Settings(quiet_enabled=True, quiet_start=(h + 2) % 24, quiet_end=(h + 3) % 24))

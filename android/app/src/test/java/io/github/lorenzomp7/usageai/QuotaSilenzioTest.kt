@@ -245,13 +245,34 @@ class QuotaSilenzioTest {
         assertEquals(2, freshQueued(r.queue, other, at8).size)
     }
 
+    @Test fun expiredCreditsAlertIsDroppedFromTheSummary() {
+        // Mod. 52: l'avviso «crediti in scadenza» messo in coda di notte non entra nel riassunto se i crediti
+        // sono già scaduti alla fine del silenzio (usa expiresAt della riga). Stessi casi di Windows.
+        val t = rome(2026, 11, 27, 2, 0)
+        val exp = rome(2026, 11, 27, 6, 30)
+        val row = UsageWindow("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, null, null,
+            note = "4,20 $ scadono il 27/11", expiresAt = exp)
+        val key = "perplexity:expiring:${exp.epochSecond}"
+        val r = routeAlerts(listOf(Alert(key, "Perplexity: crediti in scadenza", ""), Alert("codex:primary", "Codex", "")),
+            emptyList(), t, night, rome, listOf(row))
+        assertEquals(listOf("perplexity:expiring", null), r.queue.map { it.windowKey })
+        assertEquals(listOf(exp.toString(), null), r.queue.map { it.expiresAt })
+        assertEquals(listOf<String?>(null, null), r.queue.map { it.resetsAt })
+        assertEquals(2, freshQueued(r.queue, emptyMap(), rome(2026, 11, 27, 6, 29)).size)
+        assertEquals(listOf("codex:primary"), freshQueued(r.queue, emptyMap(), rome(2026, 11, 27, 6, 30)).map { it.key })
+        val at7 = rome(2026, 11, 27, 7, 0)
+        val flushed = routeAlerts(emptyList(), r.queue, at7, night, rome).flushed
+        assertEquals("UsageAI: 1 avviso durante le ore di silenzio" to "Codex", quietSummary(freshQueued(flushed, emptyMap(), at7)))
+    }
+
     @Test fun quietQueueJson() {
         val q = listOf(QueuedAlert("claude:seven_day", "Titolo «è»", "testo\nsu due righe", 1_700_000_000_000L))
         assertEquals(q, queueFromJson(queueToJson(q)))
         assertTrue(queueFromJson(null).isEmpty())
         assertTrue(queueFromJson("non json").isEmpty())
         assertTrue(queueFromJson("""[{"key":"x"}]""").isEmpty())
-        val withWindow = listOf(QueuedAlert("claude:seven_day:pace", "T", "", 1L, "claude:seven_day", "2026-11-27T08:00:00Z"))
+        val withWindow = listOf(QueuedAlert("claude:seven_day:pace", "T", "", 1L, "claude:seven_day", "2026-11-27T08:00:00Z"),
+            QueuedAlert("perplexity:expiring:1", "C", "", 1L, "perplexity:expiring", null, "2026-11-29T08:00:00Z"))
         assertEquals(withWindow, queueFromJson(queueToJson(withWindow)))
         // coda salvata prima di questi campi: si legge lo stesso
         assertEquals(listOf(QueuedAlert("k", "T", "", 5L)), queueFromJson("""[{"key":"k","title":"T","text":"","at":5}]"""))

@@ -496,7 +496,45 @@ object KimiService : Service(
     }
 }
 
+object ZaiService : Service(
+    id = "zai",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Chiave API di z.ai",
+    pasteHelp = "Crea una chiave API su z.ai (GLM Coding Plan) e incollala qui. Se il tuo account è sulla piattaforma " +
+        "cinese (open.bigmodel.cn), scrivi «cn:» prima della chiave, per esempio cn:abc123….",
+    usagePage = "https://z.ai",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val (url, key) = Parsers.zaiTarget(credential)
+        val r = http.get(url, mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"))
+        if (r.status == 401 || r.status == 403) throw AuthException("La chiave di z.ai non è valida o è scaduta.")
+        return Parsers.zai(Http.require(r))
+    }
+}
+
+object DeepSeekService : Service(
+    id = "deepseek",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Chiave API di DeepSeek",
+    pasteHelp = "Crea una chiave su platform.deepseek.com → API keys (inizia con «sk-») e incollala qui. " +
+        "UsageAI legge solo il saldo prepagato.",
+    usagePage = "https://platform.deepseek.com",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val r = http.get("https://api.deepseek.com/user/balance", mapOf(
+            "Authorization" to "Bearer ${credential.trim()}",
+            "Accept" to "application/json",
+        ))
+        if (r.status == 401 || r.status == 403) throw AuthException("La chiave di DeepSeek non è valida.")
+        return Parsers.deepseek(Http.require(r))
+    }
+}
+
 val SERVICES: List<Service> = listOf(
     ClaudeService, CodexService, GeminiService, CursorService, CopilotService,
-    PerplexityService, GrokService, MistralService, OpenRouterService, KimiService,
+    PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService, DeepSeekService,
 )

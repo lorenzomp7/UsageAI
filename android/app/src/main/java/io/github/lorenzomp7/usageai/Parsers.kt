@@ -475,7 +475,8 @@ object Parsers {
             val amount = expiring.filter { it.first == exp }.sumOf { it.second }
             val z = Instant.ofEpochSecond(exp.toLong()).atZone(java.time.ZoneId.systemDefault())
             out += UsageWindow("perplexity", "perplexity:expiring", "Crediti in scadenza", 0.0, null, null,
-                note = "${"%.2f".format(java.util.Locale.US, amount / 100).replace('.', ',')} $ scadono il %02d/%02d".format(z.dayOfMonth, z.monthValue))
+                note = "${"%.2f".format(java.util.Locale.US, amount / 100).replace('.', ',')} $ scadono il %02d/%02d".format(z.dayOfMonth, z.monthValue),
+                expiresAt = Instant.ofEpochSecond(exp.toLong()))   // mod. 52: per l'avviso 3 giorni prima
         }
         return out
     }
@@ -733,6 +734,121 @@ object Parsers {
         }
         if (out.none { !it.isInfo }) throw ApiException("Kimi non riporta limiti per questo account (serve un abbonamento Kimi Code).")
         return out
+    }
+
+    // ---------------- z.ai (mod. 13) ----------------
+
+    private const val ZAI_PATH = "/api/monitor/usage/quota/limit"
+    private const val ZAI_MAX_NUMBER = 1_000_000L            // number oltre questo: durata ignota (niente overflow)
+    private const val ZAI_MAX_RESET_MS = 32_503_680_000_000.0   // 3000-01-01T00:00:00Z: oltre, non è un'ora vera
+
+    /** Un numero intero (anche 5.0 o "5"), altrimenti null: unit e number di z.ai valgono solo se interi. */
+    private fun JsonElement?.integer(): Long? = num()?.takeIf { it == Math.floor(it) && Math.abs(it) < 1e18 }?.toLong()
+
+    /** (url completo, chiave). «cn:» davanti alla chiave: piattaforma cinese open.bigmodel.cn, stesso percorso. */
+    fun zaiTarget(credential: String): Pair<String, String> {
+        val c = credential.trim()
+        return if (c.lowercase().startsWith("cn:")) "https://open.bigmodel.cn$ZAI_PATH" to c.substring(3).trim()
+        else "https://api.z.ai$ZAI_PATH" to c
+    }
+
+    /**
+     * z.ai (GLM Coding Plan): data.limits[]. Nomi dei campi e passi dal plugin di CodexBar
+     * (Sources/CodexBarCore/Resources/Plugins/zai.js, MIT), senza codice copiato:
+     * - TOKENS_LIMIT e CREDIT_LIMIT sono le finestre del Coding Plan, TIME_LIMIT gli strumenti MCP;
+     * - con «usage» > 0 la % viene da currentValue/remaining, altrimenti da «percentage»;
+     * - durata = number × unità (1 giorno, 3 ora, 5 minuto, 6 settimana); unità ignota → durata ignota;
+     *   unit e number valgono solo se interi (come CodexBar), number solo da 1 a 1.000.000;
+     *   TIME_LIMIT con unità 5 e number 1 è il segnaposto del mese degli strumenti MCP (30 giorni, come CodexBar);
+     * - nextResetTime in millisecondi, solo prima dell'anno 3000 (oltre: reset ignoto); il reset della finestra
+     *   di 5 ore oltre 5 h e 1 min da [now] si scarta.
+     * L'indirizzo non è documentato da z.ai: è quello che usa CodexBar.
+     */
+    fun zai(json: String, now: Instant = Instant.now()): List<UsageWindow> {
+        val root = parseJson(json).obj() ?: throw ApiException("Risposta di z.ai cambiata.")
+        val noPlan = "z.ai non riporta limiti per questa chiave (serve il GLM Coding Plan)."
+        if ((root["success"] as? JsonPrimitive)?.booleanOrNull == false) {
+            val msg = root["msg"].str()?.trim()?.takeIf { it.isNotEmpty() }
+            throw ApiException(noPlan + (msg?.let { " Messaggio di z.ai: «$it»." } ?: ""))
+        }
+        val limits = root["data"].obj()?.get("limits") as? JsonArray ?: throw ApiException("Risposta di z.ai cambiata.")
+        val minutesPerUnit = mapOf(1L to 1440L, 3L to 60L, 5L to 1L, 6L to 10080L)
+        val five = Duration.ofHours(5)
+        data class Lim(val idx: Int, val mcp: Boolean, val pct: Double, val length: Duration?, val reset: Instant?)
+        val found = limits.mapIndexedNotNull { idx, e ->
+            val o = e.obj() ?: return@mapIndexedNotNull null
+            val type = o["type"].str() ?: return@mapIndexedNotNull null
+            if (type !in setOf("TOKENS_LIMIT", "CREDIT_LIMIT", "TIME_LIMIT")) return@mapIndexedNotNull null
+            val mcp = type == "TIME_LIMIT"
+            val usage = o["usage"].num()
+            val current = o["currentValue"].num()
+            val remaining = o["remaining"].num()
+            var pct: Double? = o["percentage"].num()
+            if (usage != null && usage > 0) {
+                val used = if (remaining != null) maxOf(usage - remaining, current ?: (usage - remaining)) else current
+                if (used != null) pct = used.coerceIn(0.0, usage) / usage * 100
+            }
+            if (pct == null) return@mapIndexedNotNull null
+            val unit = o["unit"].integer()
+            val number = o["number"].integer()
+            val length = when {
+                mcp && unit == 5L && number == 1L -> Duration.ofDays(30)
+                number != null && number in 1..ZAI_MAX_NUMBER && unit != null && unit in minutesPerUnit ->
+                    Duration.ofMinutes(number * minutesPerUnit.getValue(unit))
+                else -> null
+            }
+            var reset = o["nextResetTime"].num()?.takeIf { it > 0 && it <= ZAI_MAX_RESET_MS }
+                ?.let { Instant.ofEpochMilli(it.toLong()) }
+            if (!mcp && length == five && reset != null && reset.isAfter(now.plus(five).plusSeconds(60))) reset = null
+            Lim(idx, mcp, pct.coerceIn(0.0, 100.0), length, reset)
+        }
+        val out = mutableListOf<UsageWindow>()
+        for (l in found.filter { !it.mcp }.sortedWith(compareBy(nullsLast()) { it.length })) {
+            var key = if (l.length != null) "zai:${l.length.seconds}s" else "zai:limit:${l.idx}"
+            if (out.any { it.key == key }) key = "$key:${l.idx}"
+            out += UsageWindow("zai", key, l.length?.let { windowLabel(it) } ?: "Limite ${l.idx + 1}", l.pct, l.reset, l.length)
+        }
+        found.lastOrNull { it.mcp }?.let { l ->
+            out += UsageWindow("zai", "zai:mcp", "Strumenti MCP" + (l.length?.let { " · ${windowLabel(it)}" } ?: ""),
+                l.pct, l.reset, l.length)
+        }
+        if (out.isEmpty()) throw ApiException(noPlan)
+        return out
+    }
+
+    // ---------------- DeepSeek (mod. 14) ----------------
+
+    /**
+     * api.deepseek.com/user/balance (API ufficiale, documentazione «Get User Balance»): is_available e
+     * balance_infos[] con currency (CNY o USD), total_balance, granted_balance, topped_up_balance (stringhe).
+     * Come CodexBar: con più valute si sceglie USD; ricaricato e omaggio restano separati; con
+     * is_available = false e saldo maggiore di zero il saldo «non è utilizzabile per le API».
+     * Una sola riga informativa «Saldo», con il numero in [UsageWindow.amount] per la soglia del saldo basso.
+     */
+    fun deepseek(json: String): List<UsageWindow> {
+        val root = parseJson(json).obj() ?: throw ApiException("Risposta di DeepSeek cambiata.")
+        val infos = root["balance_infos"] as? JsonArray ?: throw ApiException("Risposta di DeepSeek cambiata.")
+        data class Bal(val currency: String, val total: Double, val topped: Double?, val granted: Double?)
+        val balances = infos.mapNotNull { e ->
+            val o = e.obj() ?: return@mapNotNull null
+            val currency = o["currency"].str()?.trim()?.uppercase()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val topped = o["topped_up_balance"].num()
+            val granted = o["granted_balance"].num()
+            val total = o["total_balance"].num()
+                ?: if (topped != null || granted != null) (topped ?: 0.0) + (granted ?: 0.0) else return@mapNotNull null
+            Bal(currency, total, topped, granted)
+        }
+        if (balances.isEmpty()) throw ApiException("DeepSeek non riporta un saldo per questa chiave.")
+        val b = balances.firstOrNull { it.currency == "USD" } ?: balances.first()
+        val note = if (b.total <= 0.0) "${moneyText(b.total, b.currency)}: ricarica il credito" else buildString {
+            append(moneyText(b.total, b.currency))
+            if (b.granted != null && b.granted > 0.0) {
+                val topped = b.topped ?: (b.total - b.granted)
+                append(" (ricaricati ${moneyText(topped, b.currency)} · omaggio ${moneyText(b.granted, b.currency)})")
+            }
+            if ((root["is_available"] as? JsonPrimitive)?.booleanOrNull == false) append(" · non utilizzabile per le API")
+        }
+        return listOf(UsageWindow("deepseek", "deepseek:balance", "Saldo", 0.0, null, null, note = note, amount = b.total))
     }
 
     // ---------------- Accesso con codice (Codex, Grok) ----------------

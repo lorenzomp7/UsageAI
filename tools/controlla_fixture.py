@@ -2,10 +2,16 @@
 
 Uso: python tools/controlla_fixture.py      (esce con 1 se trova qualcosa)
 
+Nei .json controlla anche il contenuto decodificato dei campi in base64 («base64», «richiesta_base64» e ogni
+altro campo che finisce in «base64», mod. 53): un segreto dentro un corpo binario non si vede nel testo del file.
+
 Gira anche nei test di Windows (windows/tests/test_fixtures.py), quindi in GitHub Actions.
 """
 from __future__ import annotations
 
+import base64
+import binascii
+import json
 import re
 import sys
 from pathlib import Path
@@ -27,17 +33,49 @@ CONTROLLI: list[tuple[str, re.Pattern]] = [
 ESTENSIONI = {".json", ".txt", ".har", ".html"}
 
 
+def campi_base64(dati, percorso: str = "") -> list[tuple[str, str]]:
+    """(percorso del campo, testo decodificato) di ogni campo stringa il cui nome finisce in «base64».
+    Il testo è UTF-8 con i byte non validi sostituiti: le parti leggibili di un corpo binario restano."""
+    out: list[tuple[str, str]] = []
+    if isinstance(dati, dict):
+        for k, v in dati.items():
+            p = f"{percorso}.{k}" if percorso else str(k)
+            if isinstance(v, str) and str(k).lower().endswith("base64"):
+                try:
+                    grezzo = base64.b64decode(v.strip(), validate=False)
+                except (binascii.Error, ValueError):
+                    continue
+                out.append((p, grezzo.decode("utf-8", errors="replace")))
+            else:
+                out += campi_base64(v, p)
+    elif isinstance(dati, list):
+        for i, v in enumerate(dati):
+            out += campi_base64(v, f"{percorso}[{i}]")
+    return out
+
+
 def controlla(cartella: Path) -> list[str]:
     problemi = []
     for f in sorted(cartella.rglob("*")):
         if not f.is_file() or f.suffix.lower() not in ESTENSIONI:
             continue
         testo = f.read_text(encoding="utf-8", errors="replace")
+        nome_file = f.relative_to(cartella.parent)
         for nome, rx in CONTROLLI:
             m = rx.search(testo)
             if m:
                 riga = testo.count("\n", 0, m.start()) + 1
-                problemi.append(f"{f.relative_to(cartella.parent)}:{riga}: sembra un {nome}")
+                problemi.append(f"{nome_file}:{riga}: sembra un {nome}")
+        if f.suffix.lower() != ".json":
+            continue
+        try:
+            dati = json.loads(testo)
+        except ValueError:
+            continue
+        for campo, decodificato in campi_base64(dati):
+            for nome, rx in CONTROLLI:
+                if rx.search(decodificato):
+                    problemi.append(f"{nome_file}: campo {campo} (decodificato): sembra un {nome}")
     return problemi
 
 

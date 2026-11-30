@@ -90,6 +90,8 @@ SERVIZI = (
     ("mistral.ai", "mistral"),
     ("openrouter.ai", "openrouter"),
     ("kimi.com", "kimi"), ("moonshot.cn", "kimi"), ("moonshot.ai", "kimi"),
+    ("z.ai", "zai"), ("bigmodel.cn", "zai"),
+    ("deepseek.com", "deepseek"),
 )
 
 

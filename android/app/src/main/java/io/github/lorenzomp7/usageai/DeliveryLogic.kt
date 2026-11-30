@@ -33,9 +33,10 @@ fun isQuiet(now: Instant, q: QuietHours, zone: ZoneId = ZoneId.systemDefault()):
 }
 
 /**
- * Avviso tenuto da parte durante le ore di silenzio; [at] in millisecondi. [windowKey] e [resetsAt] (ISO) sono
- * la finestra dell'avviso e il suo reset quando è entrato in coda: alla fine del silenzio l'avviso si scarta se
- * quel reset è passato o se la finestra è stata silenziata.
+ * Avviso tenuto da parte durante le ore di silenzio; [at] in millisecondi. [windowKey], [resetsAt] ed [expiresAt]
+ * (ISO) sono la finestra dell'avviso, il suo reset e la scadenza dei crediti (mod. 52) quando è entrato in coda:
+ * alla fine del silenzio l'avviso si scarta se quel reset è passato, se i crediti sono già scaduti o se la
+ * finestra è stata silenziata.
  */
 data class QueuedAlert(
     val key: String,
@@ -44,6 +45,7 @@ data class QueuedAlert(
     val at: Long,
     val windowKey: String? = null,
     val resetsAt: String? = null,
+    val expiresAt: String? = null,
 )
 
 /** Da pubblicare subito, coda da salvare e avvisi usciti dalla coda (per il riassunto). */
@@ -71,22 +73,25 @@ fun routeAlerts(
     for (a in alerts) {
         if (a.critical) continue
         val wk: String? = windowKeyOf(a.key, keys)
-        val reset: Instant? = windows.firstOrNull { it.key == wk }?.resetsAt
-        next = next.filter { it.key != a.key } + QueuedAlert(a.key, a.title, a.text, nowMs, wk, reset?.toString())
+        val w: UsageWindow? = windows.firstOrNull { it.key == wk }
+        next = next.filter { it.key != a.key } +
+            QueuedAlert(a.key, a.title, a.text, nowMs, wk, w?.resetsAt?.toString(), w?.expiresAt?.toString())
     }
     return Routed(alerts.filter { it.critical }, next, emptyList())
 }
 
 /**
  * Gli avvisi usciti dalla coda che valgono ancora: si scartano quelli il cui reset è già passato (la finestra
- * è cambiata, l'avviso non è più vero) e quelli di una finestra silenziata con «Silenzia fino al reset».
+ * è cambiata, l'avviso non è più vero), i crediti in scadenza già scaduti (mod. 52) e quelli di una finestra
+ * silenziata con «Silenzia fino al reset».
  */
 fun freshQueued(items: List<QueuedAlert>, muted: Map<String, String>, now: Instant): List<QueuedAlert> =
     items.filter { e ->
         val reset: Instant? = parseInstant(e.resetsAt)
         val passed: Boolean = reset != null && !reset.isAfter(now)
+        val expired: Boolean = parseInstant(e.expiresAt)?.let { !it.isAfter(now) } ?: false
         val silenced: Boolean = e.windowKey != null && (muted[e.windowKey]?.let { sameWindow(it, reset) } ?: false)
-        !passed && !silenced
+        !passed && !expired && !silenced
     }
 
 /** Titolo e testo del riassunto di fine silenzio, o null se la coda era vuota. */
@@ -109,6 +114,7 @@ fun queueToJson(q: List<QueuedAlert>): String = buildJsonArray {
             put("at", e.at)
             put("window", e.windowKey)
             put("resets_at", e.resetsAt)
+            put("expires_at", e.expiresAt)
         })
     }
 }.toString()
@@ -125,6 +131,7 @@ fun queueFromJson(s: String?): List<QueuedAlert> {
             at = (o["at"] as? JsonPrimitive)?.longOrNull ?: return@mapNotNull null,
             windowKey = (o["window"] as? JsonPrimitive)?.contentOrNull,
             resetsAt = (o["resets_at"] as? JsonPrimitive)?.contentOrNull,
+            expiresAt = (o["expires_at"] as? JsonPrimitive)?.contentOrNull,
         )
     }
 }

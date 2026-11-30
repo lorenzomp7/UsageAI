@@ -165,11 +165,12 @@ def test_faulty_zero_does_not_rearm_pace(reset_on):
     alerts, st = evaluate([week(0, r)], s, st, t1, tz=timezone.utc)
     assert alerts == []
     # stato invariato (ritmo, previsione, campioni, ultimo consumo); si ricorda solo da quando dura il calo
-    assert st["claude:seven_day"] == replace(before, drop_since=t1.isoformat())
+    assert st["claude:seven_day"] == replace(before, drop_since=t1.isoformat(), drop_last=t1.isoformat())
     alerts, st = evaluate([week(61, r)], s, st, NOW + timedelta(minutes=30), tz=timezone.utc)
     assert alerts == []
     ws = st["claude:seven_day"]
-    assert ws.pace_notified and ws.forecast_notified and ws.last_util == 61 and ws.drop_since is None
+    assert ws.pace_notified and ws.forecast_notified and ws.last_util == 61
+    assert ws.drop_since is None and ws.drop_last is None
 
 
 def test_faulty_zero_does_not_restart_today_quota():
@@ -205,7 +206,7 @@ def test_faulty_zero_for_15_minutes_keeps_state():
     for t in (t1, t2):
         alerts, st = evaluate([week(0, r)], s, st, t, tz=timezone.utc)
         assert alerts == []
-        assert st["claude:seven_day"] == replace(before, drop_since=t1.isoformat())
+        assert st["claude:seven_day"] == replace(before, drop_since=t1.isoformat(), drop_last=t.isoformat())
     alerts, st = evaluate([week(60, r)], s, st, NOW + timedelta(minutes=25), tz=timezone.utc)
     assert alerts == [] and st["claude:seven_day"].drop_since is None and st["claude:seven_day"].pace_notified
 
@@ -232,7 +233,7 @@ def test_real_drop_rearms_pace_alert():
     r = NOW + timedelta(days=4)                          # 3 giorni passati su 7: ideale circa 43%
     alerts, st = evaluate([week(80, r)], s, {}, NOW, tz=timezone.utc)
     assert [a.key for a in alerts] == ["claude:seven_day:pace"]
-    for m in (10, 40, 75):                               # 65 minuti di calo vero
+    for m in (10, 40, 70, 75):                           # 65 minuti di calo vero, letture ogni 30 minuti o meno
         alerts, st = evaluate([week(20, r)], s, st, NOW + timedelta(minutes=m), tz=timezone.utc)
         assert alerts == []
     assert st["claude:seven_day"].last_util == 20 and not st["claude:seven_day"].pace_notified
@@ -247,7 +248,7 @@ def test_drop_in_last_hour_before_reset_keeps_reset_alert():
     r = NOW + H5 - timedelta(hours=4)                    # reset alle 13:00
     _, st = evaluate([session(95, r)], s, {}, r - timedelta(hours=2), tz=timezone.utc)
     t1 = r - timedelta(minutes=90)
-    for t in (t1, r - timedelta(minutes=40), r - timedelta(minutes=20)):   # alle 12:40: 70 minuti di calo
+    for t in (t1, r - timedelta(minutes=60), r - timedelta(minutes=30), r - timedelta(minutes=20)):   # 70 minuti
         alerts, st = evaluate([session(2, r)], s, st, t, tz=timezone.utc)
         assert alerts == [] and st["claude:five_hour"].last_util == 95
     alerts, st = evaluate([session(3, r)], s, st, r + timedelta(minutes=2), tz=timezone.utc)
@@ -258,11 +259,100 @@ def test_drop_in_last_hour_before_reset_keeps_reset_alert():
 def test_drop_since_survives_save_and_load(tmp_path, monkeypatch):
     from usageai.core import WindowState
     monkeypatch.setenv("APPDATA", str(tmp_path))
-    st = {"claude:seven_day": WindowState(resets_at=NOW.isoformat(), last_util=60.0, drop_since=NOW.isoformat()),
+    t = NOW + timedelta(minutes=20)
+    st = {"claude:seven_day": WindowState(resets_at=NOW.isoformat(), last_util=60.0, drop_since=NOW.isoformat(),
+                                          drop_last=t.isoformat()),
           "claude:five_hour": WindowState(last_util=10.0)}
     storage.save_state(st, {})
     back = storage.load_state()[0]
     assert back["claude:seven_day"].drop_since == NOW.isoformat() and back["claude:five_hour"].drop_since is None
+    assert back["claude:seven_day"].drop_last == t.isoformat() and back["claude:five_hour"].drop_last is None
+
+
+def test_accepted_drop_starts_like_a_new_window():
+    """Calo vero accettato: restano avvisate solo le soglie fino al valore attuale, previsione, ritmo e quota non
+    usata si riarmano, i campioni vecchi si buttano; quota di oggi e avviso di reset restano."""
+    s = only(long_enabled=True, thresholds_long=[10, 50, 75, 90], daily_enabled=True)
+    r = NOW + timedelta(days=4)
+    _, st = evaluate([week(92, r)], s, {}, NOW, tz=timezone.utc)
+    st["claude:seven_day"] = replace(st["claude:seven_day"], forecast_notified=True, pace_notified=True,
+                                     pace_early=True, unused_notified=True, reset_alerted="2026-11-20T12:00:00+00:00",
+                                     samples=[[1, 5.0], [2, 6.0]] + st["claude:seven_day"].samples)
+    before = st["claude:seven_day"]
+    assert before.notified == [10, 50, 75, 90]
+    t = NOW
+    for m in (20, 50, 80):
+        t = NOW + timedelta(minutes=m)
+        alerts, st = evaluate([week(55, r)], s, st, t, tz=timezone.utc)
+        assert alerts == []
+    ws = st["claude:seven_day"]
+    assert ws.notified == [10, 50] and ws.last_util == 55
+    assert not (ws.forecast_notified or ws.pace_notified or ws.pace_early or ws.unused_notified)
+    assert ws.samples == [[int(t.timestamp() * 1000), 55.0]]   # solo la lettura di adesso
+    assert ws.day == before.day and ws.day_start == 55 and ws.day_notified == before.day_notified
+    assert ws.reset_alerted == before.reset_alerted and ws.resets_at == before.resets_at
+    assert ws.drop_since is None and ws.drop_last is None
+    # da 55 di nuovo a 76: la soglia del 75% torna a scattare
+    alerts, _ = evaluate([week(76, r)], replace(s, daily_enabled=False), st, t + timedelta(minutes=15), tz=timezone.utc)
+    assert [a.title for a in alerts] == ["Claude · Settimana: 76% (soglia 75%)"]
+
+
+def test_drop_with_a_gap_over_30_minutes_starts_counting_again():
+    """Tra due letture sospette più di 30 minuti (PC spento): drop_since riparte da capo, il calo non si accetta."""
+    s = only(pace_enabled=True)
+    r = NOW + timedelta(days=4)
+    _, st = evaluate([week(80, r)], s, {}, NOW, tz=timezone.utc)
+    t1, t2, t3 = NOW + timedelta(minutes=5), NOW + timedelta(minutes=35), NOW + timedelta(minutes=66)
+    _, st = evaluate([week(10, r)], s, st, t1, tz=timezone.utc)
+    _, st = evaluate([week(10, r)], s, st, t2, tz=timezone.utc)   # 30 minuti esatti: il calo continua
+    assert st["claude:seven_day"].drop_since == t1.isoformat() and st["claude:seven_day"].drop_last == t2.isoformat()
+    _, st = evaluate([week(10, r)], s, st, t3, tz=timezone.utc)   # 31 minuti di buco: si riparte
+    ws = st["claude:seven_day"]
+    assert ws.drop_since == t3.isoformat() and ws.drop_last == t3.isoformat() and ws.last_util == 80
+    _, st = evaluate([week(10, r)], s, st, t3 + timedelta(minutes=30), tz=timezone.utc)
+    assert st["claude:seven_day"].last_util == 80                  # 30 minuti dal nuovo inizio: non basta
+    for m in (55, 60):
+        _, st = evaluate([week(10, r)], s, st, t3 + timedelta(minutes=m), tz=timezone.utc)
+    assert st["claude:seven_day"].last_util == 10 and st["claude:seven_day"].drop_since is None
+    # stato salvato da una versione senza drop_last: vale drop_since come ultima lettura
+    _, st = evaluate([week(80, r)], s, {}, NOW, tz=timezone.utc)
+    st["claude:seven_day"] = replace(st["claude:seven_day"], drop_since=NOW.isoformat())
+    _, st = evaluate([week(10, r)], s, st, NOW + timedelta(minutes=45), tz=timezone.utc)
+    assert st["claude:seven_day"].drop_since == (NOW + timedelta(minutes=45)).isoformat()
+
+
+@pytest.mark.parametrize("hours_left", [1.05, 2, 3])   # 63, 120 e 180 minuti
+def test_long_drop_accepted_between_one_and_three_hours_before_reset(hours_left):
+    """Fuori dall'ultima ora prima del reset il calo che dura 60 minuti si accetta anche a poche ore dal reset."""
+    s = only(pace_enabled=True)
+    end = NOW + timedelta(hours=2)                       # ora in cui il calo compie 60 minuti
+    r = end + timedelta(hours=hours_left)
+    _, st = evaluate([session(90, r)], s, {}, end - timedelta(minutes=90), tz=timezone.utc)
+    for m in (60, 30, 1):
+        _, st = evaluate([session(20, r)], s, st, end - timedelta(minutes=m), tz=timezone.utc)
+        assert st["claude:five_hour"].last_util == 90
+    _, st = evaluate([session(20, r)], s, st, end, tz=timezone.utc)
+    assert st["claude:five_hour"].last_util == 20 and st["claude:five_hour"].drop_since is None
+
+
+def test_long_drop_not_accepted_with_exactly_one_hour_left():
+    s = only()
+    end = NOW + timedelta(hours=2)
+    r = end + timedelta(hours=1)
+    _, st = evaluate([session(90, r)], s, {}, end - timedelta(minutes=90), tz=timezone.utc)
+    for m in (60, 30, 0):
+        _, st = evaluate([session(20, r)], s, st, end - timedelta(minutes=m), tz=timezone.utc)
+    assert st["claude:five_hour"].last_util == 90 and st["claude:five_hour"].drop_last == end.isoformat()
+
+
+def test_apply_live_without_now_uses_the_current_time(app_env):
+    """watch chiama apply_live(app) senza ora: si legge adesso, dentro il lock, e il record vale."""
+    a = make_app(app_env, {"claude": []})
+    now = datetime.now(timezone.utc)
+    statusline.append_record(storage.data_dir(), rec(now, five=(33, now + H5), seven=(12, now + timedelta(days=3))))
+    statusline.apply_live(a)
+    assert sorted(w.utilization for w in a.windows["claude"] if not w.is_info) == [12, 33]
+    assert a.refreshed == 1
 
 
 # ---------- 4. quota non usata solo se la finestra non finisce prima del reset (mod. 5 + mod. 1) ----------

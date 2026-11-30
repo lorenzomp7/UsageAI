@@ -66,6 +66,11 @@ def load_settings() -> Settings:
     wd = raw.get("work_days")   # mod. 3
     if isinstance(wd, int) and not isinstance(wd, bool) and 4 <= wd <= 7:
         s.work_days = wd
+    bl = raw.get("balance_low")   # mod. 14: numero finito da 0 a 10000 (anche intero), niente booleani
+    if isinstance(bl, (int, float)) and not isinstance(bl, bool) and math.isfinite(bl) and 0 <= bl <= 10000:
+        s.balance_low = float(bl)
+    if isinstance(raw.get("expiry_alerts_enabled"), bool):   # mod. 52
+        s.expiry_alerts_enabled = raw["expiry_alerts_enabled"]
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
@@ -128,6 +133,7 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
             unused_notified=v.get("unused_notified") is True,
             drop_since=v.get("drop_since") if isinstance(v.get("drop_since"), str) else None,
+            drop_last=v.get("drop_last") if isinstance(v.get("drop_last"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}
     if raw.get("org_id") and "claude" not in caches:

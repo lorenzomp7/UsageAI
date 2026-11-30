@@ -4,6 +4,7 @@ Ogni avviso e ogni servizio ha il suo interruttore.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import replace
 
 import tkinter as tk
@@ -150,6 +151,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                       "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
+    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity)", settings.expiry_alerts_enabled)   # mod. 52
+    balance_low = entry("Saldo prepagato basso sotto (DeepSeek)", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
     # Quota non usata prima del reset (mod. 5) e ore di silenzio (mod. 38)
@@ -238,6 +241,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 work_days=wd_values[wd_labels.index(work_days_var.get())] if work_days_var.get() in wd_labels else 7,
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
+                expiry_alerts_enabled=expiry_var.get(),   # mod. 52
+                balance_low=_decimal(balance_low.get()),   # mod. 14
                 reset_alerts_enabled=reset_var.get(),
                 unused_alerts_enabled=unused_var.get(),
                 unused_long_hours=int(unused_long_h.get()),
@@ -264,6 +269,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 raise ValueError("Minuti prima del reset: da 5 a 240")
             if not (0 <= new.quiet_start <= 23 and 0 <= new.quiet_end <= 23 and new.quiet_start != new.quiet_end):
                 raise ValueError("Ore di silenzio: ore da 0 a 23, inizio diverso dalla fine")
+            if not (math.isfinite(new.balance_low) and 0 <= new.balance_low <= 10000):   # mod. 14
+                raise ValueError("Saldo basso: un numero da 0 a 10000")
         except ValueError as e:
             msg = str(e) if "invalid literal" not in str(e) else "Usa solo numeri interi."
             messagebox.showerror("Valore non valido", msg, parent=root)
@@ -287,3 +294,11 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     if not any(configured.values()) and not any(auto.values()):
         nb.select(1)
     root.mainloop()
+
+
+def _decimal(text: str) -> float:
+    """Numero scritto con la virgola o con il punto (mod. 14); NaN se non è un numero, così la convalida lo rifiuta."""
+    try:
+        return float(text.strip().replace(",", "."))
+    except ValueError:
+        return math.nan

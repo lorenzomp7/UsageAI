@@ -255,6 +255,7 @@ class UsageApp:
                     log.exception("avvio automatico non impostato")
                 if "claude" in credentials:   # mod. 9: i dati del sessionKey vecchio non valgono più
                     statusline.forget_session(self)
+                self.refresh_tray()   # mod. 31: lo stile dell'icona cambia subito
                 self.refresh_now()
 
             configured = {p.id: storage.get_credential(p.id) is not None for p in self.providers}
@@ -281,6 +282,8 @@ class UsageApp:
 
     # ---------- registro diagnostico (mod. 41) ----------
 
+    diag = None   # diag.Registro, impostato da run()
+
     def open_diag(self, *_):
         path = storage.data_dir() / "diagnosi.log"
         try:
@@ -292,6 +295,11 @@ class UsageApp:
             os.startfile(str(path))   # solo Windows: si apre nell'editor di testo predefinito
         except (AttributeError, OSError):
             webbrowser.open(path.as_uri())
+
+    def clear_diag(self, *_):
+        if self.diag is not None:
+            self.diag.clear()
+            self.notify("UsageAI", "Registro cancellato")
 
 
 def run():
@@ -322,9 +330,11 @@ def run():
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
         yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41
+        yield pystray.MenuItem("Cancella il registro", app.clear_diag)
         yield pystray.MenuItem("Esci", app.quit)
 
-    tray = pystray.Icon("UsageAI", render(None), "UsageAI", menu=pystray.Menu(dynamic_items))
+    first = render_bars(None, None) if app.settings.icon_style == "barrette" else render(None)   # mod. 31
+    tray = pystray.Icon("UsageAI", first, "UsageAI", menu=pystray.Menu(dynamic_items))
     app.tray = tray
 
     def setup(icon):

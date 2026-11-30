@@ -1,4 +1,7 @@
 """Mod. 31 (icona a due barrette) e mod. 41 (registro diagnostico senza segreti)."""
+import random
+import string
+import time
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -142,11 +145,43 @@ VETTORI = [
     ("sk-or-v1-abcdef and sk-proj1234567890abcdefghij and xai-ABCDEFGHIJKLMNOPQRSTUVWX",
      "<rimosso> and <rimosso> and <rimosso>"),
     ("key sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end", "key <rimosso> end"),
-    ('{"login":"mario-rossi","analytics_tracking_id":"0123456789abcdef0123456789abcdef","chat_enabled":true}',
-     '{"login":"<id>","analytics_tracking_id":"<id>","chat_enabled":true}'),
+    # Copilot (copilot_internal/user): login, identificativo di tracciamento, organizzazioni
+    ('{"login":"mario-rossi","access_type_sku":"free_limited_copilot",'
+     '"analytics_tracking_id":"0123456789abcdef0123456789abcdef","assigned_date":null,"chat_enabled":true,'
+     '"organization_login_list":["acme-corp","open-source-org"],'
+     '"organization_list":[{"login":"acme-corp","name":"Acme"}],"limited_user_quotas":{"chat":500,"completions":4000}}',
+     '{"login":"<id>","access_type_sku":"free_limited_copilot","analytics_tracking_id":"<id>","assigned_date":null,'
+     '"chat_enabled":true,"organization_login_list":<id>,"organization_list":<id>,'
+     '"limited_user_quotas":{"chat":500,"completions":4000}}'),
+    # ChatGPT (api/auth/session): utente con id, nome, email e immagini; token di accesso
+    ('{"user":{"id":"user-AbCdEf1234567890","name":"Mario Rossi","email":"mario.rossi@gmail.com",'
+     '"image":"https://s.gravatar.com/avatar/abc?s=480","picture":"https://lh3.googleusercontent.com/a/xyz",'
+     '"idp":"google-oauth2","iat":1732960000,"mfa":false},"expires":"2026-12-30T10:00:00.000Z",'
+     '"account":{"id":"3f2504e0-4f89-41d3-9a0c-0305e82c3301","planType":"plus","structure":"personal"},'
+     '"accessToken":"eyJhbGciOiJSUzI1NiJ9.eyJzdWIiOiJ1c2VyIn0.sig123","authProvider":"openai"}',
+     '{"user":{"id":"<id>","name":"<id>","email":"<rimosso>","image":"<id>","picture":"<id>",'
+     '"idp":"google-oauth2","iat":1732960000,"mfa":false},"expires":"2026-12-30T10:00:00.000Z",'
+     '"account":{"id":"<id>","planType":"plus","structure":"personal"},'
+     '"accessToken":"<rimosso>","authProvider":"openai"}'),
+    # Codex, accesso con codice (deviceauth/usercode)
+    ('{"device_auth_id":"deviceauth_0123456789abcdef","user_code":"ABCD-EFGH","interval":"5",'
+     '"expires_at":"2026-11-30T10:30:00Z"}',
+     '{"device_auth_id":"<rimosso>","user_code":"<rimosso>","interval":"5","expires_at":"2026-11-30T10:30:00Z"}'),
+    # valori lista/oggetto di chiavi segrete; JSON dentro una stringa; testo troncato a metà valore
+    ('{"tokens":{"id_token":"x","access_token":"y"},"used":3}', '{"tokens":<rimosso>,"used":3}'),
+    ('"{\\"user\\":{\\"id\\":\\"u-1\\",\\"email\\":\\"a@b.co\\"}}"',
+     '"{\\"user\\":{\\"id\\":\\"<id>\\",\\"email\\":\\"<rimosso>\\"}}"'),
+    ('{"access_token":"abc', '{"access_token":"<rimosso>"'),
+    ("key AIzaSyA1234567890abcdefghijklmnopqrstuv end", "key <rimosso> end"),
+    ("cf_clearance=Abc.123-xyz; __cf_bm=x", "cf_clearance=<rimosso>; __cf_bm=x"),
+    ('{"cf_clearance":"abc"}', '{"cf_clearance":"<rimosso>"}'),
     ('{"headers":{"x-api-key":"abc123","Cookie":"sessionKey=x"}}',
      '{"headers":{"x-api-key":"<rimosso>","Cookie":"<rimosso>"}}'),
     ("set-cookie: __Host-session=abc; Path=/\nok", "set-cookie: <rimosso>\nok"),
+    # Unicode: stesse regole ASCII in Python e Kotlin (lettere accentate e emoji non sono «parola»)
+    ("città 😀 Bearer abc123 ünï mario.rossi@gmail.com", "città 😀 Bearer <rimosso> ünï utente@example.com"),
+    ("éghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123 fine", "é<rimosso> fine"),
+    ('{"name":"Zoë Müller","città":"Milano"}', '{"name":"<id>","città":"Milano"}'),
 ]
 
 
@@ -187,21 +222,47 @@ def test_riga_con_ora_fissa():
                      '{"error":"invalid sk-ant-sid01-ABCDEFGHIJKLMNOPQRSTUV"}', tz=UTC)
     assert line == ('2026-11-30 10:15:30 · claude · accesso negato · HTTP 401 · claude.ai/api/organizations'
                     ' · {"error":"invalid <rimosso>"}')
-    assert diag.riga(at, "https://claude.ai/x", 200, "{}", tz=_zona("Europe/Rome")).startswith(
-        "2026-11-30 11:15:30 · claude · ok · HTTP 200")
+    # risposte 2xx: niente estratto (contengono i dati dell'account)
+    assert diag.riga(at, "https://claude.ai/x", 200, '{"email":"a@b.co"}', tz=_zona("Europe/Rome")) == (
+        "2026-11-30 11:15:30 · claude · ok · HTTP 200 · claude.ai/x")
+    assert diag.riga(at, "https://claude.ai/x", 204, "x", tz=UTC).endswith("HTTP 204 · claude.ai/x")
     assert diag.riga_rete(at, "https://api.kimi.com/coding/v1/usages?k=1", "ConnectionError", tz=UTC) == (
         "2026-11-30 10:15:30 · kimi · errore di rete · HTTP – · api.kimi.com/coding/v1/usages · ConnectionError")
 
 
+TOKEN = "Zx9" + "aB3_-cD4eF5gH6iJ7kL8mN9oP0qR1sT2uV3wX4yZ"   # 43 caratteri: riconosciuto solo dalla lunghezza
+
+
 def test_estratto_mascherato_prima_del_taglio_senza_a_capo():
     at = datetime(2026, 11, 30, 10, 15, 30, tzinfo=UTC)
-    body = "a" * 290 + " Bearer abcdefghijklmnopqrstuvwxyz0123456789\nriga2"
+    # Il token comincia al carattere 280: tagliato a 300 ne resterebbero 20, troppo pochi per riconoscerlo.
+    body = "a" * 279 + " " + TOKEN + "\nriga2"
     line = diag.riga(at, "https://chatgpt.com/backend-api/wham/usage", 500, body, tz=UTC)
     estratto = line.split("chatgpt.com/backend-api/wham/usage · ", 1)[1]
-    assert len(estratto) <= diag.EXCERPT
-    assert "abcdefghij" not in line and "\n" not in line
+    assert estratto == "a" * 279 + " <rimosso> riga2"
+    assert TOKEN[:10] not in line and "\n" not in line
     assert "errore del servizio · HTTP 500" in line
-    assert len(diag.riga(at, "https://x.ai/", 200, "b" * 1000, tz=UTC).split("x.ai/ · ", 1)[1]) == diag.EXCERPT
+    assert len(diag.riga(at, "https://x.ai/", 500, "b" * 1000, tz=UTC).split("x.ai/ · ", 1)[1]) == diag.EXCERPT
+    # taglio per caratteri Unicode (come in Kotlin, che non spezza le coppie surrogate)
+    assert diag.riga(at, "https://x.ai/", 500, "a" + "😀" * 400, tz=UTC).split("x.ai/ · ", 1)[1] == "a" + "😀" * 299
+
+
+def test_testi_lunghi_veloci_e_senza_segreti_spezzati():
+    at = datetime(2026, 11, 30, 10, 15, 30, tzinfo=UTC)
+    rnd = random.Random(41)
+    b64 = "".join(rnd.choice(string.ascii_letters + string.digits + "-_") for _ in range(100_000))
+    for body in (b64, "x" * 100_000, "a@" * 50_000, '{"name":"' + "y" * 100_000, "é" * 100_000):
+        t0 = time.perf_counter()
+        line = diag.riga(at, "https://claude.ai/api/x", 500, body, tz=UTC)
+        assert time.perf_counter() - t0 < 2, body[:20]
+        assert len(line) < 400
+    line = diag.riga(at, "https://claude.ai/api/x", 500, b64, tz=UTC)
+    assert not any(b64[i:i + 12] in line for i in range(len(b64) - 12))
+    # Segreto a cavallo del prefisso mascherato: ne restano 23 caratteri, troppo pochi per riconoscerlo.
+    # Senza togliere la coda comparirebbero nell'estratto (il resto si riduce a «<rimosso>»).
+    corpo = "Q1" * ((diag.PREFISSO - 24) // 2) + " " + TOKEN
+    line = diag.riga(at, "https://claude.ai/api/x", 500, corpo, tz=UTC)
+    assert TOKEN[:10] not in line and line.endswith("claude.ai/api/x · ")
 
 
 def test_registro_tiene_200_righe_e_si_ricarica(tmp_path):
@@ -212,10 +273,21 @@ def test_registro_tiene_200_righe_e_si_ricarica(tmp_path):
     assert len(reg.lines()) == diag.MAX_LINES
     assert reg.lines()[0] == "riga 51" and reg.lines()[-1] == "riga 250"
     assert diag.Registro(path).lines() == reg.lines()   # file letto all'avvio
-    reg.add("a\nb")
-    assert reg.lines()[-1] == "a b"
+    reg.add("a\nb\u2028c")
+    assert reg.lines()[-1] == "a b\u2028c" and diag.Registro(path).lines()[-1] == "a b\u2028c"
+    assert not (tmp_path / "diagnosi.log.tmp").exists()   # scrittura atomica: .tmp rinominato
     reg.clear()
     assert reg.lines() == [] and diag.Registro(path).lines() == []
+
+
+def test_cancella_il_registro_dal_menu(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    app = app_mod.UsageApp(providers=[], http=object(), tray=FakeTray())
+    app.clear_diag()   # senza registro non fa nulla
+    app.diag = diag.Registro(tmp_path / "diagnosi.log")
+    app.diag.add("riga")
+    app.clear_diag()
+    assert app.diag.lines() == []
 
 
 class _Resp:

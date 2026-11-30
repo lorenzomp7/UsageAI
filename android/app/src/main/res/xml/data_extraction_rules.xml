@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mod. 41: il registro diagnostico non lascia mai il telefono, né con il backup né con il passaggio
+     a un telefono nuovo (Android 12+; allowBackup="false" vale per le versioni precedenti). -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="diag.log" />
+        <exclude domain="file" path="diag.log.tmp" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="diag.log" />
+        <exclude domain="file" path="diag.log.tmp" />
+    </device-transfer>
+</data-extraction-rules>

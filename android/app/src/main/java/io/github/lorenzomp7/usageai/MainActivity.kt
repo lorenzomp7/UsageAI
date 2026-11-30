@@ -170,7 +170,7 @@ class MainActivity : Activity() {
         showUpdateStatus(null)
 
         col.addView(section("Diagnosi"))   // mod. 41
-        col.addView(text("Registro degli ultimi 200 controlli, senza password né cookie: utile per segnalare un problema.",
+        col.addView(text("Registro delle ultime 200 richieste, senza password né cookie: utile per segnalare un problema.",
             12f, dim = 0.6f))
         val diagButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         diagButtons.addView(smallButton("Copia log") { copyDiagLog() })

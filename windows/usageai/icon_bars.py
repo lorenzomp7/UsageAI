@@ -1,4 +1,4 @@
-"""Icona a due barrette (mod. 31): sessione sopra, settimana sotto.
+"""Icona a due barrette (mod. 31): sessione sopra, periodo lungo (settimana o mese) sotto.
 
 Come le «Progress bars stacked» di CodexBar: due barre orizzontali una sopra l'altra; una barra
 senza dati resta al suo posto con la stessa altezza (si vede solo il binario grigio).

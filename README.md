@@ -43,7 +43,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Accesso scaduto | acceso | L'avviso quando una credenziale scade |
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
-| Icona nella barra (solo Windows) | numero | Numero della finestra più critica oppure due barrette, sessione sopra e settimana sotto |
+| Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
 
 Come funzionano:
 
@@ -123,20 +123,25 @@ Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può l
 ## Registro diagnostico
 
 Quando un servizio smette di funzionare («Risposta di … cambiata», «Accesso scaduto»), il registro dice cosa è successo
-nelle ultime 200 richieste, una riga per richiesta (le più vecchie escono):
+nelle ultime 200 richieste, una riga per richiesta (le più vecchie escono; su Android le richieste uguali di seguito,
+come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 `2026-11-30 10:15:30 · claude · accesso negato · HTTP 401 · claude.ai/api/organizations · {"error":"invalid <rimosso>"}`.
 
 - **Contiene**: ora, servizio, esito (ok, accesso negato, troppe richieste, errore del servizio, risposta inattesa,
-  errore di rete), codice HTTP, indirizzo senza parametri e i primi 300 caratteri della risposta.
+  errore di rete), codice HTTP, indirizzo senza parametri e, solo per le risposte di errore, i primi 300 caratteri
+  della risposta. Le risposte riuscite (2xx) non hanno estratto, perché contengono i dati dell'account.
 - **Non contiene**: password, cookie, token, `sessionKey`, chiavi API, intestazioni (`Authorization`, `Cookie`),
-  parametri degli indirizzi, email, nomi e identificativi dell'account. La risposta viene mascherata per intero
-  **prima** di essere tagliata: token e chiavi diventano `<rimosso>`, nomi e identificativi `<id>`, le email
-  `utente@example.com`. Per un errore di rete c'è solo il tipo di errore.
+  parametri degli indirizzi, email, nomi, immagini del profilo e identificativi dell'account. La risposta viene
+  mascherata **prima** di essere tagliata (al massimo i primi 16 KB): token e chiavi diventano `<rimosso>`, nomi e
+  identificativi `<id>`, le email `utente@example.com`. Per un errore di rete c'è solo il tipo di errore. Restano
+  fuori dalla mascheratura solo forme rare (token corti senza un prefisso noto, nomi nel testo libero): prima di
+  mandarlo, dagli comunque un'occhiata.
 - **Android**: schermata principale → «Diagnosi» → «Copia log» copia il registro con la versione dell'app e di Android,
   pronto da incollare in una chat o in una segnalazione; «Cancella» lo svuota. Il file resta nella memoria privata
-  dell'app ed è escluso dal backup.
-- **Windows**: menu dell'icona → «Apri il registro» apre `%APPDATA%\UsageAI\diagnosi.log` nell'editor di testo.
-- Il registro non esce mai dal dispositivo da solo: lo mandi tu, se vuoi. Prima di incollarlo, dagli comunque un'occhiata.
+  dell'app ed è escluso dal backup e dal passaggio a un telefono nuovo.
+- **Windows**: menu dell'icona → «Apri il registro» apre `%APPDATA%\UsageAI\diagnosi.log` nell'editor di testo;
+  «Cancella il registro» lo svuota.
+- Il registro non esce mai dal dispositivo da solo: lo mandi tu, se vuoi.
 
 ## Limiti da conoscere
 

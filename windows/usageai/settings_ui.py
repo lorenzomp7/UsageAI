@@ -130,14 +130,16 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     auto_var = check("Avvia con Windows", autostart)
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
-    # mod. 31: icona con il numero oppure con due barrette (sessione sopra, settimana sotto)
-    icon_styles = {"numero": "Numero (la finestra più critica)",
-                   "barrette": "Due barrette (sessione sopra, settimana sotto)"}
+    # mod. 31: icona con il numero oppure con due barrette (sessione sopra, periodo lungo sotto)
+    icon_styles = {"numero": "Numero: % del periodo lungo più consumato",
+                   "barrette": "Due barrette: sessione sopra, periodo lungo sotto"}
     ttk.Label(alerts, text="Icona nella barra").grid(row=r, column=0, sticky="w", pady=(8, 0))
     icon_var = tk.StringVar(value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
     ttk.Combobox(alerts, textvariable=icon_var, values=list(icon_styles.values()), state="readonly",
-                 width=40).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
+                 width=48).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
+    note("Numero: colore dalla finestra più critica (arancione dal 60%, rosso dall'85%). Barrette: "
+         "periodo lungo = settimana o mese; verde sotto il 50%, arancione dal 50%, rosso dall'80%.")
 
     # ---- una scheda per servizio ----
     cred_vars: dict[str, tk.StringVar] = {}

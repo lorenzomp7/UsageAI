@@ -7,7 +7,8 @@ Uso (dalla cartella della repo):
 
 Tiene solo le risposte dei servizi che interessano a UsageAI (tabella SERVIZI), toglie token,
 cookie, email e identificativi e salva una fixture per risposta. Le risposte gRPC-web di grok.com
-(binarie) vengono salvate come base64 in un file .json con il tipo di contenuto.
+(binarie) vengono salvate come base64 in un file .json con il tipo di contenuto, il corpo della richiesta
+e i soli nomi di intestazioni e cookie (mai i valori); tools/decodifica_grpc.py ne stampa l'albero.
 Dopo, «python tools/controlla_fixture.py» verifica che non sia rimasto nessun segreto.
 Solo libreria standard: gira con il Python che c'è già.
 """
@@ -42,6 +43,40 @@ def corpo(entry: dict) -> tuple[str | None, bytes | None, str]:
     return text, text.encode("utf-8"), mime
 
 
+def richiesta(entry: dict) -> dict:
+    """Per le risposte binarie (mod. 53): corpo della richiesta in base64 e soli NOMI delle intestazioni e dei
+    cookie, mai i valori. Servono a rifare la chiamata (per esempio GetRateLimits di grok.com) nella parte B."""
+    req = entry.get("request") or {}
+    out: dict = {}
+    post = req.get("postData") or {}
+    testo = post.get("text")
+    if isinstance(testo, str) and testo:
+        if post.get("encoding") == "base64":
+            out["richiesta_base64"] = testo
+        else:
+            out["richiesta_base64"] = base64.b64encode(testo.encode("utf-8", "surrogatepass")).decode("ascii")
+    nomi: list[str] = []
+    cookie: list[str] = []
+    for h in req.get("headers") or []:
+        nome = str((h or {}).get("name") or "").strip()
+        if nome and nome.lower() not in (n.lower() for n in nomi):
+            nomi.append(nome)
+        if nome.lower() == "cookie":
+            for parte in str(h.get("value") or "").split(";"):
+                c = parte.split("=", 1)[0].strip()
+                if c and c not in cookie:
+                    cookie.append(c)
+    for c in req.get("cookies") or []:
+        nome = str((c or {}).get("name") or "").strip()
+        if nome and nome not in cookie:
+            cookie.append(nome)
+    if nomi:
+        out["intestazioni_richiesta"] = nomi
+    if cookie:
+        out["cookie_richiesta"] = cookie
+    return out
+
+
 def estrai(har: dict) -> list[tuple[Path, str]]:
     """Elenco (percorso della fixture, contenuto) da scrivere."""
     oggi = date.today().isoformat()
@@ -68,9 +103,13 @@ def estrai(har: dict) -> list[tuple[Path, str]]:
             uscite.append((cartella / f"{base}.txt", pulito))
         elif grezzo is not None:
             # gRPC-web e altri formati binari: base64 dentro un .json, con il tipo di contenuto.
+            # In più (mod. 53) il corpo della richiesta e i soli nomi di intestazioni e cookie.
             uscite.append((cartella / f"{base}.grpc.json", json.dumps({
                 "content_type": mime, "base64": base64.b64encode(grezzo).decode("ascii"),
-                "nota": "Corpo binario registrato: controllare a mano che non contenga email o nomi.",
+                **richiesta(entry),
+                "nota": "Corpi binari registrati (risposta e richiesta): controllare a mano che non contengano "
+                        "email o nomi. Di intestazioni e cookie ci sono solo i nomi. Per leggerli: "
+                        "python tools/decodifica_grpc.py <questo file>.",
             }, indent=2) + "\n"))
     return uscite
 

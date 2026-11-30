@@ -293,3 +293,114 @@ def test_app_notifies_expiring_credits_once(tmp_path, monkeypatch):
     b.settings.expiry_alerts_enabled = True
     b.check_once()
     assert not [t for t, _ in tray2.notes if "scadenza" in t]
+
+
+# ---------------- Grok gRPC-web, parte A (mod. 53) ----------------
+
+def h(s: str) -> bytes:
+    return bytes.fromhex(s.replace(" ", ""))
+
+
+def test_grpc_frame_with_varint_and_string():
+    from usageai import grpcweb
+    ((flag, payload),) = grpcweb.grpc_web_frames(h("00 00000008 08 96 01 12 03 61 62 63"))
+    assert flag == 0
+    fields = grpcweb.pb_decode(payload)
+    assert fields[0] == grpcweb.PbField(1, "varint", 150) and fields[1] == grpcweb.PbField(2, "bytes", b"abc")
+    assert grpcweb.pb_dump(fields) == '1: 150\n2: "abc"'
+
+
+def test_grpc_nested_message_and_fixed_types():
+    from usageai import grpcweb
+    fields = grpcweb.pb_decode(h("1a 02 08 01 21 01 00 00 00 00 00 00 00 2d 07 00 00 00"))
+    assert grpcweb.pb_dump(fields) == "3 {\n  1: 1\n}\n4: fixed64 1\n5: fixed32 7"
+
+
+def test_grpc_trailer_frame():
+    from usageai import grpcweb
+    trailer = b"grpc-status:0\r\ngrpc-message: ok\r\n"
+    ((flag, payload),) = grpcweb.grpc_web_frames(b"\x80" + len(trailer).to_bytes(4, "big") + trailer)
+    assert flag == 0x80 and grpcweb.grpc_trailers(payload) == {"grpc-status": "0", "grpc-message": "ok"}
+
+
+def test_grpc_ten_byte_varint_is_negative_int64():
+    from usageai import grpcweb
+    assert grpcweb.pb_decode(h("08 ff ff ff ff ff ff ff ff ff 01"))[0].value == -1
+    with pytest.raises(ApiError):
+        grpcweb.pb_decode(h("08 ff ff ff ff ff ff ff ff ff ff 01"))   # 11 byte
+
+
+def test_grpc_truncated_and_empty_frames():
+    from usageai import grpcweb
+    with pytest.raises(ApiError, match="Risposta di Grok non leggibile."):
+        grpcweb.grpc_web_frames(h("00 00000008 08 96"))
+    with pytest.raises(ApiError):
+        grpcweb.grpc_web_frames(h("00 0000"))
+    assert grpcweb.grpc_web_frames(h("00 00000000")) == [(0, b"")]
+    assert grpcweb.pb_decode(b"") == []
+
+
+@pytest.mark.parametrize("data", ["12 05 61 62", "0b", "00 01", "09 01 02"])
+def test_pb_decode_rejects_bad_input(data):
+    from usageai import grpcweb
+    with pytest.raises(ApiError):
+        grpcweb.pb_decode(h(data))
+
+
+def test_pb_dump_stops_at_depth_eight():
+    from usageai import grpcweb
+    msg = h("08 01")
+    for _ in range(10):
+        msg = bytes([0x0A, len(msg)]) + msg
+    dump = grpcweb.pb_dump(grpcweb.pb_decode(msg))
+    assert [line for line in dump.splitlines() if "bytes" in line][-1].startswith("  " * 7 + "1: bytes 0a")
+    assert sum(1 for line in dump.splitlines() if line.rstrip().endswith("{")) == 7
+
+
+def _grpc_har():
+    import base64
+    body = h("00 00000008 08 96 01 12 03 61 62 63") + b"\x80" + h("0000000f") + b"grpc-status:0\r\n"
+    return {"log": {"entries": [{
+        "request": {
+            "url": "https://grok.com/grok_api.RateLimits/GetRateLimits",
+            "headers": [{"name": "Content-Type", "value": "application/grpc-web+proto"},
+                        {"name": "Cookie", "value": "sso=SEGRETO-DI-PROVA-123456; sso-rw=ALTRO-SEGRETO-7890"},
+                        {"name": "x-xai-request-id", "value": "0f3a8c1e-1111-4222-8333-944455556666"}],
+            "postData": {"mimeType": "application/grpc-web+proto", "encoding": "base64",
+                         "text": base64.b64encode(h("00 00000002 08 01")).decode()}},
+        "response": {"status": 200, "content": {"mimeType": "application/grpc-web+proto", "encoding": "base64",
+                                                 "text": base64.b64encode(body).decode()}}}]}}
+
+
+def test_sanitizer_keeps_request_body_and_only_header_names():
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import sanifica_registrazione
+    ((path, text),) = sanifica_registrazione.estrai(_grpc_har())
+    data = json.loads(text)
+    assert path.name.endswith("GetRateLimits.grpc.json")
+    assert data["intestazioni_richiesta"] == ["Content-Type", "Cookie", "x-xai-request-id"]
+    assert data["cookie_richiesta"] == ["sso", "sso-rw"]
+    assert "SEGRETO" not in text and "0f3a8c1e" not in text and "application/grpc-web+proto" in text
+    import base64
+    assert base64.b64decode(data["richiesta_base64"]) == h("00 00000002 08 01")
+
+
+def test_decodifica_grpc_prints_tree(tmp_path, capsys):
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import decodifica_grpc
+    import sanifica_registrazione
+    ((_, text),) = sanifica_registrazione.estrai(_grpc_har())
+    f = tmp_path / "x.grpc.json"
+    f.write_text(text, encoding="utf-8")
+    assert decodifica_grpc.main([str(f)]) == 0
+    out = capsys.readouterr().out
+    assert "Frame 1 (flag 0x00, 8 byte):\n  1: 150\n  2: \"abc\"" in out
+    assert "Trailer 2: grpc-status=0" in out
+    assert "Richiesta (7 byte)" in out and "  1: 1" in out
+    assert "Intestazioni della richiesta (solo nomi): Content-Type, Cookie, x-xai-request-id" in out
+    assert "Cookie della richiesta (solo nomi): sso, sso-rw" in out and "SEGRETO" not in out
+    bad = tmp_path / "rotto.grpc.json"
+    bad.write_text("{}", encoding="utf-8")
+    assert decodifica_grpc.main([str(bad)]) == 1

@@ -52,10 +52,21 @@ Lo script:
 - toglie token, cookie, email, telefoni e chiavi; sostituisce gli identificativi (uuid, id di account,
   organizzazione) con segnaposto stabili, così i riferimenti tra risposte restano coerenti;
 - lascia numeri, date e nomi dei campi, che sono i dati che servono ai test;
-- salva le risposte binarie di grok.com (gRPC-web) come base64 in un `.grpc.json`;
+- salva le risposte binarie di grok.com (gRPC-web) come base64 in un `.grpc.json`, insieme al corpo della
+  richiesta (anche lui in base64) e ai soli **nomi** delle intestazioni e dei cookie, mai i valori;
 - alla fine esegue `tools/controlla_fixture.py` e avvisa se è rimasto qualcosa di sospetto.
 
 Poi **cancella il file .har**: contiene cookie e token veri.
+
+Per guardare dentro una risposta binaria (mod. 53):
+
+```
+python tools\decodifica_grpc.py fixtures\grok\registrate\2026-12-01-GetRateLimits.grpc.json
+```
+
+Stampa ogni frame come albero di campi protobuf (numero del campo: valore), il trailer (`grpc-status`) e la
+richiesta. I numeri dei campi che portano i limiti di grok.com si leggono da qui: senza una registrazione vera
+UsageAI non legge ancora i limiti dell'app grok.com.
 
 ## 4. Controllo prima del commit
 

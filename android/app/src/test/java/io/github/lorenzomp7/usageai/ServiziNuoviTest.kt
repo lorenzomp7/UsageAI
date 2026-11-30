@@ -229,4 +229,63 @@ class ServiziNuoviTest {
         assertTrue(row.note!!.startsWith("4,20 $ scadono il "))
         assertEquals(1, expiryAlerts(Parsers.perplexity(json, now52), now52, true, emptySet()).first.size)
     }
+
+    // ---------------- Grok gRPC-web, parte A (mod. 53) ----------------
+
+    private fun hex(s: String): ByteArray = s.replace(" ", "").chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+
+    @Test fun grpcFrameWithVarintAndString() {
+        val frames = grpcWebFrames(hex("00 00000008 08 96 01 12 03 61 62 63"))
+        assertEquals(1, frames.size)
+        assertEquals(0, frames[0].first)
+        val fields = pbDecode(frames[0].second)
+        assertEquals(PbField(1, PbValue.Varint(150)), fields[0])
+        assertEquals(2, fields[1].number)
+        assertEquals("abc", String((fields[1].value as PbValue.Bytes).b))
+        assertEquals("1: 150\n2: \"abc\"", pbDump(fields))
+    }
+
+    @Test fun grpcNestedMessageAndFixedTypes() {
+        // campo 3 = messaggio {1: 1}; campo 4 = fixed64 1; campo 5 = fixed32 7
+        val fields = pbDecode(hex("1a 02 08 01 21 01 00 00 00 00 00 00 00 2d 07 00 00 00"))
+        assertEquals("3 {\n  1: 1\n}\n4: fixed64 1\n5: fixed32 7", pbDump(fields))
+    }
+
+    @Test fun grpcTrailerFrame() {
+        val trailer = "grpc-status:0\r\ngrpc-message: ok\r\n".toByteArray()
+        val body = hex("80 0000") + byteArrayOf(0, trailer.size.toByte()) + trailer
+        val (flag, payload) = grpcWebFrames(body).single()
+        assertEquals(0x80, flag)
+        assertEquals(mapOf("grpc-status" to "0", "grpc-message" to "ok"), grpcTrailers(payload))
+    }
+
+    @Test fun grpcTenByteVarintIsNegativeInt64() {
+        assertEquals(PbValue.Varint(-1), pbDecode(hex("08 ff ff ff ff ff ff ff ff ff 01")).single().value)
+        assertThrows<ApiException> { pbDecode(hex("08 ff ff ff ff ff ff ff ff ff ff 01")) }   // 11 byte
+    }
+
+    @Test fun grpcTruncatedAndEmptyFrames() {
+        assertEquals("Risposta di Grok non leggibile.",
+            assertThrows<ApiException> { grpcWebFrames(hex("00 00000008 08 96")) }.message)
+        assertThrows<ApiException> { grpcWebFrames(hex("00 0000")) }
+        val empty = grpcWebFrames(hex("00 00000000"))
+        assertEquals(1, empty.size)
+        assertEquals(0, empty[0].second.size)
+        assertTrue(pbDecode(empty[0].second).isEmpty())
+    }
+
+    @Test fun pbDecodeRejectsBadInput() {
+        assertThrows<ApiException> { pbDecode(hex("12 05 61 62")) }      // lunghezza oltre i byte rimasti
+        assertThrows<ApiException> { pbDecode(hex("0b")) }               // tipo di filo 3 (gruppi)
+        assertThrows<ApiException> { pbDecode(hex("00 01")) }            // campo 0
+        assertThrows<ApiException> { pbDecode(hex("09 01 02")) }         // fixed64 troncato
+    }
+
+    @Test fun pbDumpStopsAtDepthEight() {
+        var msg = hex("08 01")
+        repeat(10) { msg = byteArrayOf(0x0a, msg.size.toByte()) + msg }
+        val dump = pbDump(pbDecode(msg))
+        assertTrue(dump, dump.lines().last { "bytes" in it }.startsWith("  ".repeat(7) + "1: bytes 0a"))
+        assertEquals(7, dump.lines().count { it.trimEnd().endsWith("{") })
+    }
 }

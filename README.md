@@ -8,7 +8,7 @@ Servizi supportati:
 |---|---|---|---|
 | **Claude** | Sessione 5 ore, settimana, settimane per modello (anche Fable), spesa extra del mese, reset dei limiti disponibili | Login nell'app, link email o `sessionKey` | `sessionKey`; in più, facoltativa, la barra di stato di Claude Code |
 | **ChatGPT / Codex** | Sessione 5 ore e settimana di Codex, limiti aggiuntivi, spesa del workspace, crediti, reset disponibili | **Codice** (accesso dal browser), login nell'app o cookie | Da solo, se usi la CLI di Codex (tramite `codex app-server`); altrimenti cookie |
-| **Gemini** | Sessione 5 ore e settimana del piano Google AI | Cookie (Google blocca il login nelle app) | Cookie |
+| **Gemini** | Sessione 5 ore e settimana del piano Google AI | Cookie (Google blocca il login nelle app); se la query interna cambia, legge la pagina dei consumi | Cookie |
 | **Cursor** | Uso incluso del mese, pool API e Auto, spesa extra | Login nell'app o `WorkosCursorSessionToken` | `WorkosCursorSessionToken` |
 | **GitHub Copilot** | Crediti AI del mese (o richieste premium), uso aggiuntivo oltre i compresi | **Accedi con GitHub** (codice, vedi sotto) o token GitHub | **Accedi con GitHub** (codice, vedi sotto) o token GitHub |
 | **Perplexity** | Crediti del piano, acquistati e bonus, crediti in scadenza, ricerche del mese (se Perplexity le riporta) | Login nell'app (email) o cookie | Cookie / session-token |
@@ -180,7 +180,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 ## Limiti da conoscere
 
 - **Nessuno di questi indirizzi è un'API documentata** dai produttori: sono quelli che usano le loro pagine web. Se cambiano, un servizio smette di leggere i dati finché non si aggiorna il suo file (Windows: `windows/usageai/providers/`; Android: `Services.kt` e `Parsers.kt`). Gli altri continuano a funzionare.
-- Gemini è il più fragile: usa una query interna con una firma che Google può cambiare in qualsiasi momento.
+- Gemini è il più fragile: usa una query interna con una firma che Google può cambiare in qualsiasi momento. **Su Android** c'è una riserva: se la query non va (non per «troppe richieste» o errori del servizio, né senza rete), l'app carica gemini.google.com/usage in una WebView invisibile con i cookie che hai incollato, ne legge il testo (parti «Current usage» e «Weekly limit», percentuali e ora del reset) e sotto Gemini compare «Fonte: letto dalla pagina». Le finestre sono le stesse, quindi gli avvisi continuano. I cookie restano nella WebView solo per quei secondi (al massimo 25) e poi si cancellano; nel registro diagnostico finisce solo la lunghezza del testo, mai il testo. I titoli e le frasi del reset sono stati scritti senza una pagina vera e vanno confermati con il testo copiato dalla pagina (Ctrl+A, Ctrl+C, in italiano e in inglese, senza nome né email); se la pagina dice l'ora del reset con una data che l'app non capisce, il reset resta vuoto. **Su Windows** la riserva non c'è: manca una WebView.
 - Mistral legge i budget dalla pagina web dell'abbonamento (non da un'API): è la seconda più fragile dopo Gemini.
 - OpenRouter usa l'API ufficiale e documentata. Gli orari di reset dei limiti della chiave sono calcolati (mezzanotte UTC, lunedì per i settimanali, il primo del mese per i mensili).
 - Grok legge solo i crediti di SuperGrok tramite il login della CLI (o «Codice», che usa lo stesso accesso); i limiti dell'app grok.com non sono ancora coperti.

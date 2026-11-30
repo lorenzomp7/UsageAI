@@ -179,4 +179,94 @@ class StatoCopilotGeminiTest {
         )
         for ((body, expected) in cases) assertEquals(body, expected, githubPoll(body))
     }
+
+    // ---------------- Mod. 42: Gemini dalla pagina dei consumi ----------------
+
+    private val rome: java.time.ZoneId = java.time.ZoneId.of("Europe/Rome")   // now = lunedì 13:00 a Roma
+
+    private fun at(s: String): Instant = Instant.parse(s)
+
+    @Test fun pageFixtureGivesTwoWindowsAndSource() {
+        val ws = parseGeminiPage(fx("gemini/usage-page.costruita.txt"), now, rome)
+        assertEquals(listOf("gemini:gxu_five_hourly", "gemini:gxu_weekly", "gemini:source"), ws.map { it.key })
+        assertEquals(listOf("Sessione 5 ore", "Settimana", "Fonte"), ws.map { it.label })
+        assertEquals(45.0, ws[0].utilization, 1e-9)
+        assertEquals(at("2026-11-30T15:20:00Z"), ws[0].resetsAt)
+        assertEquals(Duration.ofHours(5), ws[0].length)
+        assertEquals(30.0, ws[1].utilization, 1e-9)
+        assertEquals(at("2026-12-07T08:00:00Z"), ws[1].resetsAt)   // lunedì 9:00 è già passato: lunedì prossimo
+        assertEquals(Duration.ofDays(7), ws[1].length)
+        assertEquals("letto dalla pagina", ws[2].note)
+        assertTrue(ws[2].isInfo)
+    }
+
+    @Test fun pageLeftVariantsAndErrors() {
+        assertEquals(45.0, parseGeminiPage("Current usage\n55% left\nResets in 1 hour", now, rome)[0].utilization, 1e-9)
+        assertEquals(45.0, parseGeminiPage("Current usage\n55%\nremaining", now, rome)[0].utilization, 1e-9)
+        val it = parseGeminiPage("Utilizzo attuale\n70,5% disponibile\nSi azzera tra 2 ore", now, rome)[0]
+        assertEquals(29.5, it.utilization, 1e-9)
+        assertEquals(at("2026-11-30T14:00:00Z"), it.resetsAt)
+        val weeklyOnly = parseGeminiPage("Weekly limit\n12% used", now, rome)
+        assertEquals(listOf("gemini:gxu_weekly", "gemini:source"), weeklyOnly.map { it.key })
+        assertNull(weeklyOnly[0].resetsAt)
+        assertThrows<ApiException> { parseGeminiPage("Current usage\nUnlimited", now, rome) }
+        assertThrows<ApiException> { parseGeminiPage("Sign in", now, rome) }
+    }
+
+    @Test fun resetFormats() {
+        val cases = mapOf(
+            "Resets in 3 hours 20 minutes" to "2026-11-30T15:20:00Z",
+            "Si azzera tra 3 ore e 20 minuti" to "2026-11-30T15:20:00Z",
+            "Resets in 45 min" to "2026-11-30T12:45:00Z",
+            "Resets in 2 days" to "2026-12-02T12:00:00Z",
+            "Resets at 3:45 PM" to "2026-11-30T14:45:00Z",
+            "Si azzera alle 15:45" to "2026-11-30T14:45:00Z",
+            "Resets at 9:00 AM" to "2026-12-01T08:00:00Z",
+            "Resets at 12:30 AM" to "2026-11-30T23:30:00Z",
+            "Si azzera lunedì alle 9:00" to "2026-12-07T08:00:00Z",
+            "Resets on Wednesday at 9:00 AM" to "2026-12-02T08:00:00Z",
+            "Resets tomorrow at 9:00 AM" to "2026-12-01T08:00:00Z",
+            "Si azzera domani alle 9" to "2026-12-01T08:00:00Z",
+        )
+        for ((text, expected) in cases) assertEquals(text, at(expected), parseGeminiReset(text, now, rome))
+        assertNull(parseGeminiReset("Resets Dec 7 at 9:00 AM", now, rome))   // con la data: meglio niente che sbagliato
+        assertNull(parseGeminiReset("Resets 7/12 at 9:00", now, rome))
+        assertNull(parseGeminiReset("Resets soon", now, rome))
+    }
+
+    @Test fun pageReadyLoginAndFallback() {
+        assertTrue(geminiPageReady(fx("gemini/usage-page.costruita.txt")))
+        assertFalse(geminiPageReady("Loading…"))
+        assertFalse(geminiPageReady("Current usage"))   // titolo senza numeri: la pagina non ha finito
+        assertTrue(geminiPageNeedsLogin("https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fgemini.google.com"))
+        assertFalse(geminiPageNeedsLogin("https://gemini.google.com/usage?hl=en"))
+        assertFalse(geminiPageNeedsLogin("non un indirizzo"))
+        assertTrue(geminiPageFallbackWanted(404))
+        assertTrue(geminiPageFallbackWanted(400))
+        assertTrue(geminiPageFallbackWanted(0))
+        assertFalse(geminiPageFallbackWanted(429))
+        assertFalse(geminiPageFallbackWanted(503))
+    }
+
+    /** Specifica: «query non valida → stessi valori dalla pagina». Stessi valori nella risposta GraphQL e nel testo. */
+    @Test fun pageGivesSameValuesAsQuery() {
+        val graphql = """[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"pools":[""" +
+            """{"poolType":"GXU_FIVE_HOURLY","percentageUsed":0.45,"gxu":{"windowRefreshesAt":"2026-11-30T15:20:00Z"}},""" +
+            """{"poolType":"GXU_WEEKLY","percentageUsed":0.3,"gxu":{"windowRefreshesAt":"2026-12-07T08:00:00Z"}}""" +
+            """]}}}}}]"""
+        val fromQuery = Parsers.gemini(graphql)
+        val fromPage = parseGeminiPage(fx("gemini/usage-page.costruita.txt"), now, rome).filter { !it.isInfo }
+        assertEquals(fromQuery.map { it.key }, fromPage.map { it.key })
+        assertEquals(fromQuery.map { it.label }, fromPage.map { it.label })
+        assertEquals(fromQuery.map { it.length }, fromPage.map { it.length })
+        assertEquals(fromQuery.map { it.resetsAt }, fromPage.map { it.resetsAt })
+        fromQuery.zip(fromPage).forEach { (q, pg) -> assertEquals(q.utilization, pg.utilization, 1e-9) }
+    }
+
+    /** Quando l'utente fornisce il testo vero (fixtures/gemini/registrate/usage-page.txt) deve leggersi. */
+    @Test fun recordedPageIsReadable() {
+        val f = listOf(File("../../fixtures/gemini/registrate/usage-page.txt"), File("../fixtures/gemini/registrate/usage-page.txt"))
+            .firstOrNull { it.exists() } ?: return
+        assertTrue(parseGeminiPage(f.readText(), now, rome).any { !it.isInfo })
+    }
 }

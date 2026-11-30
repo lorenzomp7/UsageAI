@@ -9,6 +9,7 @@ import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -118,6 +119,63 @@ class Http(private val context: Context) {
                 }
                 cont.invokeOnCancellation { main.post { wv.destroy() } }
                 wv.loadUrl(url, headers + ("Accept" to "application/json"))
+            }
+        }
+    }
+
+    /** mod. 42: carica [url] in una WebView invisibile con i cookie dati e restituisce (testo, url finale) appena [ready] è vero, o null dopo [timeoutMs]. */
+    @SuppressLint("SetJavaScriptEnabled")
+    suspend fun pageText(url: String, cookieUrl: String, cookies: List<String>, ready: (String) -> Boolean, timeoutMs: Long = 25_000): Pair<String, String>? {
+        if (!hasNetwork(context)) return null   // senza rete la pagina non arriva: inutile aspettare
+        val host = runCatching { URL(url).host }.getOrNull() ?: return null
+        return withContext(Dispatchers.Main) {
+            val cm = CookieManager.getInstance()
+            fun names(): Set<String> = (cm.getCookie(cookieUrl) ?: "").split(";")
+                .map { it.substringBefore('=').trim() }.filter { it.isNotEmpty() }.toSet()
+            val before = names()
+            val written = cookies.map { it.trim() }.filter { '=' in it && it.substringBefore('=').isNotBlank() }
+            written.forEach { c ->   // i cookie «__Host-» non accettano Domain
+                cm.setCookie(cookieUrl, if (c.startsWith("__Host-")) "$c; Path=/; Secure" else "$c; Domain=.google.com; Path=/; Secure")
+            }
+            cm.flush()
+            val wv = WebView(context.applicationContext)
+            try {
+                wv.settings.javaScriptEnabled = true
+                wv.settings.domStorageEnabled = true
+                wv.webViewClient = WebViewClient()   // i link restano nella WebView invisibile, niente browser
+                wv.loadUrl(url)
+                val result = withTimeoutOrNull(timeoutMs) {
+                    var found: Pair<String, String>? = null
+                    while (found == null) {
+                        delay(1_000)
+                        val text = suspendCancellableCoroutine<String> { cont ->
+                            wv.evaluateJavascript("(function(){return document.body ? document.body.innerText : ''})()") { raw ->
+                                val t = runCatching {
+                                    (Json.parseToJsonElement(raw ?: "null") as? JsonPrimitive)?.contentOrNull
+                                }.getOrNull() ?: ""
+                                if (cont.isActive) cont.resume(t)
+                            }
+                        }
+                        val current = wv.url ?: url
+                        val otherHost = runCatching { URL(current).host != host }.getOrDefault(false)
+                        // pronta, oppure mandata altrove (di solito la pagina di accesso di Google)
+                        if (ready(text) || otherHost) found = text to current
+                    }
+                    found
+                }
+                // Nel registro mai il testo: può contenere il nome dell'account.
+                result?.let { DiagLog.http(context, url, 200, "(testo della pagina, ${it.first.length} caratteri)") }
+                result
+            } finally {
+                wv.stopLoading()
+                wv.destroy()
+                // Cancello i cookie scritti e quelli aggiunti durante il caricamento.
+                val toRemove = written.map { it.substringBefore('=').trim() }.toSet() + (names() - before)
+                toRemove.forEach { name ->
+                    cm.setCookie(cookieUrl, "$name=; Max-Age=0; Domain=.google.com; Path=/; Secure")
+                    cm.setCookie(cookieUrl, "$name=; Max-Age=0; Path=/; Secure")
+                }
+                cm.flush()
             }
         }
     }

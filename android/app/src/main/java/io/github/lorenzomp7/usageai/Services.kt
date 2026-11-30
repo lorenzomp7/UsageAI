@@ -338,7 +338,14 @@ object GeminiService : Service(
             "Referer" to "https://gemini.google.com/usage",
             "Cookie" to cookieHeader(credential, "__Secure-1PSID"),
         ))
-        return Parsers.gemini(Http.require(r))
+        return try {
+            Parsers.gemini(Http.require(r))
+        } catch (e: ApiException) {
+            // mod. 42: query interna non valida (firma cambiata, formato nuovo): riserva dalla pagina dei consumi.
+            // Non per 429 e 5xx; senza rete o con la pagina che non arriva resta l'errore della query.
+            if (!geminiPageFallbackWanted(e.status)) throw e
+            GeminiPageReader.read(http, credential, Instant.now()) ?: throw e
+        }
     }
 }
 

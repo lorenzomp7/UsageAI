@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from dataclasses import asdict
@@ -53,12 +54,16 @@ def load_settings() -> Settings:
     if long is not None:
         s.thresholds_long = long
     for name in ("notifications_enabled", "short_enabled", "long_enabled", "pace_enabled",
-                 "daily_enabled", "auth_alerts_enabled", "record_responses"):
+                 "daily_enabled", "auth_alerts_enabled", "record_responses",
+                 "forecast_enabled", "reset_alerts_enabled"):
         if isinstance(raw.get(name), bool):
             setattr(s, name, raw[name])
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})
+    wd = raw.get("work_days")   # mod. 3
+    if isinstance(wd, int) and not isinstance(wd, bool) and 4 <= wd <= 7:
+        s.work_days = wd
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
@@ -68,6 +73,19 @@ def load_settings() -> Settings:
 
 def save_settings(s: Settings) -> None:
     _write_json(data_dir() / "config.json", asdict(s))
+
+
+def _samples(v) -> list:
+    """Campioni salvati (mod. 54): solo coppie [intero, numero finito], al massimo gli ultimi 400."""
+    if not isinstance(v, list):
+        return []
+    out = []
+    for x in v:
+        if (isinstance(x, list) and len(x) == 2
+                and isinstance(x[0], int) and not isinstance(x[0], bool)
+                and isinstance(x[1], (int, float)) and not isinstance(x[1], bool) and math.isfinite(x[1])):
+            out.append([x[0], float(x[1])])
+    return out[-400:]
 
 
 def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
@@ -81,14 +99,21 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             key = f"claude:{key}"
         def opt_float(x):
             return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+        pace_notified = bool(v.get("pace_notified", False))
+        # Stato salvato prima della previsione: parte da pace_notified, così l'aggiornamento non manda un avviso in più.
+        forecast_notified = v["forecast_notified"] if isinstance(v.get("forecast_notified"), bool) else pace_notified
         windows[key] = WindowState(
             resets_at=v.get("resets_at"),
             notified=[int(x) for x in v.get("notified", []) if isinstance(x, int)],
-            pace_notified=bool(v.get("pace_notified", False)),
+            pace_notified=pace_notified,
             day=v.get("day") if isinstance(v.get("day"), str) else None,
             day_start=opt_float(v.get("day_start")),
             day_notified=bool(v.get("day_notified", False)),
             last_util=opt_float(v.get("last_util")),
+            forecast_notified=forecast_notified,
+            pace_early=v.get("pace_early") is True,
+            samples=_samples(v.get("samples")),   # mod. 54
+            reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}
     if raw.get("org_id") and "claude" not in caches:

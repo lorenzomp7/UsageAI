@@ -1,7 +1,7 @@
 """Cursor: uso incluso nel piano del mese (cursor.com/api/usage-summary)."""
 from __future__ import annotations
 
-from ..core import Window, parse_datetime
+from ..core import Window, parse_datetime, round_pct
 from .base import ApiError, Provider, cookie_header, number, parse_json, request
 
 URL = "https://cursor.com/api/usage-summary"
@@ -39,7 +39,7 @@ def parse(data: dict) -> list[Window]:
     on_demand = usage.get("onDemand") or {}
     used, limit = number(on_demand.get("used")), number(on_demand.get("limit"))
     if used is not None and limit:
-        add("ondemand", f"Spesa extra (limite {limit / 100:.0f} $)", used / limit * 100)
+        add("ondemand", f"Spesa extra (limite {round_pct(limit / 100)} $)", used / limit * 100)
 
     if not out:
         if data.get("isUnlimited"):

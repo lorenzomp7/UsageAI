@@ -7,11 +7,13 @@ Formato della risposta:
 - «extra_usage» (spesa extra del mese, in centesimi) e «cedar_ember» (reset dei limiti, chiesti con
   ?cedar_ember=1): dalla documentazione di CodexBar (github.com/steipete/CodexBar, MIT).
 - «pace» (previsione di Claude): visto nell'app Android di Claude, formato non documentato, quindi
-  letto in modo prudente: se non c'è o è diverso, non compare niente.
+  letto in modo prudente: se ha una forma riconoscibile diventa la previsione della finestra
+  (campi vendor_* di Window), altrimenti resta il calcolo dell'app.
 """
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from ..core import Window, parse_datetime
@@ -46,6 +48,9 @@ def _flat_windows(data: dict) -> dict[str, Window]:
             continue
         util = value.get("utilization")
         if not isinstance(util, (int, float)) or isinstance(util, bool):
+            continue
+        util = number(util)                  # scarta NaN e ±Infinity
+        if util is None:
             continue
         reset = parse_datetime(value.get("resets_at") or value.get("resetsAt"))
         if key == "five_hour":
@@ -146,29 +151,28 @@ PACE_PERCENT_KEYS = ("projected_utilization", "projected_percent", "projected", 
 PACE_TIME_KEYS = ("runs_out_at", "exhausted_at", "exhausts_at", "depletes_at", "projected_exhaustion_at")
 
 
-def _pace_note(window: Window, raw) -> Window | None:
-    """Previsione di Claude per una finestra, se il campo «pace» ha una forma riconoscibile."""
-    text = None
+def _pace_values(raw) -> tuple[float | None, datetime | None, str | None] | None:
+    """Previsione di Claude (campo «pace»): (% al reset, ora di esaurimento, frase), uno solo dei tre.
+
+    None se la forma non è riconoscibile. Precedenza: ora, poi %, poi messaggio; una stringa libera
+    vale solo se contiene uno spazio (una frase, non un codice).
+    """
     if isinstance(raw, dict):
         for k in PACE_TIME_KEYS:
             dt = parse_datetime(raw.get(k)) if isinstance(raw.get(k), str) else None
             if dt:
-                text = f"finisce verso {dt.astimezone():%d/%m %H:%M}"
-                break
-        if text is None:
-            for k in PACE_PERCENT_KEYS:
-                n = _util(raw.get(k))
-                if n is not None:
-                    text = f"circa {n:.0f}% al reset"
-                    break
-        if text is None:
-            msg = raw.get("message") or raw.get("text")
-            text = msg.strip() if isinstance(msg, str) and msg.strip() else None
-    elif isinstance(raw, str) and raw.strip() and not raw.strip().isidentifier():
-        text = raw.strip()
-    if not text:
+                return None, dt, None
+        for k in PACE_PERCENT_KEYS:
+            n = _util(raw.get(k))
+            if n is not None:
+                return n, None, None
+        msg = raw.get("message") or raw.get("text")
+        if isinstance(msg, str) and msg.strip():
+            return None, None, msg.strip()
         return None
-    return Window("claude", f"{window.key}:pace", f"Previsione di Claude ({window.label})", 0.0, None, None, note=text)
+    if isinstance(raw, str) and " " in raw.strip():
+        return None, None, raw.strip()
+    return None
 
 
 def parse(data: dict, now: datetime | None = None) -> list[Window]:
@@ -185,13 +189,18 @@ def parse(data: dict, now: datetime | None = None) -> list[Window]:
     extra = _extra_usage(data, now)
     if extra:
         out.append(extra)
-    notes = []
+    # La previsione di Claude diventa la «Previsione» della sua finestra (mod. 56).
     for key, value in data.items():
-        if isinstance(value, dict) and "pace" in value:
-            target = next((w for w in out if w.key == f"claude:{key}" or (key == "iguana_necktie" and w.key == "claude:seven_day_fable")), None)
-            n = _pace_note(target, value["pace"]) if target else None
-            if n:
-                notes.append(n)
+        if key != "five_hour" and not key.startswith("seven_day") and key != "iguana_necktie":
+            continue
+        if not isinstance(value, dict) or "pace" not in value:
+            continue
+        target = "claude:seven_day_fable" if key == "iguana_necktie" else f"claude:{key}"
+        i = next((j for j, w in enumerate(out) if w.key == target), None)
+        pv = _pace_values(value["pace"]) if i is not None else None
+        if pv:
+            out[i] = replace(out[i], vendor_at_reset=pv[0], vendor_runs_out_at=pv[1], vendor_text=pv[2])
+    notes = []
     resets = _resets(data, now)
     if resets:
         notes.append(resets)

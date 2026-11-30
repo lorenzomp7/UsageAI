@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -64,7 +65,8 @@ def test_state_of_missing_provider_is_kept():
 def test_pace_expected_and_alert():
     w = claude()[1]
     assert expected_utilization(w, NOW) == pytest.approx(300 / 7)
-    s = Settings(thresholds_long=[], pace_enabled=True, pace_margin=10)
+    # previsione spenta: a 60% dopo 3 giorni su 7 scatterebbe lei al posto del ritmo (niente doppioni)
+    s = Settings(thresholds_long=[], pace_enabled=True, pace_margin=10, forecast_enabled=False)
     alerts, state = evaluate(claude(week=60), s, {}, NOW)
     pace = [a for a in alerts if a.key == "claude:seven_day:pace"]
     assert len(pace) == 1 and "saresti al 43%" in pace[0].text
@@ -78,8 +80,13 @@ def test_pace_applies_to_monthly_windows_too():
     start = NOW - timedelta(days=10)
     month = Window("cursor", "cursor:plan", "Uso incluso nel mese", 70.0, start + timedelta(days=30), timedelta(days=30))
     s = Settings(thresholds_long=[], pace_margin=10)
-    alerts, _ = evaluate([month], s, {}, NOW)
-    assert alerts and "saresti al 33%" in alerts[0].text
+    # ritmo e previsione accesi: scatterebbero entrambi, arriva un solo avviso (la previsione)
+    alerts, state = evaluate([month], s, {}, NOW)
+    assert [a.key for a in alerts] == ["cursor:plan:forecast"]
+    assert state["cursor:plan"].pace_notified and state["cursor:plan"].forecast_notified
+    # con la previsione spenta l'avviso sul ritmo vale anche per il mese
+    alerts, _ = evaluate([month], replace(s, forecast_enabled=False), {}, NOW)
+    assert len(alerts) == 1 and "saresti al 33%" in alerts[0].text
 
 
 def test_pace_not_noisy_at_start_of_week():

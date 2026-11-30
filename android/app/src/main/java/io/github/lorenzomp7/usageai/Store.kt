@@ -30,7 +30,10 @@ class Store(context: Context) {
             thresholdsLong = intList(prefs.getString("t_long", null) ?: prefs.getString("tweek", null)) ?: listOf(50, 75, 90),
             paceEnabled = prefs.getBoolean("pace", true),
             paceMargin = prefs.getInt("pace_margin", 10),
+            workDays = prefs.getInt("work_days", 7).takeIf { it in 4..7 } ?: 7,   // mod. 3
             dailyEnabled = prefs.getBoolean("daily", true),
+            forecastEnabled = prefs.getBoolean("forecast", true),
+            resetEnabled = prefs.getBoolean("reset_alert", false),
         )
         set(v) {
             prefs.edit()
@@ -40,7 +43,10 @@ class Store(context: Context) {
                 .putString("t_long", v.thresholdsLong.joinToString(","))
                 .putBoolean("pace", v.paceEnabled)
                 .putInt("pace_margin", v.paceMargin)
+                .putInt("work_days", v.workDays)
                 .putBoolean("daily", v.dailyEnabled)
+                .putBoolean("forecast", v.forecastEnabled)
+                .putBoolean("reset_alert", v.resetEnabled)
                 .apply()
         }
 

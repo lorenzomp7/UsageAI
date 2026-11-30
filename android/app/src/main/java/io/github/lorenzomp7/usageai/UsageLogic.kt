@@ -61,6 +61,12 @@ data class UsageWindow(
     val length: Duration?,
     /** Riga solo informativa (crediti rimasti, reset disponibili…): niente percentuale né avvisi. */
     val note: String? = null,
+    val vendorAtReset: Double? = null,     // mod. 56: previsione del servizio (oggi solo Claude, campo «pace»)
+    val vendorRunsOutAt: Instant? = null,
+    val vendorText: String? = null,
+    val recentPerHour: Double? = null,   // mod. 54: ritmo recente (punti all'ora), calcolato dall'app
+    val recentHours: Double? = null,     // mod. 54: ore vere coperte dal ritmo recente (per la frase)
+    val workDays: Int = 7,               // mod. 3: giorni di uso a settimana (solo periodi lunghi)
 ) {
     val isInfo: Boolean get() = note != null
     val isLong: Boolean get() = length == null || length > SHORT_WINDOW_MAX
@@ -75,7 +81,10 @@ data class AlertSettings(
     val thresholdsLong: List<Int> = listOf(50, 75, 90),
     val paceEnabled: Boolean = true,
     val paceMargin: Int = 10,
+    val workDays: Int = 7,   // mod. 3: 7, 6 (lun-sab), 5 (lun-ven), 4 (lun-gio)
     val dailyEnabled: Boolean = true,   // quota giornaliera: 100% / giorni del periodo
+    val forecastEnabled: Boolean = true,   // mod. 1: avviso «finisci prima del reset»
+    val resetEnabled: Boolean = false,     // mod. 4: avviso di reset avvenuto, spento di default
 )
 
 data class WindowState(
@@ -87,9 +96,13 @@ data class WindowState(
     val dayStart: Double? = null,
     val dayNotified: Boolean = false,
     val lastUtil: Double? = null,
+    val forecastNotified: Boolean = false, // mod. 1: avviso di previsione già dato in questa finestra
+    val paceEarly: Boolean = false,        // mod. 1: il ritmo ha avvisato quando la previsione non era calcolabile
+    val samples: List<Sample> = emptyList(),   // mod. 54: storico breve
+    val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
 )
 
-data class Alert(val key: String, val title: String, val text: String)
+data class Alert(val key: String, val title: String, val text: String, val critical: Boolean = false)
 
 // ---------- utilità ----------
 
@@ -121,21 +134,33 @@ fun monthLengthEndingAt(end: Instant): Duration {
     return Duration.between(z.minusMonths(1), z)
 }
 
-fun expectedUtilization(w: UsageWindow, now: Instant): Double? {
+/**
+ * % che avresti usato a ritmo costante. Con meno di 7 giorni di uso (periodi lunghi) conta solo il tempo
+ * dei giorni di uso: tempo di uso passato / tempo di uso del periodo (mod. 3).
+ */
+fun expectedUtilization(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Double? {
     val reset = w.resetsAt ?: return null
     val len = w.length ?: return null
     if (len.isZero || len.isNegative) return null
+    if (w.isLong && w.workDays < 7) {
+        val start: Instant = reset.minus(len)
+        val total: Long = workMillis(start, reset, w.workDays, zone)
+        if (total <= 0L) return null
+        val done: Double = workMillis(start, now, w.workDays, zone).toDouble()
+        return (done / total).coerceIn(0.0, 1.0) * 100.0
+    }
     val remaining = Duration.between(now, reset).toMillis().toDouble()
     return (1.0 - remaining / len.toMillis()).coerceIn(0.0, 1.0) * 100.0
 }
 
-fun paceText(w: UsageWindow, now: Instant): String? {
-    val exp = expectedUtilization(w, now) ?: return null
+/** Riserva o deficit sul ritmo costante (mod. 2): «in deficit di 20% (ideale 50%)». */
+fun paceText(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? {
+    val exp = expectedUtilization(w, now, zone) ?: return null
     val diff = w.utilization - exp
     return when {
-        diff > 2 -> "in anticipo di ${diff.roundToInt()} punti sul ritmo (ideale ${exp.roundToInt()}%)"
-        diff < -2 -> "margine di ${(-diff).roundToInt()} punti sul ritmo (ideale ${exp.roundToInt()}%)"
-        else -> "in linea con il ritmo (ideale ${exp.roundToInt()}%)"
+        diff > 2 -> "in deficit di ${roundPct(diff)}% (ideale ${roundPct(exp)}%)"
+        diff < -2 -> "in riserva di ${roundPct(-diff)}% (ideale ${roundPct(exp)}%)"
+        else -> "in linea (ideale ${roundPct(exp)}%)"
     }
 }
 
@@ -161,22 +186,35 @@ private fun sameWindow(oldIso: String?, new: Instant?): Boolean {
     return abs(Duration.between(old, new).toMillis()) <= NEW_WINDOW_TOLERANCE.toMillis()
 }
 
-private fun pct(v: Double) = v.roundToInt().toString()
+private fun pct(v: Double) = roundPct(v).toString()
 
 private const val MIN_DAYS_FOR_DAILY_QUOTA = 2.0
 
-/** Percentuale utilizzabile al giorno: 100% / giorni del periodo (settimana = 14,29%). */
-fun dailyQuota(w: UsageWindow): Double? {
+/**
+ * Percentuale utilizzabile al giorno: 100% / giorni del periodo (settimana = 14,29%).
+ * Con meno di 7 giorni di uso (mod. 3) i giorni sono quelli di uso contati sul calendario del periodo
+ * (tempo di uso / 1 giorno): settimana lun-ven = 20%, un mese con 22 giorni feriali = 4,55%.
+ */
+fun dailyQuota(w: UsageWindow, zone: ZoneId = ZoneId.systemDefault()): Double? {
     val len = w.length ?: return null
     if (!w.isLong) return null
-    val days = len.toMillis() / 86_400_000.0
+    val reset: Instant? = w.resetsAt
+    val days: Double = if (w.workDays < 7 && reset != null) {
+        workMillis(reset.minus(len), reset, w.workDays, zone) / 86_400_000.0
+    } else len.toMillis() / 86_400_000.0 * w.workDays / 7.0
     return if (days >= MIN_DAYS_FOR_DAILY_QUOTA) 100.0 / days else null
 }
 
 fun usedToday(w: UsageWindow, ws: WindowState?): Double? =
     ws?.dayStart?.let { (w.utilization - it).coerceAtLeast(0.0) }
 
-fun fmtPct(v: Double): String = "%.1f".format(java.util.Locale.US, v).replace('.', ',')
+/** Un decimale con la virgola, .5 per eccesso sui decimi (come fmt_pct in core.py). */
+fun fmtPct(v: Double): String {
+    if (!v.isFinite()) return "0,0"
+    val t: Long = kotlin.math.floor(v * 10.0 + 0.5).toLong()
+    val a: Long = kotlin.math.abs(t)
+    return (if (t < 0) "-" else "") + "${a / 10},${a % 10}"
+}
 
 fun todayText(w: UsageWindow, ws: WindowState?): String? {
     val quota = dailyQuota(w) ?: return null
@@ -221,6 +259,8 @@ fun evaluate(
         val old = state[w.key]
         val newWindow = old == null || !sameWindow(old.resetsAt, w.resetsAt)
         var ws = if (newWindow) WindowState(resetsAt = w.resetsAt?.toString()) else old!!
+        ws = ws.copy(samples = addSample(ws.samples, now, w.utilization, w.isLong))   // mod. 54
+        val wf: UsageWindow = enrichWindow(w, ws, settings.workDays, now, zone)        // mod. 3 e 54
         ws = updateDay(ws, old, newWindow, w, today)
 
         val thresholds = when {
@@ -237,33 +277,50 @@ fun evaluate(
             ws = ws.copy(notified = (ws.notified + crossed).toSortedSet().toList())
         }
 
+        // Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo) quando la previsione era
+        // calcolabile: la previsione non si aggiunge. Se aveva avvisato a inizio periodo (previsione non ancora
+        // calcolabile, paceEarly), la previsione può ancora arrivare.
+        val paceAlreadyNotified: Boolean = settings.paceEnabled && ws.paceNotified && !ws.paceEarly
+        var paceAlert: Alert? = null
         if (w.isLong && settings.paceEnabled) {
-            val exp = expectedUtilization(w, now)
+            val exp = expectedUtilization(wf, now, zone)
             if (exp != null) {
                 val ahead = w.utilization - exp
                 if (ahead > settings.paceMargin && w.utilization >= PACE_MIN_UTILIZATION && !ws.paceNotified) {
-                    alerts += Alert(
+                    paceAlert = Alert(
                         key = w.key + ":pace",
                         title = "${w.fullLabel}: stai andando troppo veloce",
-                        text = "Hai usato il ${pct(w.utilization)}%, a ritmo costante saresti al " +
-                            "${pct(exp)}%. ${formatReset(w.resetsAt, now)}",
+                        text = "Hai usato ${pctArticolo(roundPct(w.utilization))}, a ritmo costante saresti " +
+                            "${pctAl(roundPct(exp))}. ${formatReset(w.resetsAt, now)}",
                     )
-                    ws = ws.copy(paceNotified = true)
+                    ws = ws.copy(paceNotified = true, paceEarly = forecast(wf, now, zone) == null)
                 } else if (ahead <= 0) {
-                    ws = ws.copy(paceNotified = false)
+                    ws = ws.copy(paceNotified = false, paceEarly = false)
                 }
             }
         }
 
-        val quota = dailyQuota(w)
+        // Previsione di esaurimento (mod. 1): solo oltre 100% + il margine del ritmo.
+        // Quando parte, segna come avvisato anche il ritmo: si riarma quando torni in linea.
+        var forecastA: Alert? = null
+        if (settings.forecastEnabled && w.isLong && !ws.forecastNotified && !paceAlreadyNotified) {
+            forecastA = forecastAlert(wf, now, zone, settings.paceMargin)
+            if (forecastA != null) ws = ws.copy(forecastNotified = true, paceNotified = true, paceEarly = false)
+        }
+        // Niente doppioni: se scattano insieme, parte solo la previsione.
+        if (paceAlert != null && forecastA == null) alerts += paceAlert
+        if (forecastA != null) alerts += forecastA
+
+        val quota = dailyQuota(wf, zone)
         val used = usedToday(w, ws)
         if (settings.dailyEnabled && quota != null && used != null && used > quota + 0.05 && !ws.dayNotified) {
-            val days = (w.length!!.toMillis() / 86_400_000.0).roundToInt()
+            val days = roundPct(100.0 / quota)   // gli stessi giorni del calcolo della quota
+            val daysText = if (wf.workDays < 7) "$days giorni di uso" else "$days giorni"
             alerts += Alert(
                 key = w.key + ":day",
                 title = "${w.fullLabel}: superata la quota di oggi",
                 text = "Oggi hai usato ${fmtPct(used)} punti, la quota giornaliera è ${fmtPct(quota)}% " +
-                    "(100% / $days giorni). Ora sei al ${pct(w.utilization)}%.",
+                    "(100% / $daysText). Ora sei ${pctAl(roundPct(w.utilization))}.",
             )
             ws = ws.copy(dayNotified = true)
         }
@@ -296,6 +353,10 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("day_start", v.dayStart)
             put("day_notified", v.dayNotified)
             put("last_util", v.lastUtil)
+            put("forecast_notified", v.forecastNotified)
+            put("pace_early", v.paceEarly)
+            put("samples", samplesToJson(v.samples))
+            put("reset_alerted", v.resetAlerted)
         })
     }
 }.toString()
@@ -314,6 +375,12 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             dayStart = (o["day_start"] as? JsonPrimitive)?.doubleOrNull,
             dayNotified = (o["day_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
             lastUtil = (o["last_util"] as? JsonPrimitive)?.doubleOrNull,
+            // Stato salvato prima della previsione: parte da pace_notified, così l'aggiornamento non manda un avviso in più.
+            forecastNotified = (o["forecast_notified"] as? JsonPrimitive)?.booleanOrNull
+                ?: ((o["pace_notified"] as? JsonPrimitive)?.booleanOrNull ?: false),
+            paceEarly = (o["pace_early"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            samples = samplesFromJson(o["samples"]),
+            resetAlerted = o.str("reset_alerted"),
         )
     }.toMap()
 }
@@ -328,6 +395,12 @@ fun windowsToJson(windows: List<UsageWindow>): String = buildJsonArray {
             put("resets_at", w.resetsAt?.toString())
             put("length_s", w.length?.seconds)
             put("note", w.note)
+            put("vendor_at_reset", w.vendorAtReset)
+            put("vendor_runs_out_at", w.vendorRunsOutAt?.toString())
+            put("vendor_text", w.vendorText)
+            put("recent_per_hour", w.recentPerHour)
+            put("recent_hours", w.recentHours)
+            put("work_days", w.workDays)
         })
     }
 }.toString()
@@ -345,6 +418,12 @@ fun windowsFromJson(json: String?): List<UsageWindow> {
             resetsAt = parseInstant(o.str("resets_at")),
             length = (o["length_s"] as? JsonPrimitive)?.longOrNull?.let { Duration.ofSeconds(it) },
             note = o.str("note"),
+            vendorAtReset = (o["vendor_at_reset"] as? JsonPrimitive)?.doubleOrNull,
+            vendorRunsOutAt = parseInstant(o.str("vendor_runs_out_at")),
+            vendorText = o.str("vendor_text"),
+            recentPerHour = (o["recent_per_hour"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() },
+            recentHours = (o["recent_hours"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 },
+            workDays = (o["work_days"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 4..7 } ?: 7,
         )
     }
 }

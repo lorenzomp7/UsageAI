@@ -2,6 +2,7 @@ package io.github.lorenzomp7.usageai
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -68,13 +69,17 @@ class PianoRev66Test {
     }
 
     @Test fun claudePaceOnlyWhenRecognisable() {
+        // Mod. 56: la previsione di Claude diventa la «Previsione» della finestra, niente riga «:pace» a parte.
         val ws = Parsers.claude("""{"seven_day":{"utilization":40.0,"resets_at":"2026-09-14T00:00:00Z",
-            "pace":{"projected_utilization":92}},"five_hour":{"utilization":30.0,"pace":{"runs_out_at":"2026-09-09T15:00:00Z"}}}""", now)
+            "pace":{"projected_utilization":92}},"five_hour":{"utilization":30.0,"resets_at":"2026-09-09T17:00:00Z",
+            "pace":{"runs_out_at":"2026-09-09T15:00:00Z"}}}""", now)
             .associateBy { it.key }
-        assertEquals("circa 92% al reset", ws.getValue("claude:seven_day:pace").note)
-        assertTrue(ws.getValue("claude:five_hour:pace").note!!.startsWith("finisce verso "))
+        assertEquals(setOf("claude:five_hour", "claude:seven_day"), ws.keys)
+        assertEquals(92.0, ws.getValue("claude:seven_day").vendorAtReset!!, 0.0)
+        assertEquals(Instant.parse("2026-09-09T15:00:00Z"), ws.getValue("claude:five_hour").vendorRunsOutAt)
         val odd = Parsers.claude("""{"seven_day":{"utilization":40.0,"pace":{"strange":[1,2]}}}""", now)
         assertEquals(listOf("claude:seven_day"), odd.map { it.key })
+        assertNull(odd[0].vendorAtReset); assertNull(odd[0].vendorRunsOutAt); assertNull(odd[0].vendorText)
     }
 
     // ---------- Copilot ----------

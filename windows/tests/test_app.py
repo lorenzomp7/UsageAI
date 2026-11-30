@@ -59,7 +59,7 @@ def test_multiple_providers_notify_and_persist(tmp_path, monkeypatch):
     assert any("Claude · Settimana: 80% (soglia 75%)" in t for t in titles)
     assert not any("Gemini" in t for t in titles)
     assert tray.title == "UsageAI · Claude 85% · Cursor 40%"
-    assert a.headline() == (80, 85)
+    assert a.headline() == (85, 85)   # la sessione all'85% finisce tra circa 26 minuti: è la più critica (mod. 6)
     assert any(line == "Cursor" for line in a.menu_lines())
     # riavvio: lo stato salvato evita doppioni
     b, tray2 = setup(tmp_path, monkeypatch, providers, {"claude": "k", "cursor": "c"})
@@ -122,10 +122,10 @@ def test_every_option_can_be_switched_off(tmp_path, monkeypatch):
     ]
     creds = {"claude": "k", "cursor": "c", "copilot": "t"}
 
-    # soglie brevi e lunghe spente, ritmo e quota spenti, avviso accesso spento, Copilot spento
+    # soglie brevi e lunghe spente, ritmo, previsione e quota spenti, avviso accesso spento, Copilot spento
     a, tray = setup(tmp_path, monkeypatch, providers, creds)
     a.settings = Settings(short_enabled=False, long_enabled=False, pace_enabled=False, daily_enabled=False,
-                          auth_alerts_enabled=False, disabled_providers=["copilot"])
+                          forecast_enabled=False, auth_alerts_enabled=False, disabled_providers=["copilot"])
     a.check_once()
     assert tray.notes == []
     assert "copilot" not in a.windows and "claude" in a.windows

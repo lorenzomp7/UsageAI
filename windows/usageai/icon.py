@@ -1,7 +1,9 @@
-"""Icona della barra delle notifiche: un cerchio colorato con la % settimanale."""
+"""Icona della barra delle notifiche: un cerchio colorato con la % della finestra più critica."""
 from __future__ import annotations
 
 from PIL import Image, ImageDraw, ImageFont
+
+from .core import round_pct
 
 GREY = (120, 120, 120, 255)
 GREEN = (46, 160, 67, 255)
@@ -36,7 +38,7 @@ def render(percent: float | None, worst: float | None = None, size: int = 64) ->
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
     d.ellipse((1, 1, size - 2, size - 2), fill=color_for(worst if worst is not None else percent))
-    text = "?" if percent is None else ("99" if percent >= 99.5 else f"{percent:.0f}")
+    text = "?" if percent is None else ("99" if percent >= 99.5 else str(round_pct(percent)))   # .5 per eccesso
     font = _font(int(size * (0.58 if len(text) < 2 else 0.5)))
     box = d.textbbox((0, 0), text, font=font)
     w, h = box[2] - box[0], box[3] - box[1]

@@ -110,6 +110,14 @@ class Store(context: Context) {
     fun credential(provider: String): String? =
         prefs.getString("cred_$provider", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
 
+    /**
+     * Mod. 42: ultimo tentativo fallito di leggere Gemini dalla pagina (ms, 0 = nessuno). Chiave «cache_gemini_…»:
+     * con una credenziale nuova si cancella da sola (setCredential).
+     */
+    var geminiPageFailedAt: Long
+        get() = prefs.getLong("cache_gemini_page_failed_at", 0L)
+        set(v) { prefs.edit().putLong("cache_gemini_page_failed_at", v).apply() }
+
     /** Vero se il servizio ha una credenziale salvata, senza decifrarla (va bene sul thread principale). */
     fun hasCredential(provider: String): Boolean = prefs.contains("cred_$provider")
 

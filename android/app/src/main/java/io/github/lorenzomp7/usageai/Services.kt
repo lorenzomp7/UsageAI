@@ -1,5 +1,6 @@
 package io.github.lorenzomp7.usageai
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import java.net.URLEncoder
@@ -181,7 +182,7 @@ object CopilotDeviceLogin : DeviceLogin {
     override suspend fun start(http: Http): DeviceStart {
         val r = http.post("https://github.com/login/device/code", HEADERS,
             form("client_id" to COPILOT_CLIENT_ID, "scope" to "read:user"), "application/x-www-form-urlencoded")
-        if (r.status == 429 || r.status >= 500) throw ApiException("Accesso a GitHub non riuscito (HTTP ${r.status}).", r.status)
+        githubHttpError(r.status, r.body)?.let { throw ApiException(it, r.status) }
         val d = githubDeviceCode(r.body)
         return DeviceStart(d.userCode, d.verificationUri, d.interval, Instant.now().plusSeconds(d.expiresIn),
             mapOf("device_code" to d.deviceCode))
@@ -193,7 +194,7 @@ object CopilotDeviceLogin : DeviceLogin {
             "device_code" to start.state.getValue("device_code"),
             "grant_type" to "urn:ietf:params:oauth:grant-type:device_code",
         ), "application/x-www-form-urlencoded")
-        if (r.status == 429 || r.status >= 500) throw ApiException("Accesso a GitHub non riuscito (HTTP ${r.status}).", r.status)
+        githubHttpError(r.status, r.body)?.let { throw ApiException(it, r.status) }
         return when (val p = githubPoll(r.body)) {
             GithubPoll.Pending -> DevicePoll.Pending
             GithubPoll.SlowDown -> DevicePoll.SlowDown
@@ -341,10 +342,27 @@ object GeminiService : Service(
         return try {
             Parsers.gemini(Http.require(r))
         } catch (e: ApiException) {
-            // mod. 42: query interna non valida (firma cambiata, formato nuovo): riserva dalla pagina dei consumi.
-            // Non per 429 e 5xx; senza rete o con la pagina che non arriva resta l'errore della query.
-            if (!geminiPageFallbackWanted(e.status)) throw e
-            GeminiPageReader.read(http, credential, Instant.now()) ?: throw e
+            // mod. 42: query interna non valida (formato non riconosciuto o firma rifiutata con un 4xx): riserva
+            // dalla pagina dei consumi. Non per 429, 5xx, rete o account senza limiti. Dopo un tentativo dalla
+            // pagina fallito, il prossimo non prima di un'ora. Se la pagina non serve resta l'errore della query.
+            if (!geminiPageFallbackWanted(e.status, e.formatChanged)) throw e
+            if (!geminiPageAttemptDue(store.geminiPageFailedAt, System.currentTimeMillis())) throw e
+            val page = try {
+                GeminiPageReader.read(http, credential, Instant.now())
+            } catch (c: CancellationException) {
+                throw c
+            } catch (a: AuthException) {
+                store.geminiPageFailedAt = System.currentTimeMillis()
+                throw a
+            } catch (p: Exception) {
+                null   // testo della pagina non riconosciuto: vale l'errore della query, non questo
+            }
+            if (page == null) {
+                store.geminiPageFailedAt = System.currentTimeMillis()
+                throw e
+            }
+            store.geminiPageFailedAt = 0L
+            page
         }
     }
 }

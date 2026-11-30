@@ -26,7 +26,8 @@ import kotlin.math.roundToInt
  */
 
 class AuthException(message: String) : Exception(message)
-class ApiException(message: String, val status: Int = 0, val body: String = "") : Exception(message)
+/** [formatChanged]: la risposta è arrivata ma ha un formato che l'app non riconosce (es. Google l'ha cambiata). */
+class ApiException(message: String, val status: Int = 0, val body: String = "", val formatChanged: Boolean = false) : Exception(message)
 
 /** Accetta un header Cookie completo oppure il solo valore del cookie principale. */
 fun cookieHeader(credential: String, defaultName: String): String {

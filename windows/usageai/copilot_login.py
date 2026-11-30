@@ -92,6 +92,14 @@ def github_poll(text: str) -> GithubPoll:
     return GithubPoll(TOKEN, token)
 
 
+def github_http_error(status: int, text: str) -> str | None:
+    """Codice HTTP che basta da solo: 429, 5xx o un 4xx senza JSON (pagina d'errore) → «Accesso a GitHub non
+    riuscito (HTTP N).»; None se la risposta va letta (GitHub manda i suoi errori in JSON, anche con 200)."""
+    if status == 429 or status >= 500 or (400 <= status < 500 and _obj(text) is None):
+        return f"Accesso a GitHub non riuscito (HTTP {status})."
+    return None
+
+
 def github_device_code(text: str) -> GithubDeviceCode:
     o = _obj(text)
     if o is None:
@@ -138,8 +146,8 @@ def login(client_id: str, post=post_form, on_code=None, cancelled=lambda: False,
     if not client_id:
         raise LoginError("Accesso con GitHub non disponibile in questa versione.")
     status, text = post(DEVICE_CODE_URL, {"client_id": client_id, "scope": "read:user"})
-    if status == 429 or status >= 500:
-        raise LoginError(f"Accesso a GitHub non riuscito (HTTP {status}).")
+    if (err := github_http_error(status, text)) is not None:
+        raise LoginError(err)
     code = github_device_code(text)
     if on_code is not None:
         on_code(code)
@@ -156,8 +164,8 @@ def login(client_id: str, post=post_form, on_code=None, cancelled=lambda: False,
             return None
         status, text = post(TOKEN_URL, {"client_id": client_id, "device_code": code.device_code,
                                         "grant_type": GRANT_TYPE})
-        if status == 429 or status >= 500:
-            raise LoginError(f"Accesso a GitHub non riuscito (HTTP {status}).")
+        if (err := github_http_error(status, text)) is not None:
+            raise LoginError(err)
         p = github_poll(text)
         if p.kind == TOKEN:
             return p.value

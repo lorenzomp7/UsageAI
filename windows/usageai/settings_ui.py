@@ -109,16 +109,31 @@ def _copilot_login_box(tab, row: int, cred_var, client_id: str | None = None, po
             cancel.set()
             win.destroy()
 
+        def on_destroy(event):
+            # Anche quando si chiude tutta la finestra Impostazioni: l'attesa nel thread si ferma.
+            if event.widget is win:
+                cancel.set()
+
         ttk.Button(win, text="Apri la pagina", command=lambda: webbrowser.open(uri["url"])).grid(
             row=2, column=0, padx=(12, 4), pady=12)
         ttk.Button(win, text="Copia codice", command=copy_code).grid(row=2, column=1, padx=4, pady=12)
         ttk.Button(win, text="Annulla", command=close).grid(row=2, column=2, padx=(4, 12), pady=12)
         win.protocol("WM_DELETE_WINDOW", close)
+        win.bind("<Destroy>", on_destroy, add="+")
 
         def ui(f):
-            """Aggiorna l'interfaccia dal thread dell'attesa."""
+            """Aggiorna l'interfaccia dal thread dell'attesa; niente dopo la chiusura della finestra."""
+            def safe():
+                if cancel.is_set():
+                    return
+                try:
+                    f()
+                except tk.TclError:
+                    pass   # finestra chiusa nel frattempo
+            if cancel.is_set():
+                return
             try:
-                box.after(0, f)
+                box.after(0, safe)
             except (RuntimeError, tk.TclError):
                 pass   # finestra già chiusa
 

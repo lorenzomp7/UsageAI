@@ -241,11 +241,80 @@ class StatoCopilotGeminiTest {
         assertTrue(geminiPageNeedsLogin("https://accounts.google.com/v3/signin/identifier?continue=https%3A%2F%2Fgemini.google.com"))
         assertFalse(geminiPageNeedsLogin("https://gemini.google.com/usage?hl=en"))
         assertFalse(geminiPageNeedsLogin("non un indirizzo"))
-        assertTrue(geminiPageFallbackWanted(404))
-        assertTrue(geminiPageFallbackWanted(400))
-        assertTrue(geminiPageFallbackWanted(0))
-        assertFalse(geminiPageFallbackWanted(429))
-        assertFalse(geminiPageFallbackWanted(503))
+        assertTrue(geminiPageFallbackWanted(404, false))   // firma rifiutata
+        assertTrue(geminiPageFallbackWanted(400, false))
+        assertTrue(geminiPageFallbackWanted(0, true))      // risposta arrivata ma formato non riconosciuto
+        assertFalse(geminiPageFallbackWanted(0, false))    // rete o account senza limiti
+        assertFalse(geminiPageFallbackWanted(429, false))
+        assertFalse(geminiPageFallbackWanted(503, false))
+    }
+
+    // ---------------- Correzioni della revisione (mod. 8, 11 e 42) ----------------
+
+    private fun geminiError(body: String): ApiException =
+        try { Parsers.gemini(body); throw AssertionError("attesa ApiException") } catch (e: ApiException) { e }
+
+    /** La riserva parte per un formato cambiato, non per «Questo account Google non riporta limiti…». */
+    @Test fun pageFallbackOnlyForChangedFormat() {
+        val noLimits = geminiError("""[{"data":{"viewer":{"rpcs":{"getUsageInfo":{"pools":[]}}}}}]""")
+        assertTrue(noLimits.message!!.startsWith("Questo account Google non riporta limiti"))
+        assertFalse(noLimits.formatChanged)
+        assertFalse(geminiPageFallbackWanted(noLimits.status, noLimits.formatChanged))
+        for (body in listOf("non json", """{"altro":1}""", """[{"data":{"viewer":{"rpcs":{}}}}]""")) {
+            val e = geminiError(body)
+            assertTrue(body, e.formatChanged)
+            assertTrue(body, geminiPageFallbackWanted(e.status, e.formatChanged))
+        }
+    }
+
+    @Test fun pageRetryNotBeforeOneHour() {
+        val t = now.toEpochMilli()
+        assertTrue(geminiPageAttemptDue(0L, t))                                  // mai fallita
+        assertFalse(geminiPageAttemptDue(t - 59 * 60_000L, t))                   // fallita 59 minuti fa
+        assertTrue(geminiPageAttemptDue(t - 60 * 60_000L, t))                    // un'ora dopo: si riprova
+        assertTrue(geminiPageAttemptDue(t + 5 * 60_000L, t))                     // orologio tornato indietro
+    }
+
+    /** consent.google.com (o altro) non è la pagina dei consumi: resta l'errore della query. */
+    @Test fun pageElsewhereKeepsQueryError() {
+        assertTrue(geminiPageElsewhere("https://consent.google.com/ml?continue=https://gemini.google.com/usage"))
+        assertTrue(geminiPageElsewhere("non un indirizzo"))
+        assertFalse(geminiPageElsewhere("https://gemini.google.com/usage?hl=en"))
+        assertFalse(geminiPageElsewhere("https://accounts.google.com/v3/signin/identifier"))   // accesso: AuthException
+    }
+
+    /** Dopo più di 60 minuti senza controlli (Doze) lo stesso disservizio non si notifica di nuovo. */
+    @Test fun statusAlertComparesWithSavedLevelWithoutExpiry() {
+        val t = now.toEpochMilli()
+        val saved = ServiceStatus(StatusLevel.MAJOR, "Giù", "https://status.claude.com", t - 2 * 3_600_000L, t - 3 * 3_600_000L)
+        assertEquals(StatusLevel.UNKNOWN, staleStatus(saved, now).level)   // per la schermata è vecchio…
+        val (next, alert) = applyStatusRead(saved, StatusLevel.MAJOR, "Ancora giù", saved.page, now)
+        assertFalse(alert)                                                   // …ma non per la notifica
+        assertEquals(saved.since, next.since)
+        val minor = saved.copy(level = StatusLevel.MINOR)
+        assertTrue(applyStatusRead(minor, StatusLevel.MAJOR, "Giù", saved.page, now).second)
+        assertTrue(applyStatusRead(null, StatusLevel.MAJOR, "", saved.page, now).second)
+        assertFalse(applyStatusRead(saved, StatusLevel.NONE, "", saved.page, now).second)
+    }
+
+    /** Il widget si ridisegna solo se pallini o righe cambiano, non per la sola ora della lettura. */
+    @Test fun statusesVisiblyChangedIgnoresReadTime() {
+        val t = now.toEpochMilli()
+        val a = ServiceStatus(StatusLevel.MINOR, "Lento", "p", t - 60_000L, t - 60_000L)
+        assertFalse(statusesVisiblyChanged(mapOf("claude" to a), mapOf("claude" to a.copy(checkedAt = t)), now))
+        assertTrue(statusesVisiblyChanged(mapOf("claude" to a), mapOf("claude" to a.copy(level = StatusLevel.MAJOR)), now))
+        assertTrue(statusesVisiblyChanged(emptyMap(), mapOf("claude" to a), now))
+        val old = a.copy(checkedAt = t - 2 * 3_600_000L)   // vecchio: non mostrato; la lettura nuova lo rimostra
+        assertTrue(statusesVisiblyChanged(mapOf("claude" to old), mapOf("claude" to a.copy(checkedAt = t)), now))
+    }
+
+    @Test fun githubHttpErrorTexts() {
+        assertEquals("Accesso a GitHub non riuscito (HTTP 404).", githubHttpError(404, "<html>Not Found</html>"))
+        assertEquals("Accesso a GitHub non riuscito (HTTP 422).", githubHttpError(422, ""))
+        assertNull(githubHttpError(400, """{"error":"incorrect_device_code"}"""))   // errore in JSON: si legge
+        assertEquals("Accesso a GitHub non riuscito (HTTP 429).", githubHttpError(429, """{"error":"x"}"""))
+        assertEquals("Accesso a GitHub non riuscito (HTTP 502).", githubHttpError(502, ""))
+        assertNull(githubHttpError(200, "non json"))
     }
 
     /** Specifica: «query non valida → stessi valori dalla pagina». Stessi valori nella risposta GraphQL e nel testo. */

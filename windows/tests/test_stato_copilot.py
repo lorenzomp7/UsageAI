@@ -69,8 +69,8 @@ def test_google_incident_future_end_and_long_text():
 
 # ---------------- Mod. 8: stato nel tempo ----------------
 
-def _s(level, at=NOW, since=None):
-    return stato.ServiceStatus(level, "Partial System Outage", "https://status.claude.com", at, since)
+def _s(level, at=NOW, since=None, text="Partial System Outage"):
+    return stato.ServiceStatus(level, text, "https://status.claude.com", at, since)
 
 
 def test_should_alert():
@@ -225,7 +225,7 @@ def test_menu_shows_status(monkeypatch, tmp_path):
             def __init__(self, text, action):
                 self.text, self.action = text, action
     items = list(a.status_items(_Pystray))
-    assert [i.text for i in items] == ["Stato di Claude: Disservizio in corso: Partial System Outage"]
+    assert [i.text for i in items] == ["Stato di Claude: Partial System Outage"]   # senza «Disservizio in corso:»
 
 
 # ---------------- Mod. 11: Copilot con il codice di GitHub ----------------
@@ -340,5 +340,109 @@ def test_settings_box_fills_the_token(monkeypatch):
         for _ in range(20):
             root.update()
         assert var.get() == "gho_finto123"
+    finally:
+        root.destroy()
+
+
+# ---------------- Correzioni della revisione (mod. 8 e 11) ----------------
+
+def test_voce_menu_without_repeating_the_kind():
+    assert stato.voce_menu("Claude", _s(stato.MAJOR)) == "Stato di Claude: Partial System Outage"
+    assert stato.voce_menu("Claude", _s(stato.MINOR, text="")) == "Stato di Claude: Problemi lievi in corso"
+    assert stato.voce_menu("Claude", _s(stato.MAJOR, text=" ")) == "Stato di Claude: Disservizio in corso"
+    assert stato.voce_menu("Claude", _s(stato.NONE)) is None and stato.voce_menu("Claude", None) is None
+    lunga = stato.voce_menu("Claude", _s(stato.MAJOR, text="x" * 300))
+    assert len(lunga) == 100 and lunga.endswith("…")
+
+
+def test_apply_read_compares_with_saved_level_without_expiry():
+    """Dopo più di 60 minuti senza controlli (sospensione) lo stesso disservizio non si notifica di nuovo."""
+    saved = _s(stato.MAJOR, at=NOW - timedelta(hours=2), since=NOW - timedelta(hours=3))
+    new, alert = stato.apply_read(saved, stato.MAJOR, "Ancora giù", "https://status.claude.com", NOW)
+    assert alert is False and new.since == saved.since
+    new, alert = stato.apply_read(_s(stato.MINOR), stato.MAJOR, "Giù", "https://status.claude.com", NOW)
+    assert alert is True
+    assert stato.apply_read(None, stato.MAJOR, "", "p", NOW)[1] is True
+
+
+def test_aggiorna_no_repeat_after_sleep(monkeypatch, tmp_path):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    app = _App(Settings(status_alerts_enabled=True), ["claude"])
+    url = "https://status.claude.com/api/v2/status.json"
+    stato.aggiorna(app, NOW, http=_Http({url: (200, _fx("statuspage-major.json"))}))
+    assert len(app.notes) == 1
+    stato.aggiorna(app, NOW + timedelta(minutes=95), http=_Http({url: (200, _fx("statuspage-major.json"))}))
+    assert len(app.notes) == 1   # PC sospeso 95 minuti durante lo stesso disservizio: nessuna seconda notifica
+
+
+def test_status_reads_stay_out_of_the_diagnostic_log(monkeypatch, tmp_path):
+    from usageai.providers import base
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    seen, saved = [], []
+    monkeypatch.setattr(base, "DIAGNOSI", [lambda u, st, t: seen.append(u)])
+    monkeypatch.setattr(base, "OSSERVATORI", [lambda u, t: saved.append(u)])
+    app = _App(Settings(), ["claude", "codex"])
+    http = _Http({"https://status.claude.com/api/v2/status.json": (200, _fx("statuspage-minor.json")),
+                  "https://status.openai.com/api/v2/status.json": (503, "")})
+    out = stato.aggiorna(app, NOW, http=http)
+    assert out["claude"].level == stato.MINOR and "codex" not in out
+    assert seen == [] and saved == []
+
+
+def test_status_timeout_is_short():
+    timeouts = []
+
+    class _H:
+        def get(self, url, headers=None, timeout=None):
+            timeouts.append(timeout)
+            return _Resp(200, _fx("statuspage-none.json"))
+    stato._leggi(_H(), stato.SOURCES[0], NOW)
+    assert timeouts == [stato.TIMEOUT] and stato.TIMEOUT <= 8
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (404, "<html>Not Found</html>", "Accesso a GitHub non riuscito (HTTP 404)."),
+    (422, "", "Accesso a GitHub non riuscito (HTTP 422)."),
+    (400, '{"error":"incorrect_device_code"}', None),   # errore in JSON: si legge la risposta
+    (429, '{"error":"x"}', "Accesso a GitHub non riuscito (HTTP 429)."),
+    (502, "", "Accesso a GitHub non riuscito (HTTP 502)."),
+    (200, "non json", None),
+])
+def test_github_http_error(status, body, expected):
+    assert cl.github_http_error(status, body) == expected
+
+
+def test_login_4xx_not_json_shows_the_code():
+    post, _ = _fake_post([(404, "<html>Not Found</html>")])
+    with pytest.raises(cl.LoginError, match=r"^Accesso a GitHub non riuscito \(HTTP 404\)\.$"):
+        cl.login("client-di-prova", post=post, sleep=lambda s: None)
+    post, _ = _fake_post([(200, DEVICE), (403, "Forbidden")])
+    with pytest.raises(cl.LoginError, match=r"HTTP 403"):
+        cl.login("client-di-prova", post=post, sleep=lambda s: None)
+
+
+def test_settings_closed_during_login_stops_the_thread(monkeypatch):
+    """Chiusa la finestra Impostazioni durante l'attesa: il thread si ferma e non tocca più l'interfaccia."""
+    tk = pytest.importorskip("tkinter")
+    from usageai.settings_ui import _copilot_login_box
+    try:
+        root = tk.Tk()
+    except tk.TclError as e:
+        pytest.skip(f"nessun display: {e}")
+    try:
+        frame = tk.Frame(root)
+        var = tk.StringVar(master=root, value="vecchio")
+        works = []
+        post, calls = _fake_post([(200, DEVICE)] + [(200, '{"access_token":"gho_finto123"}')] * 5)
+        box = _copilot_login_box(frame, 0, var, client_id="client-di-prova", post=post, start=works.append)
+        button = next(w for w in box.winfo_children() if str(w.cget("text") if "text" in w.keys() else "")
+                      == "Accedi con GitHub")
+        button.invoke()
+        frame.destroy()   # come chiudere la finestra Impostazioni: la finestra del codice sparisce con lei
+        root.update()
+        monkeypatch.setattr(cl, "_sleep", lambda s: None)
+        works[0]()        # l'attesa (qui nel thread principale) vede l'annullamento
+        root.update()
+        assert len(calls) == 1 and var.get() == "vecchio"
     finally:
         root.destroy()

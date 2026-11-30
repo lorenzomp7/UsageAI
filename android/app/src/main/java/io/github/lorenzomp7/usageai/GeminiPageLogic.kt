@@ -18,8 +18,19 @@ import java.time.temporal.TemporalAdjusters
  * La pagina si carica con hl=en per avere i titoli inglesi (anche questo da verificare).
  */
 
-/** La query interna ha fallito in un modo per cui vale la pena leggere la pagina (non per 429 o errori del servizio). */
-fun geminiPageFallbackWanted(status: Int): Boolean = status != 429 && status < 500
+/**
+ * La query interna ha fallito in un modo per cui vale la pena leggere la pagina: risposta con un formato non
+ * riconosciuto ([formatChanged]) o rifiutata con un 4xx (firma cambiata). Non per 429, 5xx, rete o un account
+ * che semplicemente non riporta limiti («Questo account Google non riporta limiti…»).
+ */
+fun geminiPageFallbackWanted(status: Int, formatChanged: Boolean): Boolean =
+    formatChanged || (status in 400..499 && status != 429)
+
+/** Dopo un tentativo dalla pagina fallito, il prossimo non prima di un'ora (la WebView è pesante). */
+const val GEMINI_PAGE_RETRY_MS = 60 * 60 * 1000L
+
+fun geminiPageAttemptDue(lastFailedMs: Long, nowMs: Long): Boolean =
+    lastFailedMs <= 0 || nowMs < lastFailedMs || nowMs - lastFailedMs >= GEMINI_PAGE_RETRY_MS
 
 /** La pagina è pronta: ha un titolo noto e almeno una percentuale. */
 fun geminiPageReady(text: String): Boolean {
@@ -31,6 +42,15 @@ fun geminiPageReady(text: String): Boolean {
 /** L'URL finale è la pagina di accesso di Google: i cookie non valgono più. */
 fun geminiPageNeedsLogin(finalUrl: String): Boolean =
     runCatching { URI(finalUrl).host?.lowercase() == "accounts.google.com" }.getOrDefault(false)
+
+/**
+ * La pagina è finita fuori da gemini.google.com ma non sull'accesso (es. consent.google.com, il consenso ai
+ * cookie): non dice niente sui consumi, quindi resta l'errore della query.
+ */
+fun geminiPageElsewhere(finalUrl: String): Boolean {
+    val host = runCatching { URI(finalUrl).host?.lowercase() }.getOrNull() ?: return true
+    return host != "gemini.google.com" && host != "accounts.google.com"
+}
 
 /**
  * Due finestre (sessione e settimana) con le stesse chiavi ed etichette della query, così gli avvisi continuano,

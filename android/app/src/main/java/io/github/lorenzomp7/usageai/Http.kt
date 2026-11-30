@@ -4,7 +4,9 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.view.View
 import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -42,20 +44,25 @@ class Http(private val context: Context) {
 
     private suspend fun userAgent(): String = withContext(Dispatchers.Main) { WebSettings.getDefaultUserAgent(context) }
 
-    /** GET semplice. Non lancia per i codici HTTP, solo per la rete. */
-    suspend fun get(url: String, headers: Map<String, String>): Resp = request("GET", url, headers, null)
+    /**
+     * GET semplice. Non lancia per i codici HTTP, solo per la rete. [timeoutMs] vale per la connessione e per
+     * ogni lettura; con [diag] falso la richiesta non va nel registro diagnostico (stato dei servizi, mod. 8).
+     */
+    suspend fun get(url: String, headers: Map<String, String>, timeoutMs: Int = 20_000, diag: Boolean = true): Resp =
+        request("GET", url, headers, null, timeoutMs, diag)
 
     /** POST con corpo (JSON o modulo). Non lancia per i codici HTTP, solo per la rete. */
     suspend fun post(url: String, headers: Map<String, String>, body: String, contentType: String): Resp =
         request("POST", url, headers + ("Content-Type" to contentType), body)
 
-    private suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?): Resp {
+    private suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?,
+                                timeoutMs: Int = 20_000, diag: Boolean = true): Resp {
         val ua = userAgent()
         return withContext(Dispatchers.IO) {
             val conn = URL(url).openConnection() as HttpURLConnection
             try {
-                conn.connectTimeout = 20_000
-                conn.readTimeout = 20_000
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
                 conn.instanceFollowRedirects = true
                 conn.requestMethod = method
                 conn.setRequestProperty("User-Agent", ua)
@@ -67,10 +74,10 @@ class Http(private val context: Context) {
                 val status = conn.responseCode
                 val stream = if (status >= 400) conn.errorStream else conn.inputStream
                 val text = stream?.bufferedReader()?.use { it.readText() } ?: ""
-                DiagLog.http(context, url, status, text)   // mod. 41: registro diagnostico, già mascherato
+                if (diag) DiagLog.http(context, url, status, text)   // mod. 41: registro diagnostico, già mascherato
                 Resp(status, text)
             } catch (e: IOException) {
-                DiagLog.network(context, url, e.javaClass.simpleName)   // mod. 41: solo il nome dell'errore
+                if (diag) DiagLog.network(context, url, e.javaClass.simpleName)   // mod. 41: solo il nome dell'errore
                 throw ApiException("Rete non disponibile")
             } finally {
                 conn.disconnect()
@@ -137,11 +144,16 @@ class Http(private val context: Context) {
             written.forEach { c ->   // i cookie «__Host-» non accettano Domain
                 cm.setCookie(cookieUrl, if (c.startsWith("__Host-")) "$c; Path=/; Secure" else "$c; Domain=.google.com; Path=/; Secure")
             }
-            cm.flush()
+            // Niente flush qui: i cookie servono solo in memoria per questo caricamento, mai su disco.
             val wv = WebView(context.applicationContext)
             try {
                 wv.settings.javaScriptEnabled = true
                 wv.settings.domStorageEnabled = true
+                // Fuori da una finestra la WebView ha misura 0: con una misura da telefono la pagina si dispone
+                // e innerText non arriva vuoto.
+                wv.measure(View.MeasureSpec.makeMeasureSpec(1080, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(1920, View.MeasureSpec.EXACTLY))
+                wv.layout(0, 0, 1080, 1920)
                 wv.webViewClient = WebViewClient()   // i link restano nella WebView invisibile, niente browser
                 wv.loadUrl(url)
                 val result = withTimeoutOrNull(timeoutMs) {
@@ -168,6 +180,9 @@ class Http(private val context: Context) {
                 result
             } finally {
                 wv.stopLoading()
+                // Niente resti della pagina: cache, localStorage e IndexedDB dell'origine letta.
+                wv.clearCache(true)
+                WebStorage.getInstance().deleteOrigin("https://$host")
                 wv.destroy()
                 // Cancello i cookie scritti e quelli aggiunti durante il caricamento.
                 val toRemove = written.map { it.substringBefore('=').trim() }.toSet() + (names() - before)

@@ -24,6 +24,8 @@ object UsageChecker {
 
     suspend fun check(context: Context) {
         mutex.withLock { checkLocked(context) }
+        // mod. 8: stato dei servizi dopo la consegna degli avvisi e fuori dal Mutex: lento o annullato non tocca i consumi
+        if (ServiceStatusCheck.run(context)) UsageWidget.updateAll(context)
     }
 
     private suspend fun checkLocked(context: Context) {
@@ -76,7 +78,6 @@ object UsageChecker {
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()
-        ServiceStatusCheck.run(context, http, activeIds, now)   // mod. 8: stato dei servizi, senza credenziali
         ResetAlarm.update(context, now)   // mod. 57
         AlertDelivery.deliver(context, alerts, store.lastWindows, now)   // mod. 5, 26, 38
         UsageWidget.updateAll(context)

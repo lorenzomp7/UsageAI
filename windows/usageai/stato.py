@@ -134,6 +134,23 @@ def status_line(s: ServiceStatus | None) -> str | None:
     return f"{head}: {s.text}" if s.text.strip() else head
 
 
+def apply_read(saved: ServiceStatus | None, level: str, text: str, page: str,
+               now: datetime) -> tuple[ServiceStatus, bool]:
+    """Lettura riuscita: (stato nuovo, notificare?). Il confronto usa il livello salvato senza scadenza: dopo più
+    di 60 minuti senza controlli (sospensione) lo stesso disservizio non si notifica di nuovo. since resta."""
+    new = next_status(saved, level, text, page, now)
+    return new, should_alert_status(saved, new)
+
+
+def voce_menu(name: str, s: ServiceStatus | None) -> str | None:
+    """«Stato di Claude: <descrizione>» per il menu; senza descrizione il tipo di problema. None se va tutto bene."""
+    if s is None or s.level not in (MINOR, MAJOR):
+        return None
+    desc = s.text.strip() or ("Problemi lievi in corso" if s.level == MINOR else "Disservizio in corso")
+    text = f"Stato di {name}: {desc}"
+    return text if len(text) <= 100 else text[:99] + "…"
+
+
 def google_due(last: datetime | None, now: datetime) -> bool:
     return last is None or now - last >= GOOGLE_EVERY
 
@@ -184,7 +201,7 @@ class UrllibHttp:
 
     Uno nuovo a ogni lettura: niente stato condiviso fra i thread e nessun cookie dei servizi."""
 
-    def get(self, url: str, headers: dict, timeout: float = 20):
+    def get(self, url: str, headers: dict, timeout: float = 8):
         req = urllib.request.Request(url, headers={"User-Agent": "UsageAI", **headers})
         try:
             with urllib.request.urlopen(req, timeout=timeout) as r:
@@ -193,9 +210,17 @@ class UrllibHttp:
             return _Resp(e.code, e.read().decode("utf-8", "replace") if e.fp else "")
 
 
+TIMEOUT = 8   # secondi per collegarsi e per ogni lettura, come nell'app Android
+
+
 def _leggi(http, src: Source, now: datetime) -> tuple[str, str]:
-    from .providers import base
-    _, text = base.request(http, src.api_url, {"Accept": "application/json"}, auth_codes=())
+    """Una pagina di stato. Senza base.request: niente registro diagnostico (mod. 41) né salvataggio delle
+    risposte, che le letture di stato riempirebbero."""
+    r = http.get(src.api_url, headers={"Accept": "application/json"}, timeout=TIMEOUT)
+    status = getattr(r, "status_code", 0)
+    if status != 200:
+        raise StatusError(f"Pagina di stato non disponibile (HTTP {status}).")
+    text = getattr(r, "text", "") or ""
     return parse_google_incidents(text, now) if src.google else parse_statuspage(text)
 
 
@@ -238,10 +263,10 @@ def aggiorna(app, now: datetime, http=None, tz=None) -> dict:
         read = results.get(src.provider)
         if read is None:
             continue
-        before = stale_status(old[src.provider], now) if src.provider in old else None
-        new = next_status(old.get(src.provider), read[0], read[1], src.page_url, now)
+        # Confronto con il livello salvato senza scadenza: dopo la sospensione lo stesso disservizio non si ripete.
+        new, alert = apply_read(old.get(src.provider), read[0], read[1], src.page_url, now)
         updated[src.provider] = new
-        if should_alert_status(before, new) and settings.status_alerts_enabled and not quiet_now:
+        if alert and settings.status_alerts_enabled and not quiet_now:
             name = PROVIDER_NAMES.get(src.provider, src.provider)
             desc = (new.text or "Disservizio in corso").rstrip(".")
             app.notify(f"{name}: disservizio in corso", f"{desc}. La pagina di stato è nel menu di UsageAI.")

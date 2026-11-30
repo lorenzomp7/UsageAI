@@ -15,11 +15,15 @@ object GeminiPageReader {
     /** hl=en: tentativo per avere i titoli inglesi della pagina (da verificare). */
     private const val URL = "https://gemini.google.com/usage?hl=en"
 
-    /** Finestre lette dalla pagina; null se la pagina non si è caricata (niente rete, tempo scaduto). */
+    /**
+     * Finestre lette dalla pagina; null se la pagina non si è caricata (niente rete, tempo scaduto) o è finita
+     * altrove (es. consent.google.com): allora resta l'errore della query.
+     */
     suspend fun read(http: Http, credential: String, now: Instant): List<UsageWindow>? {
         val cookies = cookieHeader(credential, "__Secure-1PSID").split(";").map { it.trim() }.filter { '=' in it }
         val (text, finalUrl) = http.pageText(URL, "https://gemini.google.com", cookies, ::geminiPageReady) ?: return null
         if (geminiPageNeedsLogin(finalUrl)) throw AuthException("Accesso a Gemini scaduto: copia di nuovo i cookie.")
+        if (geminiPageElsewhere(finalUrl)) return null
         return parseGeminiPage(text, now)
     }
 }

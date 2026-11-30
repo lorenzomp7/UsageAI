@@ -32,6 +32,15 @@ sealed class GithubPoll {
     data class Failed(val message: String) : GithubPoll()
 }
 
+/**
+ * Codice HTTP che basta da solo: 429, 5xx o un 4xx senza JSON (pagina d'errore) → «Accesso a GitHub non riuscito
+ * (HTTP N).»; null se la risposta va letta (GitHub manda i suoi errori in JSON, anche con 200).
+ */
+fun githubHttpError(status: Int, body: String): String? {
+    val json = runCatching { Json.parseToJsonElement(body.trim()) as? JsonObject }.getOrNull() != null
+    return if (status == 429 || status >= 500 || (status in 400..499 && !json)) "Accesso a GitHub non riuscito (HTTP $status)." else null
+}
+
 /** Risposta di /login/device/code. Un errore o un dato non sicuro lancia [ApiException] con un testo per l'utente. */
 fun githubDeviceCode(json: String): GithubDeviceCode {
     val o = runCatching { Json.parseToJsonElement(json.trim()) as? JsonObject }.getOrNull()

@@ -106,6 +106,21 @@ fun staleStatus(s: ServiceStatus, now: Instant): ServiceStatus =
 fun shouldAlertStatus(old: ServiceStatus?, new: ServiceStatus): Boolean =
     new.level == StatusLevel.MAJOR && old?.level != StatusLevel.MAJOR
 
+/**
+ * Lettura riuscita: (stato nuovo, notificare?). Il confronto usa il livello salvato senza scadenza: dopo più di
+ * 60 minuti senza controlli (Doze) lo stesso disservizio non si notifica di nuovo. [ServiceStatus.since] resta.
+ */
+fun applyStatusRead(saved: ServiceStatus?, level: StatusLevel, text: String, page: String, now: Instant): Pair<ServiceStatus, Boolean> {
+    val next = nextStatus(saved, level, text, page, now)
+    return next to shouldAlertStatus(saved, next)
+}
+
+/** Pallini e righe cambiano (livello, testo o pagina, con la scadenza dei 60 minuti); l'ora della lettura non conta. */
+fun statusesVisiblyChanged(old: Map<String, ServiceStatus>, new: Map<String, ServiceStatus>, now: Instant): Boolean {
+    fun visible(m: Map<String, ServiceStatus>) = m.mapValues { (_, s) -> staleStatus(s, now).let { Triple(it.level, it.text, it.page) } }
+    return visible(old) != visible(new)
+}
+
 /** Riga da mostrare sotto il servizio; null se va tutto bene o lo stato non è noto. */
 fun statusLine(s: ServiceStatus?): String? {
     val head = when (s?.level) {

@@ -234,11 +234,9 @@ class UsageApp:
         """Mod. 8: «Stato di Claude: <descrizione>» per ogni servizio con problemi in corso; apre la pagina di stato."""
         for p in self.providers:
             s = getattr(self, "status", {}).get(p.id)
-            line = stato.status_line(s)
-            if line:
-                text = f"Stato di {p.name}: {line.removeprefix('● ')}"
-                yield pystray.MenuItem(text if len(text) <= 100 else text[:99] + "…",
-                                       lambda *_, page=s.page: webbrowser.open(page))
+            text = stato.voce_menu(p.name, s)
+            if text:
+                yield pystray.MenuItem(text, lambda *_, page=s.page: webbrowser.open(page))
 
     def refresh_now(self, *_):
         self._wake.set()

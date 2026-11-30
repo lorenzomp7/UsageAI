@@ -17,6 +17,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withTimeoutOrNull
 import java.time.Instant
 import java.util.concurrent.ConcurrentHashMap
@@ -49,34 +50,54 @@ object StatusPrefs {
     fun setGoogleAt(context: Context, ms: Long) = prefs(context).edit().putLong("status_google_at", ms).apply()
 }
 
-/** Lettura delle pagine di stato pubbliche, senza credenziali né cookie. */
+/**
+ * Lettura delle pagine di stato pubbliche, senza credenziali né cookie. Gira dopo il controllo dei consumi e
+ * fuori dal suo Mutex (UsageChecker.check): lenta o annullata non ferma mai gli avvisi di consumo.
+ */
 object ServiceStatusCheck {
     private const val CHANNEL = "status"
+    /** Per ogni pagina: 8 s per collegarsi e 8 s per ogni lettura, così l'I/O bloccante resta entro il limite totale. */
+    private const val READ_TIMEOUT_MS = 8_000
+    private const val TOTAL_TIMEOUT_MS = 20_000L
+    /** Una lettura alla volta: se ne è già in corso una, questa si salta (niente notifiche doppie). */
+    private val running = Mutex()
 
-    suspend fun run(context: Context, http: Http, activeIds: Set<String>, now: Instant) {
-        try {
-            check(context, http, activeIds, now)
+    /** Servizi accesi e con credenziale, come nel controllo dei consumi. */
+    fun activeIds(context: Context): Set<String> {
+        val store = Store(context)
+        return SERVICES.filter { store.isEnabled(it.id) && store.credential(it.id) != null }.map { it.id }.toSet()
+    }
+
+    /** true se gli stati salvati sono cambiati (allora va ridisegnato il widget). */
+    suspend fun run(context: Context, now: Instant = Instant.now()): Boolean {
+        if (!running.tryLock()) return false
+        return try {
+            check(context, Http(context), activeIds(context), now)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            // lo stato dei servizi non deve mai fermare il controllo dei consumi
+            false   // lo stato dei servizi non deve mai fermare il controllo dei consumi
+        } finally {
+            running.unlock()
         }
     }
 
-    private suspend fun check(context: Context, http: Http, activeIds: Set<String>, now: Instant) {
-        if (!StatusPrefs.enabled(context)) return
+    private suspend fun check(context: Context, http: Http, activeIds: Set<String>, now: Instant): Boolean {
+        if (!StatusPrefs.enabled(context)) return false
         val old = StatusPrefs.statuses(context)
         val googleNow = googleDue(StatusPrefs.googleAt(context), now)
         val sources = STATUS_SOURCES.filter { it.provider in activeIds && (!it.google || googleNow) }
         if (sources.any { it.google }) StatusPrefs.setGoogleAt(context, now.toEpochMilli())
         // Risultati raccolti man mano: con il tempo scaduto restano quelli già arrivati.
         val read = ConcurrentHashMap<String, Pair<StatusLevel, String>>()
-        withTimeoutOrNull(20_000) {
+        withTimeoutOrNull(TOTAL_TIMEOUT_MS) {
             coroutineScope {
                 sources.map { src ->
                     async {
                         runCatching {
-                            val body = Http.require(http.get(src.apiUrl, mapOf("Accept" to "application/json")))
+                            // Fuori dal registro diagnostico (mod. 41): le letture di stato lo riempirebbero.
+                            val body = Http.require(http.get(src.apiUrl, mapOf("Accept" to "application/json"),
+                                timeoutMs = READ_TIMEOUT_MS, diag = false))
                             read[src.provider] = if (src.google) parseGoogleIncidents(body, now) else parseStatuspage(body)
                         }
                     }
@@ -86,12 +107,13 @@ object ServiceStatusCheck {
         val updated = old.filterKeys { it in activeIds }.toMutableMap()
         for (src in sources) {
             val (level, text) = read[src.provider] ?: continue   // errore: resta lo stato di prima (vecchio dopo 60 min)
-            val before = old[src.provider]?.let { staleStatus(it, now) }
-            val next = nextStatus(old[src.provider], level, text, src.pageUrl, now)
+            // Confronto con il livello salvato senza scadenza: dopo Doze lo stesso disservizio non si ripete.
+            val (next, notify) = applyStatusRead(old[src.provider], level, text, src.pageUrl, now)
             updated[src.provider] = next
-            if (shouldAlertStatus(before, next)) alert(context, src.provider, next, now)
+            if (notify) alert(context, src.provider, next, now)
         }
         StatusPrefs.setStatuses(context, updated)
+        return statusesVisiblyChanged(old, updated, now)
     }
 
     /** Disservizio grave appena iniziato: mai nelle ore di silenzio e senza coda. */

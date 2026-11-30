@@ -8,13 +8,15 @@ on:
     paths: ["windows/**", "fixtures/**", "tools/**"]
   workflow_dispatch:
 
+# Sola lettura: solo il job che pubblica può scrivere nella release.
 permissions:
-  contents: write
+  contents: read
 
-# Un solo build per volta: un push nuovo annulla quello vecchio ancora in corso.
+# Un solo build per volta. Fuori da main un push nuovo annulla quello vecchio ancora in corso; su main
+# invece il build in corso finisce sempre (il nuovo aspetta), così la pubblicazione non si ferma a metà.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
@@ -37,6 +39,48 @@ jobs:
       - name: Test
         run: python -m pytest -q tests
 
+      # Mod. 35: numero della build dentro l'exe, per riconoscere le versioni nuove.
+      - name: Numero della build
+        shell: bash
+        run: printf 'BUILD = %s\nCOMMIT = "%s"\n' "$GITHUB_RUN_NUMBER" "${GITHUB_SHA:0:7}" > usageai/_build.py
+
+      # Mod. 9: exe piccolo solo per la barra di stato di Claude Code (cartella, senza scompattare a ogni avvio).
+      - name: Crea usageai-barra.exe
+        run: >
+          pyinstaller --noconfirm --onedir --console
+          --name usageai-barra
+          --distpath dist-barra --workpath build-barra
+          --hidden-import usageai._build
+          --exclude-module tkinter --exclude-module _tkinter
+          --exclude-module keyring --exclude-module PIL
+          --exclude-module pystray --exclude-module curl_cffi
+          --exclude-module cffi --exclude-module win32ctypes
+          barra.py
+
+      - name: L'exe della barra non contiene moduli inutili
+        shell: bash
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          from PyInstaller.archive.readers import CArchiveReader
+          root = Path("dist-barra/usageai-barra")
+          bad = ("keyring", "PIL", "pystray", "curl_cffi", "tkinter", "_tkinter")
+          files = [p.relative_to(root).as_posix() for p in root.rglob("*")]
+          print("\n".join(sorted(f for f in files if f.count("/") <= 1)))
+          mods = []
+          arch = CArchiveReader(str(root / "usageai-barra.exe"))
+          for name in arch.toc:
+              if name.startswith("PYZ"):
+                  mods += list(arch.open_embedded_archive(name).toc)
+          assert mods, "nessun modulo letto dall'archivio dell'exe della barra: controllo non valido"
+          assert "usageai.statusline" in mods, "usageai.statusline manca nell'exe della barra"
+          def wrong(x):
+              return any(x == b or x.startswith(b + ".") or ("/" + b) in x for b in bad)
+          found = [x for x in files + mods if wrong(x)]
+          print(f"{len(files)} file, {len(mods)} moduli")
+          assert not found, f"moduli inutili nell'exe della barra: {found}"
+          EOF
+
       - name: Crea UsageAI.exe
         run: >
           pyinstaller --noconfirm --onefile --windowed
@@ -45,7 +89,27 @@ jobs:
           --collect-all curl_cffi
           --hidden-import pystray._win32
           --hidden-import keyring.backends.Windows
+          --hidden-import usageai._build
+          --add-data "dist-barra/usageai-barra;barra"
           main.py
+
+      - name: L'exe della barra è dentro UsageAI.exe
+        run: |
+          python - <<'EOF'
+          from PyInstaller.archive.readers import CArchiveReader
+          import re
+          names = [n.replace("\\", "/") for n in CArchiveReader("dist/UsageAI.exe").toc]
+          need = {
+              "usageai-barra.exe": lambda n: n == "barra/usageai-barra.exe",
+              "python3*.dll": lambda n: re.fullmatch(r"barra/_internal/python3\d*\.dll", n) is not None,
+              "base_library.zip": lambda n: n == "barra/_internal/base_library.zip",
+          }
+          for what, ok in need.items():
+              found = [n for n in names if ok(n)]
+              print(what, found)
+              assert found, f"{what} della barra manca dentro UsageAI.exe"
+          EOF
+        shell: bash
 
       - name: Prova che l'exe parta
         shell: pwsh
@@ -56,18 +120,129 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "UsageAI.exe avviato correttamente"
 
+      # Mod. 9: la barra deve leggere stdin, scrivere stdout ed essere veloce (Claude Code la lancia a ogni messaggio).
+      - name: Prova la barra di stato
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "usageai-barra"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $env:APPDATA = $dir
+          Set-Content -Path in.json -NoNewline -Value '{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":4102444800}}}'
+          function Prova($exe) {
+            $sw = [System.Diagnostics.Stopwatch]::StartNew()
+            $p = Start-Process -FilePath $exe -ArgumentList "--statusline" -RedirectStandardInput in.json -RedirectStandardOutput out.txt -NoNewWindow -Wait -PassThru
+            $sw.Stop()
+            if ($p.ExitCode -ne 0) { throw "$exe --statusline è uscito con $($p.ExitCode)" }
+            $out = Get-Content -Path out.txt -Raw -Encoding utf8
+            if ($out -notmatch "12%") { throw "$($exe): uscita inattesa '$out'" }
+            return $sw.ElapsedMilliseconds
+          }
+          $small = "dist-barra\usageai-barra\usageai-barra.exe"
+          Prova $small | Out-Null                       # primo avvio (antivirus, cache del disco)
+          $times = @(1..3 | ForEach-Object { Prova $small }) | Sort-Object
+          $median = $times[1]
+          Write-Host "usageai-barra.exe: $($times -join ', ') ms (mediana $median ms)"
+          if ($median -gt 1000) { throw "usageai-barra.exe troppo lento: $median ms (massimo 1000)" }
+          if (-not (Test-Path (Join-Path $dir "UsageAI\claude-statusline.jsonl"))) { throw "manca claude-statusline.jsonl" }
+          $big = Prova "dist\UsageAI.exe"              # UsageAI.exe --statusline resta valido (più lento)
+          Write-Host "UsageAI.exe --statusline: $big ms"
+
+      - name: Prova la barra di stato da Git Bash
+        shell: bash
+        run: |
+          out=$(bash -c "dist-barra/usageai-barra/usageai-barra.exe --statusline" < in.json)
+          echo "uscita: $out"
+          case "$out" in *12%*) ;; *) echo "::error::barra da Git Bash: uscita inattesa"; exit 1 ;; esac
+
+      # Mod. 35: descrizione della build per l'avviso di nuova versione (letta dall'app Windows).
+      - name: Scrivi update-windows.json
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import datetime, hashlib, json, os, subprocess
+          with open("dist/UsageAI.exe", "rb") as f:
+              sha = hashlib.sha256(f.read()).hexdigest()
+          notes = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          info = {
+              "build": int(os.environ["GITHUB_RUN_NUMBER"]),
+              "sha256": sha,
+              # exe con il numero della build: resta coerente con lo sha256 anche se UsageAI.exe cambia
+              "exe": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI-{os.environ['GITHUB_RUN_NUMBER']}.exe",
+              "commit": os.environ["GITHUB_SHA"][:7],
+              "notes": notes[:300],
+              "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("update-windows.json", "w", encoding="utf-8") as f:
+              json.dump(info, f, ensure_ascii=False, indent=2)
+          print(json.dumps(info, ensure_ascii=False, indent=2))
+          EOF
+
       - uses: actions/upload-artifact@v4
         with:
           name: UsageAI-windows
-          path: windows/dist/UsageAI.exe
+          path: |
+            windows/dist/UsageAI.exe
+            windows/update-windows.json
+
+  # Pubblica nella release: solo su main, unico job con il permesso di scrittura.
+  pubblica:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: windows
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: UsageAI-windows
+          path: windows
 
       - name: Pubblica nella release «ultima-build»
-        if: github.ref == 'refs/heads/main'
-        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
-          gh release upload ultima-build dist/UsageAI.exe --clobber
+          # Il numero di build nuovo deve superare quello pubblicato.
+          # JSON assente = primo giro; un errore di download invece ferma tutto.
+          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
+          if grep -qx 'update-windows.json' asset.txt; then
+            gh release download ultima-build --pattern update-windows.json --output pubblicato.json
+            python3 - <<'EOF'
+          import json, sys
+          old = json.load(open("pubblicato.json", encoding="utf-8")).get("build", 0)
+          new = json.load(open("update-windows.json", encoding="utf-8"))["build"]
+          print(f"build pubblicata {old}, nuova {new}")
+          if not isinstance(old, int) or new <= old:
+              sys.exit(f"::error::build {new} non più alta di quella pubblicata ({old}): pubblicazione fermata")
+          EOF
+          else
+            echo "Nessun update-windows.json pubblicato: niente confronto."
+          fi
+          # Prima l'exe numerato, poi il JSON che lo indica: JSON ed exe restano sempre coerenti.
+          cp dist/UsageAI.exe "dist/UsageAI-${GITHUB_RUN_NUMBER}.exe"
+          gh release upload ultima-build "dist/UsageAI-${GITHUB_RUN_NUMBER}.exe" --clobber
+          gh release upload ultima-build update-windows.json --clobber
+          gh release upload ultima-build dist/UsageAI.exe --clobber     # link fisso per lo scaricamento a mano
+          # Tiene l'exe appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
+          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
+          python3 - <<'EOF' | tr -d '\r' > vecchi.txt
+          import os, re
+          cur = int(os.environ["GITHUB_RUN_NUMBER"])
+          nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.exe", n.strip())))
+          nums = [n for n in nums if n < cur]
+          for n in nums[:-2]:
+              print(f"UsageAI-{n}.exe")
+          EOF
+          while read -r a; do
+            a=${a%$'\r'}
+            if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
+          done < vecchi.txt

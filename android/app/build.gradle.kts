@@ -11,18 +11,29 @@ android {
         applicationId = "io.github.lorenzomp7.usageai"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
+        // Su GitHub Actions cresce a ogni build (serve all'aggiornamento dall'app, mod. 35): il workflow
+        // imposta USAGEAI_VERSION_CODE = 1000 + numero della build. In locale resta 7.
+        versionCode = System.getenv("USAGEAI_VERSION_CODE")?.toIntOrNull() ?: 7
         versionName = "2.5"
     }
 
-    // Chiave di firma fissa nella repo: ogni build di GitHub Actions si installa sopra la precedente
-    // senza dover disinstallare l'app. È una chiave di debug, non adatta al Play Store.
     signingConfigs {
         getByName("debug") {
             storeFile = file("debug.keystore")
             storePassword = "android"
             keyAlias = "androiddebugkey"
             keyPassword = "android"
+        }
+    }
+
+    // L'APK pubblicato è la build release: non debuggable, così con il debug USB non si leggono
+    // impostazioni e credenziali. Stesso applicationId: si installa sopra le versioni precedenti.
+    // Gradle la produce senza firma: la firma il workflow con apksigner (chiave segreta solo nel job
+    // «firma-pubblica» su main, debug.keystore per le build di prova). Nessun segreto passa da Gradle.
+    buildTypes {
+        getByName("release") {
+            isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 

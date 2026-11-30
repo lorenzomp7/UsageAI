@@ -8,20 +8,26 @@ on:
     paths: ["android/**", "fixtures/**"]
   workflow_dispatch:
 
+# Sola lettura: solo il job firma-pubblica può scrivere nella release.
 permissions:
-  contents: write
+  contents: read
 
-# Un solo build per volta: un push nuovo annulla quello vecchio ancora in corso.
+# Un solo build per volta. Fuori da main un push nuovo annulla quello vecchio ancora in corso; su main
+# invece il build in corso finisce sempre (il nuovo aspetta), così la pubblicazione non si ferma a metà.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Compila e prova, senza secret e senza environment: gira su ogni branch e PR.
   build:
     runs-on: ubuntu-latest
+    env:
+      PUBBLICA: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     defaults:
       run:
         working-directory: android
+        shell: bash      # bash -eo pipefail: un errore di gradle non resta nascosto dietro tee
     steps:
       - uses: actions/checkout@v4
 
@@ -34,29 +40,216 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
-      - name: Test e APK
-        run: gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log
+      # Mod. 35: versionCode che cresce a ogni build, così l'app riconosce le versioni nuove.
+      - name: versionCode automatico
+        run: echo "USAGEAI_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - name: Test
+        run: gradle --no-daemon testDebugUnitTest 2>&1 | tee build.log
+
+      # Build release (non debuggable) senza firma: la firma la mette apksigner.
+      - name: APK
+        run: gradle --no-daemon assembleRelease 2>&1 | tee -a build.log
 
       - name: Errori di compilazione e test in evidenza
         if: failure()
         run: |
-          grep -E '^e: |FAILED|AssertionError|Exception at|expected:<' build.log | head -40 | \
+          grep -E '^e: |FAILED|AssertionError|Exception at|expected:<|Lint found|Error:' build.log | head -40 | \
             sed -E 's/^/::error::/' || true
 
-      - name: Rinomina APK
-        run: cp app/build/outputs/apk/debug/app-debug.apk UsageAI.apk
+      - name: Report di lint in caso di errore
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsageAI-android-lint
+          if-no-files-found: ignore
+          path: |
+            android/app/build/reports/
+            android/app/build/intermediates/lint_vital*/
+            android/build.log
 
-      - uses: actions/upload-artifact@v4
+      - name: Strumenti di Android (zipalign, apksigner)
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Build-tools: $tools"
+          echo "BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+
+      # Sempre allineato prima della firma (apksigner firma con lo schema v2, che vuole l'APK allineato).
+      - name: Allinea l'APK
+        run: |
+          "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk UsageAI-non-firmato.apk
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-non-firmato.apk
+
+      # Fuori da main: APK di prova firmato con debug.keystore, installabile ma non pubblicabile.
+      - name: Firma di prova (debug.keystore)
+        if: env.PUBBLICA != 'true'
+        run: |
+          "$BUILD_TOOLS/apksigner" sign --ks app/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android --out UsageAI.apk UsageAI-non-firmato.apk
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs UsageAI.apk | grep 'SHA-256 digest'
+
+      - name: Carica l'APK di prova
+        if: env.PUBBLICA != 'true'
+        uses: actions/upload-artifact@v4
         with:
           name: UsageAI-android
           path: android/UsageAI.apk
 
+      - name: Carica l'APK da firmare
+        if: env.PUBBLICA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsageAI-android-non-firmato
+          path: android/UsageAI-non-firmato.apk
+
+  # Firma con la chiave segreta e pubblica. Solo su main: i secret stanno nell'Environment «firma»,
+  # limitato al branch main, e questo job non esegue Gradle né il codice dell'app.
+  firma-pubblica:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: firma
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: android
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: versionCode automatico
+        run: echo "USAGEAI_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: UsageAI-android-non-firmato
+          path: android
+
+      - name: Strumenti di Android (zipalign, apksigner)
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Build-tools: $tools"
+          echo "BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+
+      # Il keystore va in un file temporaneo fuori dalla repo; i valori non vengono mai stampati.
+      - name: Firma con la chiave segreta
+        env:
+          KEYSTORE_B64: ${{ secrets.USAGEAI_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.USAGEAI_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.USAGEAI_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.USAGEAI_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Mancano i secret della chiave di firma (USAGEAI_KEYSTORE_BASE64, USAGEAI_KEYSTORE_PASSWORD, USAGEAI_KEY_ALIAS nell'Environment «firma»): APK non pubblicato."
+            exit 1
+          fi
+          umask 077
+          ks="$RUNNER_TEMP/usageai-firma.keystore"
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$ks" || {
+            echo "::error::USAGEAI_KEYSTORE_BASE64 non è un base64 valido"; exit 1; }
+          export KS_PASS
+          export KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
+          "$BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" \
+            --key-pass env:KEY_PASS --out UsageAI.apk UsageAI-non-firmato.apk
+          rm -f "$ks"
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI.apk
+
+      - name: Cancella il keystore subito dopo la firma
+        if: always()
+        run: rm -f "$RUNNER_TEMP/usageai-firma.keystore"
+
+      # Il certificato dell'APK deve essere quello fissato nell'app (UpdateLogic.kt).
+      - name: Controlla la firma dell'APK
+        run: |
+          digest=$("$BUILD_TOOLS/apksigner" verify --print-certs UsageAI.apk \
+            | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          expected=$(sed -n 's/.*const val SIGNING_CERT_SHA256 = "\([0-9a-f]\{64\}\)".*/\1/p' \
+            app/src/main/java/io/github/lorenzomp7/usageai/UpdateLogic.kt)
+          echo "Certificato dell'APK: ${digest:-nessuno}"
+          if [ -z "$expected" ] || [ "$digest" != "$expected" ]; then
+            echo "::error::L'APK non è firmato con la chiave attesa (atteso $expected, trovato ${digest:-nessuno})"
+            exit 1
+          fi
+
+      # Mod. 35: descrizione della build per l'aggiornamento dall'app (letta dall'app Android).
+      - name: Scrivi update-android.json
+        run: |
+          python3 - <<'EOF'
+          import datetime, hashlib, json, os, re, subprocess
+          with open("UsageAI.apk", "rb") as f:
+              sha = hashlib.sha256(f.read()).hexdigest()
+          with open("app/build.gradle.kts", encoding="utf-8") as f:
+              m = re.search(r'versionName\s*=\s*"([^"]+)"', f.read())
+          notes = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          info = {
+              "versionCode": int(os.environ["USAGEAI_VERSION_CODE"]),
+              "versionName": m.group(1) if m else "",
+              "sha256": sha,
+              # APK con il numero della build: resta coerente con lo sha256 anche se UsageAI.apk cambia
+              "apk": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI-{os.environ['USAGEAI_VERSION_CODE']}.apk",
+              "commit": os.environ["GITHUB_SHA"][:7],
+              "notes": notes[:300],
+              "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("update-android.json", "w", encoding="utf-8") as f:
+              json.dump(info, f, ensure_ascii=False, indent=2)
+          print(json.dumps(info, ensure_ascii=False, indent=2))
+          EOF
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UsageAI-android-firmato
+          path: |
+            android/UsageAI.apk
+            android/update-android.json
+
       - name: Pubblica nella release «ultima-build»
-        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
-          gh release upload ultima-build UsageAI.apk --clobber
+          # Il versionCode nuovo deve superare quello pubblicato, altrimenti Android rifiuterebbe l'aggiornamento.
+          # JSON assente = primo giro; un errore di download invece ferma tutto.
+          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
+          if grep -qx 'update-android.json' asset.txt; then
+            gh release download ultima-build --pattern update-android.json --output pubblicato.json
+            python3 - <<'EOF'
+          import json, sys
+          old = json.load(open("pubblicato.json", encoding="utf-8")).get("versionCode", 0)
+          new = json.load(open("update-android.json", encoding="utf-8"))["versionCode"]
+          print(f"versionCode pubblicato {old}, nuovo {new}")
+          if not isinstance(old, int) or new <= old:
+              sys.exit(f"::error::versionCode {new} non più alto di quello pubblicato ({old}): pubblicazione fermata")
+          EOF
+          else
+            echo "Nessun update-android.json pubblicato: niente confronto."
+          fi
+          # Prima l'APK numerato, poi il JSON che lo indica: JSON e APK restano sempre coerenti.
+          cp UsageAI.apk "UsageAI-${USAGEAI_VERSION_CODE}.apk"
+          gh release upload ultima-build "UsageAI-${USAGEAI_VERSION_CODE}.apk" --clobber
+          gh release upload ultima-build update-android.json --clobber
+          gh release upload ultima-build UsageAI.apk --clobber     # link fisso per lo scaricamento a mano
+          # Tiene l'APK appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
+          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
+          python3 - <<'EOF' | tr -d '\r' > vecchi.txt
+          import os, re
+          cur = int(os.environ["USAGEAI_VERSION_CODE"])
+          nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.apk", n.strip())))
+          nums = [n for n in nums if n < cur]
+          for n in nums[:-2]:
+              print(f"UsageAI-{n}.apk")
+          EOF
+          while read -r a; do
+            a=${a%$'\r'}
+            if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
+          done < vecchi.txt

@@ -11,13 +11,18 @@
     <!-- mod. 62: vibrazione breve al tocco sul pulsante aggiorna del widget «più servizi» -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
+
+        <!-- Mod. 35: esito dell'installazione dell'aggiornamento (PackageInstaller). -->
+        <receiver android:name=".InstallResultReceiver" android:exported="false" />
 
         <activity
             android:name=".MainActivity"

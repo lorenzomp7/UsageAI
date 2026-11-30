@@ -6,7 +6,7 @@ Servizi supportati:
 
 | Servizio | Cosa legge | Accesso su Android | Accesso su Windows |
 |---|---|---|---|
-| **Claude** | Sessione 5 ore, settimana, settimane per modello (anche Fable), spesa extra del mese, reset dei limiti disponibili | Login nell'app, link email o `sessionKey` | `sessionKey` |
+| **Claude** | Sessione 5 ore, settimana, settimane per modello (anche Fable), spesa extra del mese, reset dei limiti disponibili | Login nell'app, link email o `sessionKey` | `sessionKey`; in più, facoltativa, la barra di stato di Claude Code |
 | **ChatGPT / Codex** | Sessione 5 ore e settimana di Codex, limiti aggiuntivi, spesa del workspace, crediti, reset disponibili | **Codice** (accesso dal browser), login nell'app o cookie | Da solo, se usi la CLI di Codex (tramite `codex app-server`); altrimenti cookie |
 | **Gemini** | Sessione 5 ore e settimana del piano Google AI | Cookie (Google blocca il login nelle app) | Cookie |
 | **Cursor** | Uso incluso del mese, pool API e Auto, spesa extra | Login nell'app o `WorkosCursorSessionToken` | `WorkosCursorSessionToken` |
@@ -49,6 +49,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Ore di silenzio | spento | Di notte (23-7 di default) le notifiche non critiche aspettano la fine e arrivano in un solo riassunto |
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
+| Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
 
 Come funzionano:
 
@@ -99,7 +100,25 @@ Nota: GitHub sospende i workflow programmati (la Sentinella) dopo 60 giorni senz
 - `UsageAI.apk` → aprilo dal telefono e installalo (va consentita l'installazione da fonti sconosciute per il browser).
 - `UsageAI.exe` → avvialo su Windows. SmartScreen potrebbe avvisarti perché l'exe non è firmato: «Ulteriori informazioni» → «Esegui comunque».
 
-L'APK è firmato con una chiave di debug fissa (`android/app/debug.keystore`), così ogni nuova versione si installa sopra la precedente senza disinstallare. Passando dalla versione 1 (solo Claude) le soglie, lo stato e il login di Claude restano.
+L'APK pubblicato è una **build release** (non «debuggable»: con il debug USB non si possono leggere impostazioni e credenziali) firmata con una **chiave di firma segreta**, sempre la stessa, così ogni nuova versione si installa sopra la precedente senza disinstallare. Il workflow ha due job:
+
+- `build`, su ogni branch e PR, **senza secret**: test, build release senza firma, allineamento con `zipalign`. Fuori da `main` firma l'APK di prova con `android/app/debug.keystore` (installabile ma non pubblicato). Se la compilazione o il lint della release falliscono, il report è nell'artifact `UsageAI-android-lint`.
+- `firma-pubblica`, solo per i push e gli avvii manuali su `main` (anche quelli della Sentinella): scarica l'APK non firmato, lo firma con `apksigner` usando la chiave segreta, controlla che il certificato sia quello fissato nell'app, pubblica e cancella subito il file temporaneo della chiave. Non esegue Gradle né il codice dell'app. Se i secret mancano si ferma con «Mancano i secret della chiave di firma».
+
+**Dove mettere i secret**: non tra i secret della repo (li potrebbe leggere un workflow modificato su un altro branch), ma in un **Environment chiamato `firma` limitato al branch `main`**: Settings → Environments → New environment → nome `firma` → Deployment branches and tags: «Selected branches and tags» → aggiungi `main`. Lì aggiungi `USAGEAI_KEYSTORE_BASE64` (il keystore in base64), `USAGEAI_KEYSTORE_PASSWORD`, `USAGEAI_KEY_ALIAS` e, se la password della chiave è diversa da quella del keystore, `USAGEAI_KEY_PASSWORD`. **Prima di unire su `main`** questa versione del workflow, crea l'Environment `firma` già limitato a `main`: se manca, al primo uso GitHub lo crea da solo **senza limiti di branch**. E se i quattro secret (`USAGEAI_KEYSTORE_BASE64`, `USAGEAI_KEYSTORE_PASSWORD`, `USAGEAI_KEY_ALIAS`, `USAGEAI_KEY_PASSWORD`) sono già tra i Secrets della repo (Settings → Secrets and variables → Actions → Repository secrets), **eliminali da lì**: devono stare solo nell'Environment. Conviene anche proteggere `main` (Settings → Rules o Branches: niente push forzati né cancellazione, e se vuoi modifiche solo tramite PR), perché chi può scrivere su `main` può usare la chiave.
+
+Passando dalla versione 1 (solo Claude) le soglie, lo stato e il login di Claude restano.
+
+**Custodisci la chiave**: tienine una copia (keystore e password) fuori da GitHub, in un posto sicuro. Se va persa, nessuna versione nuova si potrà più installare sopra quelle esistenti: servirebbe una chiave nuova e una reinstallazione su ogni telefono. Se finisce in mano ad altri, potrebbero firmare APK che l'app accetterebbe come aggiornamenti.
+
+**Passaggio alla chiave segreta (una volta sola)**: le installazioni fatte prima di questo cambio sono firmate con `debug.keystore` e Android non installa sopra un APK con una firma diversa. **Prima disinstalla UsageAI, poi installa** `UsageAI.apk` dalla release [Ultima build](../../releases/tag/ultima-build); installarlo sopra non funziona. Impostazioni e credenziali vanno reinserite; da lì in poi gli aggiornamenti arrivano dall'app. Le versioni 2.5 e precedenti non hanno ancora l'aggiornamento dall'app, quindi non avvisano: il passaggio va fatto a mano. Le versioni con l'aggiornamento dall'app ma firmate con la chiave vecchia se ne accorgono e, invece di provare l'aggiornamento, spiegano gli stessi passi.
+
+## Aggiornare le app
+
+- **Android**: all'apertura e una volta al giorno l'app legge `update-android.json` dalla release «Ultima build». Se c'è una versione più nuova arriva **una notifica per versione** (canale «Aggiornamenti»); in fondo alla schermata principale, sezione «Aggiornamenti», vedi la versione installata e quella disponibile, e il pulsante «Controlla aggiornamenti». All'apertura, una versione nuova mai vista apre una volta la finestra di aggiornamento. Premendo «Installa» l'app scarica l'APK, controlla che lo **SHA-256** sia quello pubblicato e che la **firma** sia uguale a quella dell'app installata, poi Android chiede conferma (se l'app nel frattempo è finita in background, la conferma arriva come notifica). Un APK scaricato male, diverso da quello pubblicato o firmato con un'altra chiave viene rifiutato. Finché la chiave di firma resta segreta, questo protegge anche da un APK costruito ad arte. La prima volta Android chiede di consentire a UsageAI l'installazione di app sconosciute. Dati e credenziali restano. L'installazione parte solo da un pulsante nell'app, mai da sola.
+- **Windows**: all'avvio e ogni 24 ore l'app legge `update-windows.json`. Se c'è un exe più nuovo ricevi una notifica e nel menu dell'icona compare **«Nuova versione disponibile (build N): scarica»**, che apre il download. Chiudi UsageAI e sostituisci il vecchio `UsageAI.exe` nello stesso posto (così l'avvio automatico e il collegamento a Claude Code continuano a funzionare).
+- Ogni build di GitHub Actions ha un numero che cresce da solo: su Android il `versionCode` è 1000 + numero della build, su Windows il numero della build è dentro l'exe. Solo dai push su `main` la release riceve l'APK o l'exe con il numero nel nome (`UsageAI-1057.apk`, `UsageAI-57.exe`, tenuti gli ultimi 3), poi il file JSON che li indica, poi le copie con il nome fisso `UsageAI.apk` e `UsageAI.exe` per lo scaricamento a mano. Su `main` un build già partito non viene annullato da un push nuovo, e la pubblicazione si ferma se il numero non è più alto di quello già pubblicato.
+- Per lo sviluppo: le build locali hanno `versionCode` 7 (`assembleDebug` è firmata con `debug.keystore`, `assembleRelease` esce senza firma) e non si installano sopra quelle di GitHub senza disinstallare; l'exe avviato con `python main.py` non avvisa mai.
 
 ## Come prendere le credenziali
 
@@ -115,6 +134,44 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **Kimi Code**: crea una chiave API nella console di Kimi Code (kimi.com/code) e incollala. Su Windows non serve se usi la CLI di Kimi Code (legge `%USERPROFILE%\.kimi-code\credentials\kimi-code.json`; se il login è scaduto apri Kimi Code).
 - **Mistral**: admin.mistral.ai/subscription → `F12` → Network → ricarica → richiesta «subscription» → tutto il valore di `cookie` (deve contenere `ory_session_…`).
 - **OpenRouter**: crea una chiave su openrouter.ai/settings/keys. Per avere un avviso utile dalle un limite di spesa (giornaliero, settimanale o mensile).
+
+## Claude Code: limiti dalla barra di stato (solo Windows)
+
+Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può leggere i limiti di Claude (sessione 5 ore e settimana) dalla sua barra di stato: si aggiornano a ogni messaggio, senza aspettare il controllo, e restano visibili anche quando il `sessionKey` scade (con la nota «solo mentre usi Claude Code»). Il `sessionKey` resta la fonte principale.
+
+- **Collegare**: Impostazioni → scheda Claude → «Collega a Claude Code». UsageAI salva la barra di stato che avevi, fa una copia di sicurezza di `~/.claude/settings.json` (`settings.json.usageai-AAAAMMGG-HHMMSS.bak`), copia in `%APPDATA%\UsageAI\barra-<build>` un piccolo exe solo per la barra (`usageai-barra.exe`, senza interfaccia: parte in pochi decimi di secondo) e lo registra come comando della barra. La barra di prima continua a essere mostrata: UsageAI la esegue e ne stampa l'output; se prima non ne avevi una, mostra «UsageAI · 5 ore 23% · settimana 41%».
+- **Scollegare**: «Scollega» rimette la barra di stato di prima, identica (o la toglie, se prima non c'era).
+- `settings.json` viene modificato solo quando premi uno dei due pulsanti. Se non è un JSON valido, o se la barra attuale non è quella di UsageAI, non viene toccato.
+- **Cosa viene salvato**: solo le percentuali e gli orari di reset, in `%APPDATA%\UsageAI\claude-statusline.jsonl` (poche centinaia di righe, le più vecchie si cancellano). Niente cartelle, sessioni o altro dal JSON di Claude Code.
+- **Non usa il login di Claude Code**: legge solo il JSON che Claude Code passa alla barra di stato, mai `~/.claude/.credentials.json` né i token OAuth (le condizioni di Anthropic non ne permettono l'uso fuori dalle sue app).
+- Spostare, rinominare (es. `UsageAI-2.5.exe`) o aggiornare `UsageAI.exe` non rompe la barra: Claude Code usa la copia in `%APPDATA%\UsageAI\barra-<build>`, che resta quella della versione con cui hai collegato. **Dopo un aggiornamento premi di nuovo «Collega»** per passare all'exe della barra della nuova versione (la copia vecchia viene tolta). Se hai fatto puntare a mano la barra di un progetto (`.claude/settings.json` del progetto) alla copia vecchia, aggiorna anche quel percorso. **Non cancellare la cartella `%APPDATA%\UsageAI`** senza aver premuto prima «Scollega», altrimenti la barra di stato di Claude Code resta vuota.
+- Il comando deve funzionare sia in Git Bash sia in PowerShell, quindi senza virgolette: se il percorso di `%APPDATA%` contiene spazi o lettere accentate (es. nome utente «Lorenzo M»), UsageAI usa il nome corto di Windows (8.3, es. `C:/Users/LORENZ~1/…`) o `~/AppData/…`; se nessuno dei due va, «Collega» lo dice e non cambia nulla.
+- Se «Scollega» non trova la barra salvata (`%APPDATA%\UsageAI\statusline-originale.json`), non tocca `settings.json` e indica l'ultima copia di sicurezza da ripristinare a mano.
+- Se la barra di prima si aggiornava a tempo (`refreshInterval`), con UsageAI lo fa al massimo ogni 30 secondi.
+- Claude Code usa la barra con questa precedenza: impostazioni gestite dall'organizzazione, poi `.claude/settings.local.json` e `.claude/settings.json` del progetto, poi `~/.claude/settings.json` (quella che cambia UsageAI). Se una delle prime ha una barra propria, vince quella. La barra resta vuota anche nelle cartelle non ancora considerate attendibili da Claude Code o con `disableAllHooks`.
+
+## Registro diagnostico
+
+Quando un servizio smette di funzionare («Risposta di … cambiata», «Accesso scaduto»), il registro dice cosa è successo
+nelle ultime 200 richieste, una riga per richiesta (le più vecchie escono; su Android le richieste uguali di seguito,
+come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
+`2026-11-30 10:15:30 · claude · accesso negato · HTTP 401 · claude.ai/api/organizations · {"error":"invalid <rimosso>"}`.
+
+- **Contiene**: ora, servizio, esito (ok, accesso negato, troppe richieste, errore del servizio, risposta inattesa,
+  errore di rete), codice HTTP, indirizzo senza parametri e, solo per le risposte di errore, i primi 300 caratteri
+  della risposta. Le risposte riuscite (2xx) non hanno estratto, perché contengono i dati dell'account.
+- **Non contiene**: password, cookie, token, `sessionKey`, chiavi API, intestazioni (`Authorization`, `Cookie`),
+  parametri degli indirizzi, email, nomi, immagini del profilo e identificativi dell'account. La risposta viene
+  mascherata **prima** di essere tagliata (al massimo i primi 16 KB): token e chiavi diventano `<rimosso>`, nomi e
+  identificativi `<id>`, le email `utente@example.com`. Per un errore di rete c'è solo il tipo di errore. Restano
+  fuori dalla mascheratura solo forme rare (token corti senza un prefisso noto, nomi nel testo libero): prima di
+  mandarlo, dagli comunque un'occhiata.
+- **Android**: schermata principale → «Diagnosi» → «Copia log» copia il registro con la versione dell'app e di Android,
+  pronto da incollare in una chat o in una segnalazione; «Cancella» lo svuota. Il file resta nella memoria privata
+  dell'app ed è escluso dal backup e dal passaggio a un telefono nuovo.
+- **Windows**: menu dell'icona → «Apri il registro» apre `%APPDATA%\UsageAI\diagnosi.log` nell'editor di testo;
+  «Cancella il registro» lo svuota.
+- Il registro non esce mai dal dispositivo da solo: lo mandi tu, se vuoi.
 
 ## Limiti da conoscere
 

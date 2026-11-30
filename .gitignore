@@ -5,6 +5,10 @@ __pycache__/
 windows/build/
 windows/dist/
 *.spec
+windows/usageai/_build.py
+windows/update-windows.json
+windows/dist-barra/
+windows/build-barra/
 
 # Android / Gradle
 android/.gradle/
@@ -14,5 +18,6 @@ android/local.properties
 android/.idea/
 *.iml
 android/UsageAI.apk
+android/update-android.json
 
 .DS_Store

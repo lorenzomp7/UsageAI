@@ -13,6 +13,58 @@ from .core import Settings, parse_thresholds
 from .workdays import WORK_DAY_OPTIONS
 
 
+def _claude_code_box(tab, row: int) -> None:
+    """Mod. 9: «Collega a Claude Code» / «Scollega». Cambia ~/.claude/settings.json solo premendo i pulsanti."""
+    from datetime import datetime, timezone
+
+    from . import statusline, storage
+
+    box = ttk.Frame(tab)
+    box.grid(row=row, column=0, sticky="we", pady=(10, 0))
+    ttk.Separator(box).grid(row=0, column=0, columnspan=2, sticky="we", pady=(0, 8))
+    ttk.Label(box, text="Claude Code (facoltativo)", font=("Segoe UI", 9, "bold")).grid(
+        row=1, column=0, columnspan=2, sticky="w")
+    ttk.Label(box, text="Se usi Claude Code, UsageAI può leggere i limiti dalla sua barra di stato: si aggiornano "
+                        "a ogni messaggio e restano visibili anche quando il sessionKey scade. Non usa il login di "
+                        "Claude Code. La barra di prima continua a essere mostrata.",
+              foreground="#444", wraplength=430, justify="left").grid(row=2, column=0, columnspan=2, sticky="w")
+    status = tk.StringVar()
+
+    def update_status():
+        try:
+            status.set("Stato: " + statusline.link_status(statusline.settings_file()))
+        except Exception:
+            status.set("Stato: sconosciuto")
+    update_status()
+    ttk.Label(box, textvariable=status).grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+    def act(do):
+        parent = tab.winfo_toplevel()
+        try:
+            msg = do()
+        except (statusline.LinkError, ValueError, OSError) as e:
+            messagebox.showerror("Claude Code", str(e), parent=parent)
+        else:
+            messagebox.showinfo("Claude Code", msg, parent=parent)
+        update_status()
+
+    def do_link():
+        folder = storage.data_dir()
+        command, bar = statusline.prepare_command(folder)   # copia l'exe piccolo della barra in %APPDATA%
+        msg = statusline.link(statusline.settings_file(), folder, command, datetime.now(timezone.utc))
+        if statusline.is_linked(statusline.settings_file(), folder):
+            statusline.remove_old_bars(folder, keep=bar)
+        return msg
+
+    def do_unlink():
+        return statusline.unlink(statusline.settings_file(), storage.data_dir())
+
+    ttk.Button(box, text="Collega a Claude Code", command=lambda: act(do_link)).grid(
+        row=4, column=0, sticky="w", pady=(6, 0))
+    ttk.Button(box, text="Scollega", command=lambda: act(do_unlink)).grid(
+        row=4, column=1, sticky="w", pady=(6, 0), padx=(8, 0))
+
+
 def open_settings(settings: Settings, providers, configured: dict, auto: dict, autostart: bool,
                   on_save, _autoclose_ms: int | None = None) -> None:
     """Blocca finché la finestra è aperta.
@@ -121,6 +173,16 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     auto_var = check("Avvia con Windows", autostart)
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
+    # mod. 31: icona con il numero oppure con due barrette (sessione sopra, periodo lungo sotto)
+    icon_styles = {"numero": "Numero: % del periodo lungo più consumato",
+                   "barrette": "Due barrette: sessione sopra, periodo lungo sotto"}
+    ttk.Label(alerts, text="Icona nella barra").grid(row=r, column=0, sticky="w", pady=(8, 0))
+    icon_var = tk.StringVar(value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
+    ttk.Combobox(alerts, textvariable=icon_var, values=list(icon_styles.values()), state="readonly",
+                 width=48).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
+    r += 1
+    note("Numero: colore dalla finestra più critica (arancione dal 60%, rosso dall'85%). Barrette: "
+         "periodo lungo = settimana o mese; verde sotto il 50%, arancione dal 50%, rosso dall'80%.")
 
     # ---- una scheda per servizio ----
     cred_vars: dict[str, tk.StringVar] = {}
@@ -157,6 +219,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                             "resta salvata. La credenziale sta nella Gestione credenziali di Windows e viene "
                             "mandata solo al sito del servizio.",
                   foreground="#888", wraplength=430).grid(row=6, column=0, sticky="w", pady=(10, 0))
+        if p.id == "claude":
+            _claude_code_box(tab, 7)   # mod. 9
 
     def save():
         try:
@@ -186,6 +250,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),
                 interval_min=int(interval.get()),
                 record_responses=record_var.get(),
+                icon_style=next((k for k, v in icon_styles.items() if v == icon_var.get()), "numero"),
             )
             if not 1 <= new.pace_margin <= 50:
                 raise ValueError("Il margine sul ritmo va da 1 a 50 punti.")

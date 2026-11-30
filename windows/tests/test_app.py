@@ -146,3 +146,32 @@ def test_toggles_are_saved(tmp_path, monkeypatch):
                  daily_enabled=False, auth_alerts_enabled=False, disabled_providers=["gemini", "grok"])
     storage.save_settings(s)
     assert storage.load_settings() == s
+
+
+# ---------- mod. 9: barra di stato di Claude Code ----------
+
+def test_statusline_keeps_claude_visible_when_session_key_expires(tmp_path, monkeypatch):
+    from usageai import statusline
+    providers = [FakeProvider("claude", "Claude", exc=AuthError("scaduta"))]
+    a, _ = setup(tmp_path, monkeypatch, providers, {"claude": "k"})
+    now = datetime.now(timezone.utc)
+    reset = int((now + timedelta(hours=3)).timestamp())
+    statusline.append_record(storage.data_dir(), statusline.record_from_input(
+        {"rate_limits": {"five_hour": {"used_percentage": 37, "resets_at": reset}}}, now))
+    a.check_once()
+    lines = a.menu_lines()
+    assert any(line.startswith("   Sessione 5 ore: 37%") for line in lines)
+    assert any("solo mentre usi Claude Code" in line for line in lines)
+    assert "   ⚠ scaduta" in lines
+    assert a.headline() == (37, 37)
+
+
+def test_statusline_alone_counts_as_active(tmp_path, monkeypatch):
+    from usageai import statusline
+    a, _ = setup(tmp_path, monkeypatch, [FakeProvider("claude", "Claude", [])], {})
+    now = datetime.now(timezone.utc)
+    statusline.append_record(storage.data_dir(), statusline.record_from_input(
+        {"rate_limits": {"seven_day": {"used_percentage": 52, "resets_at": None}}}, now))
+    a.check_once()
+    assert a.general_error is None
+    assert [w.utilization for w in a.all_windows()] == [52]

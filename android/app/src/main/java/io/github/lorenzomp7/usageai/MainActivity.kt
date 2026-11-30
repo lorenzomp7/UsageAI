@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var longBox: CheckBox
     private lateinit var authBox: CheckBox
     private lateinit var backgroundBox: CheckBox
+    private lateinit var updateText: TextView   // mod. 35
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -66,6 +67,16 @@ class MainActivity : Activity() {
         }
         setContentView(buildUi())
         loadSettingsIntoFields()
+        // Mod. 35: controllo aggiornamenti all'apertura (e ogni 24 h in background). Una versione nuova mai
+        // mostrata apre la finestra una volta; dalla notifica la apre sempre. Con la rotazione solo lo stato.
+        Updater.schedule(this)
+        if (savedInstanceState == null) {
+            val fromNotification = intent?.getBooleanExtra(Updater.EXTRA_UPDATE, false) == true
+            intent?.removeExtra(Updater.EXTRA_UPDATE)
+            checkUpdate(silent = !fromNotification, offer = fromNotification)
+        } else {
+            checkUpdate(silent = true, offer = false, offerUnseen = false)
+        }
     }
 
     override fun onResume() {
@@ -78,6 +89,15 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(Updater.EXTRA_UPDATE, false)) {   // mod. 35
+            intent.removeExtra(Updater.EXTRA_UPDATE)
+            checkUpdate(silent = false, offer = true)
+        }
     }
 
     @Deprecated("Risultato del login")
@@ -195,6 +215,20 @@ class MainActivity : Activity() {
                 "Gli indirizzi usati per leggere il consumo non sono documentati dai produttori e potrebbero cambiare.",
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
+
+        col.addView(section("Aggiornamenti"))   // mod. 35
+        updateText = text("", 13f, dim = 0.7f)
+        col.addView(updateText)
+        col.addView(button("Controlla aggiornamenti") { checkUpdate(silent = false) })
+        showUpdateStatus(null)
+
+        col.addView(section("Diagnosi"))   // mod. 41
+        col.addView(text("Registro delle ultime 200 richieste, senza password né cookie: utile per segnalare un problema.",
+            12f, dim = 0.6f))
+        val diagButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        diagButtons.addView(smallButton("Copia log") { copyDiagLog() })
+        diagButtons.addView(smallButton("Cancella") { clearDiagLog() })
+        col.addView(diagButtons)
         return ScrollView(this).apply { addView(col) }
     }
 
@@ -497,6 +531,160 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    // ---------- aggiornamenti (mod. 35) ----------
+
+    private fun showUpdateStatus(info: UpdateInfo?) {
+        var s = try {
+            "Versione installata: ${Updater.installedVersionName(this)} (build ${Updater.installedVersionCode(this)})"
+        } catch (e: Exception) {
+            "Versione installata: sconosciuta"
+        }
+        if (info != null) s += "\nDisponibile: ${info.versionName} (build ${info.versionCode})"
+        updateText.text = s
+    }
+
+    /**
+     * Legge update-android.json. [silent]: nessun messaggio se non c'è niente di nuovo o la rete manca.
+     * [offer]: mostra sempre la finestra; [offerUnseen]: la mostra se per quella versione non è mai apparsa.
+     */
+    private fun checkUpdate(silent: Boolean, offer: Boolean = !silent, offerUnseen: Boolean = true) {
+        scope.launch {
+            try {
+                val info = Updater.check(applicationContext, notify = false)
+                showUpdateStatus(info)
+                if (info == null) {
+                    if (!silent) Toast.makeText(this@MainActivity, "Hai già l'ultima versione", Toast.LENGTH_SHORT).show()
+                } else if (offer || (offerUnseen && Updater.dialogPending(applicationContext, info))) {
+                    offerUpdate(info)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!silent) {
+                    Toast.makeText(this@MainActivity, "Controllo non riuscito: ${e.message ?: e.javaClass.simpleName}",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun offerUpdate(info: UpdateInfo) {
+        if (isFinishing || isDestroyed) return
+        Updater.markDialogShown(applicationContext, info)
+        if (Updater.installedNeedsReinstall(this)) {
+            showReinstallNeeded(info)
+            return
+        }
+        val notes = if (info.notes.isBlank()) "" else "\n${info.notes}"
+        AlertDialog.Builder(this)
+            .setTitle("Nuova versione di UsageAI")
+            .setMessage(
+                "Versione ${info.versionName} (build ${info.versionCode}).$notes\n\n" +
+                    "L'APK viene scaricato da GitHub e controllato: SHA-256 uguale a quello pubblicato e firma con " +
+                    "la chiave segreta di UsageAI, la stessa dell'app installata (scarta file corrotti, sbagliati o " +
+                    "contraffatti). Poi Android chiede di installarlo. Dati e credenziali restano."
+            )
+            .setPositiveButton("Installa") { _, _ -> installUpdate(info) }
+            .setNegativeButton("Più tardi", null)
+            .show()
+    }
+
+    /**
+     * Le installazioni firmate con la vecchia chiave di prova (debug.keystore) non si aggiornano sopra:
+     * Android rifiuta una firma diversa. Serve una reinstallazione manuale, una volta sola.
+     */
+    private fun showReinstallNeeded(info: UpdateInfo) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Reinstallazione necessaria (una volta sola)")
+            .setMessage(
+                "È uscita la versione ${info.versionName} (build ${info.versionCode}), firmata con la nuova chiave " +
+                    "segreta di UsageAI. Questa copia è firmata con la vecchia chiave di prova, quindi Android non " +
+                    "installa l'aggiornamento sopra.\n\nPer passare alla nuova firma: disinstalla UsageAI, poi scarica " +
+                    "e installa UsageAI.apk dalla release «Ultima build». Impostazioni e credenziali andranno " +
+                    "reinserite. Dopo, gli aggiornamenti tornano a funzionare dall'app."
+            )
+            .setPositiveButton("Apri la release") { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_PAGE)))
+                } catch (e: Exception) {
+                    Toast.makeText(this, RELEASE_PAGE, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Più tardi", null)
+            .show()
+    }
+
+    /** Solo da un pulsante nell'app: scarica, controlla (SHA-256 e firma) e passa l'APK all'installatore. */
+    private fun installUpdate(info: UpdateInfo) {
+        if (Updater.installedNeedsReinstall(this)) {
+            showReinstallNeeded(info)
+            return
+        }
+        if (!packageManager.canRequestPackageInstalls()) {
+            AlertDialog.Builder(this)
+                .setTitle("Permesso necessario")
+                .setMessage(
+                    "Per installare l'aggiornamento consenti a UsageAI di installare app sconosciute, poi torna qui, " +
+                        "premi «Controlla aggiornamenti» e di nuovo «Installa»."
+                )
+                .setPositiveButton("Apri impostazioni") { _, _ ->
+                    try {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                        )
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "Impostazione non trovata: cercala in Android → App → UsageAI.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Annulla", null)
+                .show()
+            return
+        }
+        Toast.makeText(this, "Scarico l'aggiornamento…", Toast.LENGTH_LONG).show()
+        scope.launch {
+            try {
+                val file = Updater.download(applicationContext, info)
+                Updater.install(applicationContext, file)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Aggiornamento non riuscito")
+                        .setMessage(e.message ?: Updater.MSG_DOWNLOAD)
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }
+    }
+
+    // ---------- registro diagnostico (mod. 41) ----------
+
+    /** Copia il registro con un'intestazione (versione dell'app e di Android) per chi deve leggerlo. */
+    private fun copyDiagLog() {
+        val count = DiagLog.count(this)
+        if (count == 0) {
+            Toast.makeText(this, "Registro vuoto", Toast.LENGTH_SHORT).show()
+            return
+        }
+        val app = try {
+            "UsageAI ${Updater.installedVersionName(this)} (build ${Updater.installedVersionCode(this)})"
+        } catch (e: Exception) {
+            "UsageAI"
+        }
+        val header = "$app · Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})"
+        val cm = getSystemService(CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("Registro UsageAI", header + "\n" + DiagLog.text(this)))
+        Toast.makeText(this, "Registro copiato ($count righe)", Toast.LENGTH_SHORT).show()
+    }
+
+    private fun clearDiagLog() {
+        DiagLog.clear(this)
+        Toast.makeText(this, "Registro cancellato", Toast.LENGTH_SHORT).show()
     }
 
     companion object {

@@ -111,6 +111,7 @@ data class WindowState(
     val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
     val unusedNotified: Boolean = false,   // mod. 5
     val dropSince: String? = null,         // ISO: da quando dura un calo sospetto prima del reset (null = nessuno)
+    val dropLast: String? = null,          // ISO: ultima lettura sospetta del calo (per i buchi oltre DROP_MAX_GAP)
 )
 
 data class Alert(val key: String, val title: String, val text: String, val critical: Boolean = false)
@@ -251,6 +252,17 @@ private fun updateDay(ws: WindowState, old: WindowState?, newWindow: Boolean, w:
 }
 
 /**
+ * Calo vero accettato (dura più di 60 minuti): da qui in poi è come una finestra nuova. Restano avvisate solo le
+ * soglie fino al valore attuale; previsione, ritmo e quota non usata si riarmano; i campioni del consumo di prima
+ * si buttano (il ritmo recente non deve vedere il salto). Restano quota di oggi e avviso di reset. Come accept_drop
+ * in core.py.
+ */
+fun acceptDrop(ws: WindowState, utilization: Double): WindowState = ws.copy(
+    notified = ws.notified.filter { it <= utilization }, forecastNotified = false, paceNotified = false,
+    paceEarly = false, unusedNotified = false, samples = emptyList(), dropSince = null, dropLast = null,
+)
+
+/**
  * Decide le notifiche. Ogni soglia scatta una volta sola per finestra.
  * Lo stato dei servizi assenti da [windows] resta com'è.
  */
@@ -274,20 +286,30 @@ fun evaluate(
         // riarmano (niente secondo «stai andando troppo veloce» al controllo dopo), la quota di oggi non riparte
         // da 0 e l'ultimo consumo vero resta per riconoscere le letture difettose di seguito (mod. 4 e 5).
         // L'avviso di reset qui non può scattare: stessa finestra e reset non ancora passato.
-        // Se il calo dura più di 60 minuti (dropSince) è vero e si accetta, tranne nell'ultima ora prima del reset.
+        // Se il calo dura più di 60 minuti (dropSince) è vero e si accetta, tranne nell'ultima ora prima del reset;
+        // un buco di più di 30 minuti tra due letture sospette (dropLast) fa ripartire il conto.
+        var accepted = false
         if (old != null && !newWindow && dropBeforeReset(w, old, now)) {
             val since: Instant? = parseInstant(old.dropSince)
-            if (since == null) {
-                newState[w.key] = old.copy(dropSince = now.toString())
+            val last: Instant? = parseInstant(old.dropLast) ?: since
+            if (since == null || last == null || Duration.between(last, now) > DROP_MAX_GAP) {
+                newState[w.key] = old.copy(dropSince = now.toString(), dropLast = now.toString())
                 continue
             }
             val oldReset: Instant = parseInstant(old.resetsAt)!!   // non null: lo controlla dropBeforeReset
             if (Duration.between(since, now) < DROP_ACCEPT_AFTER ||
                 Duration.between(now, oldReset) <= DROP_HOLD_BEFORE_RESET
-            ) continue
+            ) {
+                newState[w.key] = old.copy(dropLast = now.toString())
+                continue
+            }
+            accepted = true
         }
-        // lettura normale o calo accettato: dropSince si azzera
-        var ws = if (newWindow) WindowState(resetsAt = w.resetsAt?.toString()) else old!!.copy(dropSince = null)
+        var ws = when {
+            newWindow -> WindowState(resetsAt = w.resetsAt?.toString())
+            accepted -> acceptDrop(old!!, w.utilization)   // calo vero: come una finestra nuova
+            else -> old!!.copy(dropSince = null, dropLast = null)   // lettura normale
+        }
         ws = ws.copy(samples = addSample(ws.samples, now, w.utilization, w.isLong))   // mod. 54
         val wf: UsageWindow = enrichWindow(w, ws, settings.workDays, now, zone)        // mod. 3 e 54
         ws = updateDay(ws, old, newWindow, w, today)
@@ -404,6 +426,7 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("reset_alerted", v.resetAlerted)
             put("unused_notified", v.unusedNotified)
             put("drop_since", v.dropSince)
+            put("drop_last", v.dropLast)
         })
     }
 }.toString()
@@ -430,6 +453,7 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             resetAlerted = o.str("reset_alerted"),
             unusedNotified = (o["unused_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
             dropSince = o.str("drop_since"),
+            dropLast = o.str("drop_last"),
         )
     }.toMap()
 }

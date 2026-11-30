@@ -23,6 +23,9 @@ val RESET_ALERT_MAX_LATE: Duration = Duration.ofHours(12)
 // azzera il consumo prima di aggiornare l'ora: deve restare l'avviso di reset).
 val DROP_ACCEPT_AFTER: Duration = Duration.ofMinutes(60)
 val DROP_HOLD_BEFORE_RESET: Duration = Duration.ofHours(1)
+// Se tra due letture sospette passano più di 30 minuti (telefono in Doze, PC spento) il calo non si può dire
+// continuo: si riparte a contare da capo.
+val DROP_MAX_GAP: Duration = Duration.ofMinutes(30)
 
 /** L'allarme suona un minuto dopo il reset. */
 val RESET_ALARM_DELAY: Duration = Duration.ofMinutes(1)

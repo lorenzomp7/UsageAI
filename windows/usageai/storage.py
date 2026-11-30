@@ -133,6 +133,7 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
             unused_notified=v.get("unused_notified") is True,
             drop_since=v.get("drop_since") if isinstance(v.get("drop_since"), str) else None,
+            drop_last=v.get("drop_last") if isinstance(v.get("drop_last"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}
     if raw.get("org_id") and "claude" not in caches:

@@ -78,11 +78,14 @@ def number(value) -> float | None:
         return None
     n = None
     if isinstance(value, (int, float)):
-        n = float(value)
+        try:
+            n = float(value)            # un intero enorme non sta in un float
+        except OverflowError:
+            return None
     elif isinstance(value, str):
         try:
             n = float(value)
-        except ValueError:
+        except (ValueError, OverflowError):
             return None
     return n if n is not None and math.isfinite(n) else None
 

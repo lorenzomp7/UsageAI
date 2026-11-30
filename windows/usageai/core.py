@@ -204,7 +204,7 @@ def format_reset(resets_at: datetime | None, now: datetime) -> str:
     if resets_at is None:
         return "nessuna finestra attiva"
     delta = resets_at - now
-    if delta.total_seconds() <= 0:
+    if int(delta.total_seconds()) <= 0:     # meno di 1 secondo: come formatReset di Android
         return "reset in corso"
     hours, rem = divmod(int(delta.total_seconds()), 3600)
     minutes = rem // 60

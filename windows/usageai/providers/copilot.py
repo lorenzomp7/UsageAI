@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from ..core import Window, month_before, parse_datetime
+from ..core import Window, fmt_pct, month_before, parse_datetime
 from .base import ApiError, Provider, number, parse_json, request
 
 URL = "https://api.github.com/copilot_internal/user"
@@ -31,7 +31,8 @@ def _month_length(reset: datetime | None) -> timedelta:
 
 
 def _fmt(n: float) -> str:
-    return f"{n:.0f}" if n == int(n) else f"{n:.1f}".replace(".", ",")
+    """Interi senza decimali, altrimenti decimi con .5 per eccesso (fmt_pct), come fmt in Parsers.copilot."""
+    return f"{n:.0f}" if n == int(n) else fmt_pct(n)
 
 
 def parse(data: dict) -> list[Window]:

@@ -392,7 +392,8 @@ object Parsers {
         }
         val length = reset?.let { monthLengthEndingAt(it) } ?: Duration.ofDays(30)
         val credits = (root["token_based_billing"] as? JsonPrimitive)?.booleanOrNull == true
-        fun fmt(n: Double) = if (n == Math.floor(n)) "%.0f".format(n) else "%.1f".format(java.util.Locale.US, n).replace('.', ',')
+        // Interi senza decimali, altrimenti decimi con .5 per eccesso (fmtPct), come _fmt in copilot.py.
+        fun fmt(n: Double) = if (n == Math.floor(n)) "%.0f".format(n) else fmtPct(n)
         val out = mutableListOf<UsageWindow>()
         val notes = mutableListOf<UsageWindow>()
         for ((key, label) in listOf("premium_interactions" to (if (credits) "Crediti AI del piano" else "Richieste premium"), "chat" to "Chat")) {

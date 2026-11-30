@@ -504,4 +504,17 @@ class PrevisioneTest {
         assertNotNull(forecast(late, now)!!.runsOutAt)
         assertNull(forecastAlert(late, now, utc))
     }
+
+    // ---------- ritocchi finali: crediti di Copilot, reset imminente ----------
+
+    @Test fun copilotCreditsTenthsHalfUpLikeWindows() {
+        val ws = Parsers.copilot("""{"token_based_billing":true,"quota_reset_date":"2026-12-01",
+            "quota_snapshots":{"premium_interactions":{"credits_used":287.25,"entitlement":300}}}""")
+        assertEquals(listOf("287,3 usati su 300 compresi"), ws.filter { it.key == "copilot:credits_used" }.map { it.note })
+    }
+
+    @Test fun formatResetUnderOneSecondIsInProgress() {
+        assertEquals("reset in corso", formatReset(now.plusMillis(500), now, utc))
+        assertTrue(formatReset(now.plusSeconds(1), now, utc) != "reset in corso")
+    }
 }

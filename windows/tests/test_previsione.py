@@ -499,3 +499,25 @@ def test_service_time_alert_uses_equivalent_percent():
     # finisce poco prima del reset: 60 punti in 3,9 giorni su 4 = 101,5%, sotto 100 + 10
     late = replace(week(40.0, NOW + timedelta(days=4)), vendor_runs_out_at=NOW + timedelta(days=3, hours=21, minutes=36))
     assert forecast(late, NOW).runs_out_at is not None and forecast_alert(late, NOW, UTC) is None
+
+
+# ---------- ritocchi finali: crediti di Copilot, numeri enormi, reset imminente ----------
+
+def test_copilot_credits_tenths_half_up_like_android():
+    from usageai.providers import copilot
+    ws = copilot.parse({"token_based_billing": True, "quota_reset_date": "2026-12-01",
+                        "quota_snapshots": {"premium_interactions": {"credits_used": 287.25, "entitlement": 300}}})
+    assert [w.note for w in ws if w.key == "copilot:credits_used"] == ["287,3 usati su 300 compresi"]
+
+
+def test_number_rejects_huge_integers():
+    from usageai.providers.base import number
+    assert number(10 ** 400) is None and number(str(10 ** 400)) is None and number("1e400") is None
+    assert number(10 ** 10) == 1e10
+
+
+def test_format_reset_under_one_second_is_in_progress():
+    from usageai.core import format_reset
+    assert format_reset(NOW + timedelta(milliseconds=500), NOW) == "reset in corso"
+    assert format_reset(NOW + timedelta(seconds=1), NOW).startswith("reset ")
+    assert format_reset(NOW + timedelta(seconds=1), NOW) != "reset in corso"

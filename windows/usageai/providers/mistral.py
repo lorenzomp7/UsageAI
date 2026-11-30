@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 import re
 
-from ..core import Window, month_before, parse_datetime
+from ..core import Window, month_before, parse_datetime, round_pct
 from .base import ApiError, AuthError, Provider, cookie_header, number
 
 URL = "https://admin.mistral.ai/subscription"
@@ -56,7 +56,7 @@ def parse_html(html: str) -> list[Window]:
             reset = parse_datetime(b.get("reset_at"))
             length = reset - month_before(reset) if reset else None
             currency = str(b.get("currency") or "").upper()
-            text = f"{label} ({limit:.0f} {currency})".replace(" )", ")") if limit else label
+            text = f"{label} ({round_pct(limit)} {currency})".replace(" )", ")") if limit else label
             out.append(Window("mistral", f"mistral:{key}", text, max(0.0, min(100.0, pct)), reset, length))
         if out:
             break

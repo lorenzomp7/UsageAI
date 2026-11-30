@@ -31,11 +31,15 @@ object Parsers {
     }
 
     private fun JsonElement?.obj(): JsonObject? = this as? JsonObject
+
+    /** Unico punto di lettura dei numeri: NaN e ±Infinity (anche come stringhe) vengono scartati. */
+    private fun JsonPrimitive.finiteDouble(): Double? = doubleOrNull?.takeIf { it.isFinite() }
+
     private fun JsonElement?.num(): Double? {
         val p = this as? JsonPrimitive ?: return null
         if (p is JsonNull) return null
         if (p.booleanOrNull != null && !p.isString) return null
-        return p.doubleOrNull
+        return p.finiteDouble()
     }
     private fun JsonElement?.str(): String? = (this as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
 
@@ -63,7 +67,7 @@ object Parsers {
         fun pct(e: JsonElement?): Double? {
             val p = e as? JsonPrimitive ?: return null
             if (p is JsonNull || (!p.isString && p.booleanOrNull != null)) return null
-            return p.doubleOrNull
+            return p.finiteDouble()
         }
         fun reset(o: JsonObject) = parseInstant((o["resets_at"] ?: o["resetsAt"]).str())
         val found = linkedMapOf<String, UsageWindow>()
@@ -88,7 +92,7 @@ object Parsers {
             val o = value.obj() ?: continue
             val prim = o["utilization"] as? JsonPrimitive ?: continue
             if (prim.isString || prim is JsonNull) continue
-            val util = prim.doubleOrNull ?: continue
+            val util = prim.finiteDouble() ?: continue
             val w = when (key) {
                 "five_hour" -> UsageWindow("claude", "claude:five_hour", "Sessione 5 ore", util.coerceAtLeast(0.0), reset(o), five)
                 "seven_day" -> UsageWindow("claude", "claude:seven_day", "Settimana", util.coerceAtLeast(0.0), reset(o), week)
@@ -156,7 +160,7 @@ object Parsers {
             for (k in PACE_PERCENT) {
                 val p = o[k] as? JsonPrimitive ?: continue
                 if (p is JsonNull || (!p.isString && p.booleanOrNull != null)) continue
-                val v: Double = p.doubleOrNull ?: continue
+                val v: Double = p.finiteDouble() ?: continue
                 return ClaudePace(v, null, null)
             }
             val msg: String = (o["message"] ?: o["text"]).str()?.trim()?.takeIf { it.isNotEmpty() } ?: return null

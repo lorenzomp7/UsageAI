@@ -268,19 +268,76 @@ class PrevisioneTest {
     }
 
     @Test fun noForecastWhenPaceAlreadyWarnedInSameOverrun() {
+        // il ritmo avvisa quando la previsione è calcolabile (Claude dice 105%, entro il margine): poi Claude sale
+        // al 130%, ma è lo stesso sforamento e la previsione non si aggiunge
         val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
-        val reset = now.plus(Duration.ofDays(6)).plus(Duration.ofHours(12))                  // passate 12 ore: niente previsione
+        val reset = now.plus(Duration.ofDays(5))                                             // settimana iniziata 2 giorni fa
         var st: Map<String, WindowState> = emptyMap()
-        fun check(util: Double, at: Instant): List<String> {
-            val (a, s2) = evaluate(listOf(week(util, reset)), s, st, at, utc)
+        fun check(w: UsageWindow, at: Instant): List<String> {
+            val (a, s2) = evaluate(listOf(w), s, st, at, utc)
             st = s2
             return a.map { it.key }
         }
-        assertEquals(listOf("claude:seven_day:pace"), check(25.0, now))
-        assertTrue(check(30.0, now.plus(Duration.ofHours(12))).isEmpty())                   // 210% al reset, stesso sforamento
+        assertEquals(listOf("claude:seven_day:pace"), check(week(40.0, reset).copy(vendorAtReset = 105.0), now))
+        assertFalse(st.getValue("claude:seven_day").paceEarly)
+        assertTrue(check(week(42.0, reset).copy(vendorAtReset = 130.0), now.plus(Duration.ofHours(6))).isEmpty())
         assertFalse(st.getValue("claude:seven_day").forecastNotified)
-        assertTrue(check(32.0, now.plus(Duration.ofDays(2))).isEmpty())                     // rientro
-        assertEquals(listOf("claude:seven_day:forecast"), check(70.0, now.plus(Duration.ofDays(3))))   // nuovo sforamento
+        assertTrue(check(week(55.0, reset), now.plus(Duration.ofDays(2))).isEmpty())         // rientro (ideale 57%)
+        assertEquals(listOf("claude:seven_day:forecast"), check(week(85.0, reset), now.plus(Duration.ofDays(3))))
+    }
+
+    @Test fun earlyPaceDoesNotBlockForecast() {
+        // partenza forte: 25% in 12 ore (previsione non ancora calcolabile) → ritmo; poi a ritmo doppio → previsione
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
+        val reset = now.plus(Duration.ofDays(6)).plus(Duration.ofHours(12))
+        val (a1, st1) = evaluate(listOf(week(25.0, reset)), s, emptyMap(), now, utc)
+        assertEquals(listOf("claude:seven_day:pace"), a1.map { it.key })
+        assertTrue(st1.getValue("claude:seven_day").paceEarly)
+        assertTrue(stateFromJson(stateToJson(st1)).getValue("claude:seven_day").paceEarly)   // salvato e riletto
+        val (a2, st2) = evaluate(listOf(week(30.0, reset)), s, st1, now.plus(Duration.ofHours(12)), utc)   // 210% al reset
+        assertEquals(listOf("claude:seven_day:forecast"), a2.map { it.key })
+        assertTrue(st2.getValue("claude:seven_day").paceNotified)
+        assertFalse(st2.getValue("claude:seven_day").paceEarly)
+    }
+
+    @Test fun forecastMarksPaceSoPaceDoesNotFollow() {
+        // metà settimana al 57,5%: 115% al reset (oltre 110), avanti solo 7,5 punti → solo previsione
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
+        val reset = now.plus(Duration.ofHours(84))
+        val (a1, st1) = evaluate(listOf(week(57.5, reset)), s, emptyMap(), now, utc)
+        assertEquals(listOf("claude:seven_day:forecast"), a1.map { it.key })
+        // 12 ore dopo al 70%: avanti di 12,9 punti; senza la marcatura del ritmo partirebbe «troppo veloce»
+        val later = now.plus(Duration.ofHours(12))
+        assertTrue(evaluate(listOf(week(70.0, reset)), s, st1, later, utc).first.isEmpty())
+        val unmarked = mapOf("claude:seven_day" to st1.getValue("claude:seven_day").copy(paceNotified = false))
+        assertEquals(listOf("claude:seven_day:pace"), evaluate(listOf(week(70.0, reset)), s, unmarked, later, utc).first.map { it.key })
+    }
+
+    @Test fun forecastWithPaceOffIgnoresPaceFlag() {
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false, paceEnabled = false)
+        val reset = now.plus(Duration.ofHours(84))
+        val state = mapOf("claude:seven_day" to WindowState(resetsAt = reset.toString(), paceNotified = true, forecastNotified = false))
+        assertEquals(listOf("claude:seven_day:forecast"), evaluate(listOf(week(57.5, reset)), s, state, now, utc).first.map { it.key })
+    }
+
+    @Test fun fmtPctTenthsHalfUpLikeWindows() {
+        assertEquals(listOf("0,2", "0,3", "14,3", "2,0", "0,1", "-0,2", "10,0"),
+            listOf(0.15, 0.25, 14.285714, 2.0, 0.05, -0.25, 9.95).map { fmtPct(it) })
+        assertEquals("0,0", fmtPct(Double.NaN))
+    }
+
+    @Test fun nonFiniteNumbersAreDropped() {
+        val ws = Parsers.claude("""{"five_hour":{"utilization":"NaN","resets_at":"2026-09-09T17:00:00Z"},
+            "seven_day":{"utilization":40.0,"pace":{"projected_utilization":"Infinity"}}}""", now56)
+        assertEquals(listOf("claude:seven_day"), ws.map { it.key })
+        assertNull(ws[0].vendorAtReset)
+        val or = Parsers.openRouterKey("""{"data":{"limit":"Infinity","limit_remaining":1}}""", now)
+        assertTrue(or.isEmpty())
+    }
+
+    @Test fun currencyLabelsRoundHalfUp() {
+        assertEquals("Limite della chiave (13 $)",
+            Parsers.openRouterKey("""{"data":{"limit":12.5,"limit_remaining":10.0}}""", now)[0].label)
     }
 
     @Test fun otherAlertsUseArticles() {

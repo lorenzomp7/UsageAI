@@ -9,7 +9,8 @@ from datetime import datetime, timezone
 from . import storage
 from .core import Window, evaluate, format_reset, pace_text, today_text
 from .critical import most_critical
-from .forecast import forecast_text, round_pct
+from .core import round_pct
+from .forecast import forecast_text
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
 from .providers import base as providers_base

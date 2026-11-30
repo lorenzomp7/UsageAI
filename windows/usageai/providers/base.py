@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import math
 from datetime import datetime, timezone
 
 
@@ -72,16 +73,18 @@ def parse_json(text: str):
 
 
 def number(value) -> float | None:
+    """Unico punto di lettura dei numeri: booleani, NaN e ±Infinity (anche come stringhe) vengono scartati."""
     if isinstance(value, bool):
         return None
+    n = None
     if isinstance(value, (int, float)):
-        return float(value)
-    if isinstance(value, str):
+        n = float(value)
+    elif isinstance(value, str):
         try:
-            return float(value)
+            n = float(value)
         except ValueError:
             return None
-    return None
+    return n if n is not None and math.isfinite(n) else None
 
 
 def from_epoch(value) -> datetime | None:

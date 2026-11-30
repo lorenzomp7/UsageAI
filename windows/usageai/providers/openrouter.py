@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from ..core import Window, month_before
+from ..core import Window, month_before, round_pct
 from .base import ApiError, AuthError, Provider, number, parse_json, request
 
 KEY_URL = "https://openrouter.ai/api/v1/key"
@@ -39,7 +39,7 @@ def parse_key(data: dict, now: datetime) -> list[Window]:
         used = number(d.get({"daily": "usage_daily", "weekly": "usage_weekly",
                              "monthly": "usage_monthly"}.get(kind, "usage"))) or 0
     reset, length = next_reset(kind, now)
-    return [Window("openrouter", "openrouter:key", f"Limite della chiave ({limit:.0f} $)",
+    return [Window("openrouter", "openrouter:key", f"Limite della chiave ({round_pct(limit)} $)",
                    max(0.0, min(100.0, used / limit * 100)), reset, length)]
 
 

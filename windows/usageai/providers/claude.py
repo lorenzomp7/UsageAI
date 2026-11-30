@@ -49,6 +49,9 @@ def _flat_windows(data: dict) -> dict[str, Window]:
         util = value.get("utilization")
         if not isinstance(util, (int, float)) or isinstance(util, bool):
             continue
+        util = number(util)                  # scarta NaN e ±Infinity
+        if util is None:
+            continue
         reset = parse_datetime(value.get("resets_at") or value.get("resetsAt"))
         if key == "five_hour":
             w = Window("claude", "claude:five_hour", "Sessione 5 ore", max(0.0, float(util)), reset, FIVE_HOURS)

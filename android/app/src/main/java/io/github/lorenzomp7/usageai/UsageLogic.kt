@@ -93,6 +93,7 @@ data class WindowState(
     val dayNotified: Boolean = false,
     val lastUtil: Double? = null,
     val forecastNotified: Boolean = false, // mod. 1: avviso di previsione già dato in questa finestra
+    val paceEarly: Boolean = false,        // mod. 1: il ritmo ha avvisato quando la previsione non era calcolabile
     val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
 )
 
@@ -183,7 +184,13 @@ fun dailyQuota(w: UsageWindow): Double? {
 fun usedToday(w: UsageWindow, ws: WindowState?): Double? =
     ws?.dayStart?.let { (w.utilization - it).coerceAtLeast(0.0) }
 
-fun fmtPct(v: Double): String = "%.1f".format(java.util.Locale.US, v).replace('.', ',')
+/** Un decimale con la virgola, .5 per eccesso sui decimi (come fmt_pct in core.py). */
+fun fmtPct(v: Double): String {
+    if (!v.isFinite()) return "0,0"
+    val t: Long = kotlin.math.floor(v * 10.0 + 0.5).toLong()
+    val a: Long = kotlin.math.abs(t)
+    return (if (t < 0) "-" else "") + "${a / 10},${a % 10}"
+}
 
 fun todayText(w: UsageWindow, ws: WindowState?): String? {
     val quota = dailyQuota(w) ?: return null
@@ -244,8 +251,10 @@ fun evaluate(
             ws = ws.copy(notified = (ws.notified + crossed).toSortedSet().toList())
         }
 
-        // Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo): la previsione non si aggiunge.
-        val paceAlreadyNotified: Boolean = settings.paceEnabled && ws.paceNotified
+        // Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo) quando la previsione era
+        // calcolabile: la previsione non si aggiunge. Se aveva avvisato a inizio periodo (previsione non ancora
+        // calcolabile, paceEarly), la previsione può ancora arrivare.
+        val paceAlreadyNotified: Boolean = settings.paceEnabled && ws.paceNotified && !ws.paceEarly
         var paceAlert: Alert? = null
         if (w.isLong && settings.paceEnabled) {
             val exp = expectedUtilization(w, now)
@@ -258,9 +267,9 @@ fun evaluate(
                         text = "Hai usato ${pctArticolo(roundPct(w.utilization))}, a ritmo costante saresti " +
                             "${pctAl(roundPct(exp))}. ${formatReset(w.resetsAt, now)}",
                     )
-                    ws = ws.copy(paceNotified = true)
+                    ws = ws.copy(paceNotified = true, paceEarly = forecast(w, now) == null)
                 } else if (ahead <= 0) {
-                    ws = ws.copy(paceNotified = false)
+                    ws = ws.copy(paceNotified = false, paceEarly = false)
                 }
             }
         }
@@ -270,7 +279,7 @@ fun evaluate(
         var forecastA: Alert? = null
         if (settings.forecastEnabled && w.isLong && !ws.forecastNotified && !paceAlreadyNotified) {
             forecastA = forecastAlert(w, now, zone, settings.paceMargin)
-            if (forecastA != null) ws = ws.copy(forecastNotified = true, paceNotified = true)
+            if (forecastA != null) ws = ws.copy(forecastNotified = true, paceNotified = true, paceEarly = false)
         }
         // Niente doppioni: se scattano insieme, parte solo la previsione.
         if (paceAlert != null && forecastA == null) alerts += paceAlert
@@ -318,6 +327,7 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("day_notified", v.dayNotified)
             put("last_util", v.lastUtil)
             put("forecast_notified", v.forecastNotified)
+            put("pace_early", v.paceEarly)
             put("reset_alerted", v.resetAlerted)
         })
     }
@@ -340,6 +350,7 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             // Stato salvato prima della previsione: parte da pace_notified, così l'aggiornamento non manda un avviso in più.
             forecastNotified = (o["forecast_notified"] as? JsonPrimitive)?.booleanOrNull
                 ?: ((o["pace_notified"] as? JsonPrimitive)?.booleanOrNull ?: false),
+            paceEarly = (o["pace_early"] as? JsonPrimitive)?.booleanOrNull ?: false,
             resetAlerted = o.str("reset_alerted"),
         )
     }.toMap()

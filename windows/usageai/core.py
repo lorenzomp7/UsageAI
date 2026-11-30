@@ -88,6 +88,7 @@ class WindowState:
     day_notified: bool = False
     last_util: float | None = None
     forecast_notified: bool = False      # mod. 1: avviso di previsione già dato in questa finestra
+    pace_early: bool = False             # mod. 1: il ritmo ha avvisato quando la previsione non era calcolabile
     reset_alerted: str | None = None     # mod. 4: resets_at della finestra il cui reset è già stato avvisato
 
 
@@ -234,7 +235,12 @@ def used_today(window: Window, ws: WindowState | None) -> float | None:
 
 
 def fmt_pct(v: float) -> str:
-    return f"{v:.1f}".replace(".", ",")
+    """Un decimale con la virgola, .5 per eccesso sui decimi (come fmtPct in UsageLogic.kt)."""
+    if not math.isfinite(v):
+        return "0,0"
+    t = math.floor(v * 10 + 0.5)
+    a = abs(t)
+    return f"{'-' if t < 0 else ''}{a // 10},{a % 10}"
 
 
 def today_text(window: Window, ws: WindowState | None) -> str | None:
@@ -301,8 +307,10 @@ def evaluate(windows: list[Window], settings: Settings,
             ))
             ws.notified = sorted(set(ws.notified) | set(crossed))
 
-        # Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo): la previsione non si aggiunge.
-        pace_already_notified = settings.pace_enabled and ws.pace_notified
+        # Il ritmo aveva già avvisato in questo sforamento (prima di questo controllo) quando la previsione era
+        # calcolabile: la previsione non si aggiunge. Se aveva avvisato a inizio periodo (previsione non ancora
+        # calcolabile, pace_early), la previsione può ancora arrivare.
+        pace_already_notified = settings.pace_enabled and ws.pace_notified and not ws.pace_early
         pace_alert = None
         if w.is_long and settings.pace_enabled:
             exp = expected_utilization(w, now)
@@ -317,8 +325,11 @@ def evaluate(windows: list[Window], settings: Settings,
                               f"{pct_al(round_pct(exp))}. {format_reset(w.resets_at, now)}"),
                     )
                     ws.pace_notified = True
+                    from .forecast import forecast   # qui dentro: forecast.py importa da core
+                    ws.pace_early = forecast(w, now) is None
                 elif ahead <= 0:
                     ws.pace_notified = False   # tornato in linea: l'avviso si riarma
+                    ws.pace_early = False
 
         # Previsione di esaurimento (mod. 1): solo oltre 100% + il margine del ritmo.
         # Quando parte, segna come avvisato anche il ritmo: si riarma quando torni in linea.
@@ -329,6 +340,7 @@ def evaluate(windows: list[Window], settings: Settings,
             if fa is not None:
                 ws.forecast_notified = True
                 ws.pace_notified = True
+                ws.pace_early = False
         # Niente doppioni: se scattano insieme, parte solo la previsione.
         if pace_alert is not None and fa is None:
             alerts.append(pace_alert)

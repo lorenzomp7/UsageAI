@@ -94,6 +94,7 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             day_notified=bool(v.get("day_notified", False)),
             last_util=opt_float(v.get("last_util")),
             forecast_notified=forecast_notified,
+            pace_early=v.get("pace_early") is True,
             reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}

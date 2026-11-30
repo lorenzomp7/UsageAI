@@ -183,21 +183,69 @@ def test_pace_and_forecast_over_several_checks():
 
 
 def test_no_forecast_when_pace_already_warned_in_same_overrun():
+    # il ritmo avvisa quando la previsione è calcolabile (Claude dice 105%, entro il margine): poi Claude sale
+    # al 130%, ma è lo stesso sforamento e la previsione non si aggiunge
     s = Settings(thresholds_long=[], daily_enabled=False)
-    reset = NOW + timedelta(days=6, hours=12)                               # passate 12 ore: niente previsione
+    reset = NOW + timedelta(days=5)                                         # settimana iniziata 2 giorni fa
+
+    def check(w, at, state):
+        alerts, state = evaluate([w], s, state, at, UTC)
+        return [a.key for a in alerts], state
+
+    keys, st = check(replace(week(40.0, reset), vendor_at_reset=105.0), NOW, {})
+    assert keys == ["claude:seven_day:pace"] and not st["claude:seven_day"].pace_early
+    keys, st = check(replace(week(42.0, reset), vendor_at_reset=130.0), NOW + timedelta(hours=6), st)
+    assert keys == [] and not st["claude:seven_day"].forecast_notified
+    keys, st = check(week(55.0, reset), NOW + timedelta(days=2), st)        # rientro (ideale 57%)
+    assert keys == []
+    keys, st = check(week(85.0, reset), NOW + timedelta(days=3), st)        # nuovo sforamento: la previsione
+    assert keys == ["claude:seven_day:forecast"]
+
+
+def test_early_pace_does_not_block_forecast():
+    # partenza forte: 25% in 12 ore (previsione non ancora calcolabile) → ritmo; poi a ritmo doppio → previsione
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    reset = NOW + timedelta(days=6, hours=12)
 
     def check(util, at, state):
         alerts, state = evaluate([week(util, reset)], s, state, at, UTC)
         return [a.key for a in alerts], state
 
     keys, st = check(25.0, NOW, {})
-    assert keys == ["claude:seven_day:pace"]
-    keys, st = check(30.0, NOW + timedelta(hours=12), st)                   # 210% al reset, ma stesso sforamento
-    assert keys == [] and not st["claude:seven_day"].forecast_notified
-    keys, st = check(32.0, NOW + timedelta(days=2), st)                     # rientro
-    assert keys == []
-    keys, st = check(70.0, NOW + timedelta(days=3), st)                     # nuovo sforamento: la previsione
+    assert keys == ["claude:seven_day:pace"] and st["claude:seven_day"].pace_early
+    keys, st = check(30.0, NOW + timedelta(hours=12), st)                   # ideale 14,3%: 210% al reset
     assert keys == ["claude:seven_day:forecast"]
+    assert st["claude:seven_day"].pace_notified and not st["claude:seven_day"].pace_early
+
+
+def test_pace_early_is_saved(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    _, state = evaluate([week(25.0, NOW + timedelta(days=6, hours=12))], s, {}, NOW, UTC)
+    save_state(state, {})
+    assert load_state()[0]["claude:seven_day"].pace_early is True
+
+
+def test_forecast_marks_pace_so_pace_does_not_follow():
+    # metà settimana al 57,5%: 115% al reset (oltre 110), avanti solo 7,5 punti → solo previsione
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    reset = NOW + timedelta(days=3, hours=12)
+    alerts, st = evaluate([week(57.5, reset)], s, {}, NOW, UTC)
+    assert [a.key for a in alerts] == ["claude:seven_day:forecast"]
+    # 12 ore dopo al 70%: avanti di 12,9 punti; senza la marcatura del ritmo partirebbe «troppo veloce»
+    alerts, st = evaluate([week(70.0, reset)], s, st, NOW + timedelta(hours=12), UTC)
+    assert alerts == []
+    unmarked = {"claude:seven_day": replace(st["claude:seven_day"], pace_notified=False)}
+    assert [a.key for a in evaluate([week(70.0, reset)], s, unmarked, NOW + timedelta(hours=12), UTC)[0]] == \
+        ["claude:seven_day:pace"]
+
+
+def test_forecast_with_pace_off_ignores_pace_flag():
+    s = Settings(thresholds_long=[], daily_enabled=False, pace_enabled=False)
+    reset = NOW + timedelta(days=3, hours=12)
+    state = {"claude:seven_day": WindowState(resets_at=reset.isoformat(), pace_notified=True, forecast_notified=False)}
+    alerts, _ = evaluate([week(57.5, reset)], s, state, NOW, UTC)
+    assert [a.key for a in alerts] == ["claude:seven_day:forecast"]
 
 
 def test_other_alerts_use_articles():
@@ -258,6 +306,31 @@ def test_rounding_half_up_like_android():
     assert [round_pct(x) for x in (78.5, 0.5, 2.5, 22.5, 78.49)] == [79, 1, 3, 23, 78]
     # valori non finiti come Double.toInt() di Kotlin, senza eccezioni
     assert [round_pct(x) for x in (math.nan, math.inf, -math.inf)] == [0, 2**31 - 1, -(2**31)]
+
+
+def test_fmt_pct_tenths_half_up_like_android():
+    from usageai.core import fmt_pct
+    assert [fmt_pct(x) for x in (0.15, 0.25, 14.285714, 2.0, 0.05, -0.25, 9.95)] == \
+        ["0,2", "0,3", "14,3", "2,0", "0,1", "-0,2", "10,0"]
+    assert fmt_pct(math.nan) == "0,0"
+
+
+def test_non_finite_numbers_are_dropped():
+    from usageai.providers.base import number
+    assert [number(x) for x in (math.nan, math.inf, -math.inf, "NaN", "Infinity", "-inf", "12.5", 3)] == \
+        [None, None, None, None, None, None, 12.5, 3.0]
+    ws = claude.parse(json.loads('{"five_hour": {"utilization": NaN, "resets_at": "2026-09-09T17:00:00Z"},'
+                                 ' "seven_day": {"utilization": 40.0, "pace": {"projected_utilization": Infinity}}}'), NOW56)
+    assert [w.key for w in ws] == ["claude:seven_day"] and ws[0].vendor_at_reset is None
+
+
+def test_currency_labels_round_half_up():
+    from usageai.providers import openrouter
+    ws = openrouter.parse_key({"data": {"limit": 12.5, "limit_remaining": 10.0}}, NOW)
+    assert ws[0].label == "Limite della chiave (13 $)"
+    from usageai.providers import cursor
+    ws = cursor.parse({"individualUsage": {"plan": {"totalPercentUsed": 10}, "onDemand": {"used": 50, "limit": 250}}})
+    assert [w.label for w in ws if w.key == "cursor:ondemand"] == ["Spesa extra (limite 3 $)"]
     own = week(39.25, NOW + timedelta(days=3, hours=12))                    # 78,5% al reset
     assert forecast(own, NOW).at_reset == 78.5
     assert forecast_text(own, NOW, UTC).endswith("con circa il 79%: nessun problema")

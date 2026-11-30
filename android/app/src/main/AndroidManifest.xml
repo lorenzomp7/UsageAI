@@ -19,12 +19,51 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- mod. 22: pressione lunga sul riquadro delle Impostazioni rapide = apre l'app -->
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE_PREFERENCES" />
+            </intent-filter>
         </activity>
 
         <activity
             android:name=".LoginActivity"
             android:configChanges="orientation|screenSize|keyboardHidden"
             android:exported="false" />
+
+        <!-- mod. 22: riquadro nelle Impostazioni rapide -->
+        <service
+            android:name=".UsageTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_stat_usage"
+            android:label="@string/tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+
+        <!-- mod. 23: widget 2×2 ad anello per un solo servizio -->
+        <receiver
+            android:name=".RingWidget"
+            android:exported="false"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/ring_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/ring_widget_info" />
+        </receiver>
+
+        <activity
+            android:name=".RingWidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/ring_widget_name">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
 
         <receiver
             android:name=".UsageWidget"

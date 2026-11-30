@@ -324,6 +324,7 @@ def bundled_bar() -> Path | None:
     return folder if (folder / BAR_EXE).exists() else None
 
 
+STALE_TMP_AGE = 600           # secondi: cartelle temporanee di copie interrotte da togliere
 BAR_DONE = ".copia-completa"     # scritto per ultimo: una cartella senza questo file è rimasta a metà
 
 
@@ -333,8 +334,13 @@ def install_bar(data_folder: Path, source: Path, build: str) -> Path:
     Toglie le cartelle temporanee di copie interrotte e rifà una copia rimasta a metà.
     """
     data_folder.mkdir(parents=True, exist_ok=True)
+    limit = time.time() - STALE_TMP_AGE
     for stale in data_folder.glob(".barra-*.tmp"):
-        shutil.rmtree(stale, ignore_errors=True)
+        try:
+            if stale.stat().st_mtime < limit:     # una copia in corso adesso non si tocca
+                shutil.rmtree(stale, ignore_errors=True)
+        except OSError:
+            pass
     dest = data_folder / f"barra-{build}"
     exe = dest / BAR_EXE
     if exe.is_file() and (dest / BAR_DONE).is_file():
@@ -681,17 +687,39 @@ def has_data(app) -> bool:
     return "claude" not in app.settings.disabled_providers and read_latest(storage.data_dir()) is not None
 
 
+def _claude_view(app, now: datetime) -> list[Window]:
+    """Le righe di Claude da mostrare, scegliendo la fonte.
+
+    - ultimo controllo col sessionKey riuscito: sessionKey, unito al record della barra;
+    - sessionKey mancante o scaduto (AuthError): la barra, con la nota «solo mentre usi Claude Code»;
+    - altri errori (rete, risposta cambiata): gli ultimi dati del sessionKey se sono più recenti del
+      record della barra, altrimenti la barra.
+    """
+    rec = read_latest(storage.data_dir())
+    session = getattr(app, "claude_session_windows", None)
+    session_time = getattr(app, "claude_session_time", None)
+    if getattr(app, "claude_session_ok", False):
+        return merge(session, rec, session_time, now)
+    transient = ("claude" in app.errors and "claude" not in getattr(app, "auth_warned", set())
+                 and session is not None and session_time is not None)
+    if transient:
+        rec_time = parse_datetime(rec.get("ts")) if rec else None
+        if rec_time is None or rec_time <= session_time:
+            return merge(session, rec, session_time, now)
+    return merge(None, rec, None, now)
+
+
 def merge_into_app(app, fresh: list[Window], now: datetime) -> list[Window]:
     """Dopo il controllo: unisce sessionKey e barra di stato per Claude. Restituisce le finestre da valutare."""
     if "claude" in app.settings.disabled_providers:
         app.claude_session_ok = False
         return fresh
     session_ok = "claude" in app.windows and "claude" not in app.errors
-    session = [w for w in fresh if w.provider == "claude"] if session_ok else None
     app.claude_session_ok = session_ok
-    app.claude_session_windows = session
-    app.claude_session_time = now if session_ok else None
-    merged = merge(session, read_latest(storage.data_dir()), app.claude_session_time, now)
+    if session_ok:                  # gli ultimi dati buoni del sessionKey restano anche dopo un errore
+        app.claude_session_windows = [w for w in fresh if w.provider == "claude"]
+        app.claude_session_time = now
+    merged = _claude_view(app, now)
     if merged:
         app.windows["claude"] = merged
     return [w for w in fresh if w.provider != "claude"] + merged
@@ -701,8 +729,7 @@ def apply_live(app, now: datetime) -> None:
     """Record nuovo dalla barra: aggiorna solo quello che si vede (menu, icona), senza notifiche."""
     if "claude" in app.settings.disabled_providers:
         return
-    session = getattr(app, "claude_session_windows", None) if getattr(app, "claude_session_ok", False) else None
-    merged = merge(session, read_latest(storage.data_dir()), getattr(app, "claude_session_time", None), now)
+    merged = _claude_view(app, now)
     if merged:
         app.windows["claude"] = merged
         app.refresh_tray()

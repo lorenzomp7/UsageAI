@@ -1,6 +1,7 @@
 """Mod. 9: limiti di Claude dalla barra di stato di Claude Code (deterministici con now e tmp_path)."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
@@ -358,8 +359,12 @@ def test_install_bar_once_per_build(tmp_path):
     # copia rimasta a metà (manca il segno di copia completa) e cartella temporanea vecchia: si rifà
     (data / "barra-57" / sl.BAR_DONE).unlink()
     (data / ".barra-57.1234.tmp" / "x").mkdir(parents=True)
+    os.utime(data / ".barra-57.1234.tmp", (0, 0))                     # vecchia: si toglie
+    (data / ".barra-57.999.tmp").mkdir()                              # recente (copia in corso): resta
     assert sl.install_bar(data, source, "57").read_bytes() == b"nuovo"
     assert not (data / ".barra-57.1234.tmp").exists()
+    assert (data / ".barra-57.999.tmp").exists()
+    shutil.rmtree(data / ".barra-57.999.tmp")
     exe58 = sl.install_bar(data, source, "58")
     sl.remove_old_bars(data, keep=exe58.parent)
     assert not (data / "barra-57").exists() and exe58.exists()
@@ -508,6 +513,7 @@ def test_merge_into_app_and_apply_live(tmp_path, monkeypatch):
     assert {w.key: w.utilization for w in app.windows["claude"]}["claude:five_hour"] == 77
     # sessionKey scaduto: Claude resta visibile con la nota
     app.errors["claude"] = "scaduta"
+    app.auth_warned = {"claude"}
     out = sl.merge_into_app(app, [other], NOW + timedelta(minutes=2))
     assert not app.claude_session_ok
     assert any(w.key == "claude:statusline" for w in app.windows["claude"])
@@ -517,6 +523,45 @@ def test_merge_into_app_and_apply_live(tmp_path, monkeypatch):
     assert sl.merge_into_app(off, [other], NOW) == [other] and "claude" not in off.windows
     sl.apply_live(off, NOW)
     assert off.refreshed == 0
+
+
+def test_source_after_errors(tmp_path, monkeypatch):
+    """Errore di rete: si tengono gli ultimi dati del sessionKey se più recenti della barra.
+    sessionKey scaduto (AuthError): la barra, anche se più vecchia."""
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    from usageai import storage
+    folder = storage.data_dir()
+    old_rec = sl.record_from_input(claude_input(five=5), NOW - timedelta(hours=3))
+    sl.append_record(folder, old_rec)
+    app = FakeApp()
+    app.auth_warned = set()
+    app.windows["claude"] = session_windows(five=40.0)
+    sl.merge_into_app(app, session_windows(five=40.0), NOW)          # controllo riuscito
+    # rete giù: dati del sessionKey (di adesso) più recenti del record di 3 ore fa
+    app.errors["claude"] = "Rete non raggiungibile"
+    out = sl.merge_into_app(app, [], NOW + timedelta(minutes=5))
+    assert not app.claude_session_ok
+    assert {w.key: w.utilization for w in app.windows["claude"]}["claude:five_hour"] == 40.0
+    assert not any(w.key == "claude:statusline" for w in app.windows["claude"])
+    assert [w.utilization for w in out if w.key == "claude:five_hour"] == [40.0]
+    # arriva un record della barra più recente: vince la barra
+    sl.append_record(folder, sl.record_from_input(claude_input(five=55), NOW + timedelta(minutes=8)))
+    sl.merge_into_app(app, [], NOW + timedelta(minutes=10))
+    assert {w.key: w.utilization for w in app.windows["claude"]}["claude:five_hour"] == 55
+    assert any(w.key == "claude:statusline" for w in app.windows["claude"])
+    # sessionKey scaduto: la barra anche se più vecchia dei dati del sessionKey
+    app2 = FakeApp()
+    app2.auth_warned = set()
+    folder2 = tmp_path / "b"
+    monkeypatch.setenv("APPDATA", str(folder2))
+    sl.append_record(storage.data_dir(), old_rec)
+    app2.windows["claude"] = session_windows(five=40.0)
+    sl.merge_into_app(app2, session_windows(five=40.0), NOW)
+    app2.errors["claude"] = "scaduta"
+    app2.auth_warned = {"claude"}
+    sl.merge_into_app(app2, [], NOW + timedelta(minutes=5))
+    assert {w.key: w.utilization for w in app2.windows["claude"]}["claude:five_hour"] == 5
+    assert any(w.key == "claude:statusline" for w in app2.windows["claude"])
 
 
 def test_watch_reacts_to_new_records(tmp_path, monkeypatch):

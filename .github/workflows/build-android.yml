@@ -18,11 +18,10 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Compila e prova, senza secret e senza environment: gira su ogni branch e PR.
   build:
     runs-on: ubuntu-latest
     env:
-      # Solo i push su main e gli avvii manuali su main (anche dalla Sentinella) usano la chiave segreta
-      # e pubblicano. Altrove (main_claude, altri branch, PR) i secret non entrano mai nell'ambiente.
       PUBBLICA: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
     defaults:
       run:
@@ -44,67 +43,134 @@ jobs:
       - name: versionCode automatico
         run: echo "USAGEAI_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
 
-      # Test senza secret nell'ambiente.
       - name: Test
         run: gradle --no-daemon testDebugUnitTest 2>&1 | tee build.log
 
-      # Chiave di firma segreta dai Secrets della repo, solo dove si pubblica: il keystore va in un file
-      # temporaneo fuori dalla repo, i valori non vengono mai stampati e il file si cancella subito dopo la build.
-      - name: Chiave di firma
-        if: env.PUBBLICA == 'true'
-        env:
-          KEYSTORE_B64: ${{ secrets.USAGEAI_KEYSTORE_BASE64 }}
-          KEYSTORE_PASSWORD: ${{ secrets.USAGEAI_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.USAGEAI_KEY_ALIAS }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASSWORD" ] && [ -n "$KEY_ALIAS" ]; then
-            umask 077
-            ks="$RUNNER_TEMP/usageai-firma.keystore"
-            printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$ks" || {
-              echo "::error::USAGEAI_KEYSTORE_BASE64 non è un base64 valido"; exit 1; }
-            echo "USAGEAI_KEYSTORE_FILE=$ks" >> "$GITHUB_ENV"
-            echo "USAGEAI_SIGNED=1" >> "$GITHUB_ENV"
-            echo "Firma con la chiave segreta."
-          else
-            echo "USAGEAI_SIGNED=0" >> "$GITHUB_ENV"
-            echo "::warning::Mancano i secret della chiave di firma: APK firmato con debug.keystore, non pubblicabile."
-          fi
-
-      # Build release (non debuggable). Password e alias entrano nell'ambiente solo dove si pubblica.
+      # Build release (non debuggable) senza firma: la firma la mette apksigner.
       - name: APK
-        env:
-          USAGEAI_KEYSTORE_PASSWORD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.USAGEAI_KEYSTORE_PASSWORD || '' }}
-          USAGEAI_KEY_ALIAS: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.USAGEAI_KEY_ALIAS || '' }}
-          USAGEAI_KEY_PASSWORD: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && secrets.USAGEAI_KEY_PASSWORD || '' }}
         run: gradle --no-daemon assembleRelease 2>&1 | tee -a build.log
-
-      - name: Cancella il keystore subito dopo la build
-        if: always()
-        run: rm -f "$RUNNER_TEMP/usageai-firma.keystore"
 
       - name: Errori di compilazione e test in evidenza
         if: failure()
         run: |
-          grep -E '^e: |FAILED|AssertionError|Exception at|expected:<|Lint found' build.log | head -40 | \
+          grep -E '^e: |FAILED|AssertionError|Exception at|expected:<|Lint found|Error:' build.log | head -40 | \
             sed -E 's/^/::error::/' || true
 
-      - name: Rinomina APK
-        run: cp app/build/outputs/apk/release/app-release.apk UsageAI.apk
+      - name: Report di lint in caso di errore
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsageAI-android-lint
+          if-no-files-found: ignore
+          path: |
+            android/app/build/reports/
+            android/app/build/intermediates/lint_vital*/
+            android/build.log
 
-      # Con la chiave segreta il certificato dell'APK deve essere quello fissato nell'app (UpdateLogic.kt).
+      - name: Strumenti di Android (zipalign, apksigner)
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Build-tools: $tools"
+          echo "BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+
+      # Sempre allineato prima della firma (apksigner firma con lo schema v2, che vuole l'APK allineato).
+      - name: Allinea l'APK
+        run: |
+          "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk UsageAI-non-firmato.apk
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-non-firmato.apk
+
+      # Fuori da main: APK di prova firmato con debug.keystore, installabile ma non pubblicabile.
+      - name: Firma di prova (debug.keystore)
+        if: env.PUBBLICA != 'true'
+        run: |
+          "$BUILD_TOOLS/apksigner" sign --ks app/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android --out UsageAI.apk UsageAI-non-firmato.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs UsageAI.apk | grep 'SHA-256 digest'
+
+      - name: Carica l'APK di prova
+        if: env.PUBBLICA != 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsageAI-android
+          path: android/UsageAI.apk
+
+      - name: Carica l'APK da firmare
+        if: env.PUBBLICA == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: UsageAI-android-non-firmato
+          path: android/UsageAI-non-firmato.apk
+
+  # Firma con la chiave segreta e pubblica. Solo su main: i secret stanno nell'Environment «firma»,
+  # limitato al branch main, e questo job non esegue Gradle né il codice dell'app.
+  firma-pubblica:
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    environment: firma
+    defaults:
+      run:
+        working-directory: android
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: versionCode automatico
+        run: echo "USAGEAI_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: UsageAI-android-non-firmato
+          path: android
+
+      - name: Strumenti di Android (zipalign, apksigner)
+        run: |
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Build-tools: $tools"
+          echo "BUILD_TOOLS=$tools" >> "$GITHUB_ENV"
+
+      # Il keystore va in un file temporaneo fuori dalla repo; i valori non vengono mai stampati.
+      - name: Firma con la chiave segreta
+        env:
+          KEYSTORE_B64: ${{ secrets.USAGEAI_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.USAGEAI_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.USAGEAI_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.USAGEAI_KEY_PASSWORD }}
+        run: |
+          if [ -z "$KEYSTORE_B64" ] || [ -z "$KS_PASS" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "::error::Mancano i secret della chiave di firma (USAGEAI_KEYSTORE_BASE64, USAGEAI_KEYSTORE_PASSWORD, USAGEAI_KEY_ALIAS nell'Environment «firma»): APK non pubblicato."
+            exit 1
+          fi
+          umask 077
+          ks="$RUNNER_TEMP/usageai-firma.keystore"
+          printf '%s' "$KEYSTORE_B64" | tr -d ' \r\n' | base64 -d > "$ks" || {
+            echo "::error::USAGEAI_KEYSTORE_BASE64 non è un base64 valido"; exit 1; }
+          export KS_PASS
+          export KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
+          "$BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" \
+            --key-pass env:KEY_PASS --out UsageAI.apk UsageAI-non-firmato.apk
+          rm -f "$ks"
+
+      - name: Cancella il keystore subito dopo la firma
+        if: always()
+        run: rm -f "$RUNNER_TEMP/usageai-firma.keystore"
+
+      # Il certificato dell'APK deve essere quello fissato nell'app (UpdateLogic.kt).
       - name: Controlla la firma dell'APK
         run: |
-          tools=$(ls -d "$ANDROID_HOME"/build-tools/* 2>/dev/null | sort -V | tail -1 || true)
-          digest=$("$tools/apksigner" verify --print-certs UsageAI.apk 2>/dev/null \
-            | sed -n 's/.*certificate SHA-256 digest: //p' | head -1 || true)
-          echo "Certificato dell'APK: ${digest:-sconosciuto}"
-          if [ "${USAGEAI_SIGNED:-0}" = "1" ]; then
-            expected=$(sed -n 's/.*const val SIGNING_CERT_SHA256 = "\([0-9a-f]\{64\}\)".*/\1/p' \
-              app/src/main/java/io/github/lorenzomp7/usageai/UpdateLogic.kt)
-            if [ -z "$expected" ] || [ "$digest" != "$expected" ]; then
-              echo "::error::L'APK non è firmato con la chiave attesa (atteso $expected, trovato ${digest:-nessuno})"
-              exit 1
-            fi
+          digest=$("$BUILD_TOOLS/apksigner" verify --print-certs UsageAI.apk \
+            | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+          expected=$(sed -n 's/.*const val SIGNING_CERT_SHA256 = "\([0-9a-f]\{64\}\)".*/\1/p' \
+            app/src/main/java/io/github/lorenzomp7/usageai/UpdateLogic.kt)
+          echo "Certificato dell'APK: ${digest:-nessuno}"
+          if [ -z "$expected" ] || [ "$digest" != "$expected" ]; then
+            echo "::error::L'APK non è firmato con la chiave attesa (atteso $expected, trovato ${digest:-nessuno})"
+            exit 1
           fi
 
       # Mod. 35: descrizione della build per l'aggiornamento dall'app (letta dall'app Android).
@@ -135,20 +201,15 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: UsageAI-android
+          name: UsageAI-android-firmato
           path: |
             android/UsageAI.apk
             android/update-android.json
 
       - name: Pubblica nella release «ultima-build»
-        if: env.PUBBLICA == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if [ "${USAGEAI_SIGNED:-0}" != "1" ]; then
-            echo "::error::Mancano i secret della chiave di firma (USAGEAI_KEYSTORE_BASE64, USAGEAI_KEYSTORE_PASSWORD, USAGEAI_KEY_ALIAS): APK non pubblicato."
-            exit 1
-          fi
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
@@ -173,12 +234,14 @@ jobs:
           gh release upload ultima-build "UsageAI-${USAGEAI_VERSION_CODE}.apk" --clobber
           gh release upload ultima-build update-android.json --clobber
           gh release upload ultima-build UsageAI.apk --clobber     # link fisso per lo scaricamento a mano
-          # Tiene solo gli ultimi 3 APK numerati.
+          # Tiene l'APK appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
           gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
           python3 - <<'EOF' | tr -d '\r' > vecchi.txt
-          import re
+          import os, re
+          cur = int(os.environ["USAGEAI_VERSION_CODE"])
           nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.apk", n.strip())))
-          for n in nums[:-3]:
+          nums = [n for n in nums if n < cur]
+          for n in nums[:-2]:
               print(f"UsageAI-{n}.apk")
           EOF
           while read -r a; do

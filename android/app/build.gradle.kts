@@ -3,14 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Chiave di firma segreta (mod. 35): solo per i push su main (e gli avvii manuali su main) il workflow
-// decodifica il keystore dai Secrets in un file temporaneo e passa percorso, password e alias in queste
-// variabili d'ambiente. Nessun segreto nel codice. Senza (build locali, altri branch, PR) la build release
-// si firma con debug.keystore: build di prova, non pubblicabili.
-val releaseKeystore: String? = System.getenv("USAGEAI_KEYSTORE_FILE")
-    ?.takeIf { it.isNotBlank() && file(it).isFile && !System.getenv("USAGEAI_KEYSTORE_PASSWORD").isNullOrEmpty() &&
-        !System.getenv("USAGEAI_KEY_ALIAS").isNullOrEmpty() }
-
 android {
     namespace = "io.github.lorenzomp7.usageai"
     compileSdk = 35
@@ -32,31 +24,16 @@ android {
             keyAlias = "androiddebugkey"
             keyPassword = "android"
         }
-        // Firma della build release, quella pubblicata: chiave segreta se c'è, altrimenti debug.keystore.
-        create("usageai") {
-            if (releaseKeystore != null) {
-                storeFile = file(releaseKeystore)
-                storePassword = System.getenv("USAGEAI_KEYSTORE_PASSWORD")
-                keyAlias = System.getenv("USAGEAI_KEY_ALIAS")
-                // Password della chiave: se non è data a parte è la stessa del keystore (come nei PKCS12).
-                keyPassword = System.getenv("USAGEAI_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
-                    ?: System.getenv("USAGEAI_KEYSTORE_PASSWORD")
-            } else {
-                storeFile = file("debug.keystore")
-                storePassword = "android"
-                keyAlias = "androiddebugkey"
-                keyPassword = "android"
-            }
-        }
     }
 
     // L'APK pubblicato è la build release: non debuggable, così con il debug USB non si leggono
     // impostazioni e credenziali. Stesso applicationId: si installa sopra le versioni precedenti.
+    // Gradle la produce senza firma: la firma il workflow con apksigner (chiave segreta solo nel job
+    // «firma-pubblica» su main, debug.keystore per le build di prova). Nessun segreto passa da Gradle.
     buildTypes {
         getByName("release") {
             isMinifyEnabled = false
             isShrinkResources = false
-            signingConfig = signingConfigs.getByName("usageai")
         }
     }
 

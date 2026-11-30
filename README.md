@@ -182,15 +182,21 @@ degli ultimi 7 giorni e i modelli senza prezzo.
 - **Cosa si legge**: delle righe dei log solo i contatori dei token (ingresso, cache, uscita), il modello e l'ora.
   **Non si leggono** il testo delle conversazioni, le credenziali, i token o le impostazioni delle CLI, e **niente
   esce dal PC**. In `%APPDATA%\UsageAI\costi.json` restano i totali per file, giorno e modello (60 giorni) e fin
-  dove ogni file è stato letto: si leggono solo le righe nuove, al massimo 50 MB per passata.
+  dove ogni file è stato letto: si leggono solo le righe nuove, al massimo 50 MB per passata, e il file si
+  riscrive solo quando c'è qualcosa di nuovo. I file sono indicati da un'impronta (sha256) del percorso e le
+  risposte già contate da un'impronta corta dei loro ID: in `costi.json` non ci sono percorsi, nomi di progetti
+  né ID di messaggi o sessioni.
 - **Regole** (da CodexBar e Token View): per Claude le righe ripetute della stessa risposta contano una volta
-  (l'ultima), le richieste incomplete e il modello `<synthetic>` no; per Codex si contano le differenze del totale
+  (nello stesso file l'ultima; tra file diversi, ad esempio una sessione ripresa, la prima, ricordando le ultime
+  20.000 risposte), le richieste incomplete e il modello `<synthetic>` no; per Codex si contano le differenze del totale
   di ogni sessione, la parte in cache al suo prezzo, e oltre 272K token in ingresso l'ingresso costa il doppio e
   l'uscita 1,5 volte. I file cancellati da Claude Code restano contati.
 - **Prezzi**: listini ufficiali di Anthropic e OpenAI copiati il 30/11/2026 (`windows/usageai/prezzi.py`, con le
   fonti). Un modello senza prezzo compare come «prezzo mancante» con i suoi token e non viene mai contato come 0.
-  Limiti: niente prezzo del lungo contesto per Claude (Haiku 5.5 sopra i 100K token costa di più) e le scritture
-  in cache a 1 ora contate come quelle a 5 minuti.
+  Si riconoscono anche i nomi di Vertex (`claude-sonnet-4-5@20250929`) e di Bedrock
+  (`us.anthropic.claude-sonnet-4-5-20250929-v1:0`). Limiti: niente prezzo del lungo contesto per Claude (Sonnet
+  sopra i 200K token in ingresso e Haiku 5.5 sopra i 100K costano di più: non applicato) e le scritture in cache
+  a 1 ora contate come quelle a 5 minuti.
 - **Cambio**: 1 $ = 0,92 € di default, un'approssimazione da cambiare nelle Impostazioni (da 0,5 a 2).
 - **Da confermare**: i nomi dei campi dei log non sono documentati; sono quelli descritti da CodexBar
   (`message.usage`, `message.model`, `token_count`, `turn_context`…) e i test usano righe costruite. Se con log

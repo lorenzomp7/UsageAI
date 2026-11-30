@@ -7,6 +7,8 @@ Ogni voce è (ingresso, ingresso letto dalla cache, scrittura nella cache, uscit
 
 Limiti noti (da rivedere se servono):
 - Claude Haiku 5.5 costa di più sopra i 100K token di prompt: qui c'è solo il prezzo fino a 100K.
+- Claude Sonnet sopra i 200K token in ingresso ha prezzi maggiorati (lungo contesto): non applicati, qui c'è
+  solo il prezzo fino a 200K. Per Codex invece il lungo contesto oltre 272K è applicato (vedi sopra).
 - Le scritture in cache a 1 ora di Claude costano più di quelle a 5 minuti: qui c'è solo quello a 5 minuti.
 - I modelli che non sono nel listino (es. vecchi modelli Codex come gpt-5.1-codex-mini) restano
   «prezzo mancante», mai 0.
@@ -73,11 +75,16 @@ _TAGLIE = ("mini", "nano", "pro")
 
 
 def normalizza(modello: str) -> str:
-    """Minuscolo, senza «anthropic/» od «openai/», senza il suffisso di data (-AAAAMMGG o -AAAA-MM-GG)."""
+    """Il nome base del modello: minuscolo, senza «anthropic/» od «openai/», senza i nomi di Bedrock
+    («anthropic.», «us.anthropic.», «eu.anthropic.»… e «-v1:0») e di Vertex («@AAAAMMGG»), senza il suffisso
+    di data (-AAAAMMGG o -AAAA-MM-GG)."""
     m = (modello or "").strip().lower()
     for p in ("anthropic/", "openai/"):
         if m.startswith(p):
             m = m[len(p):]
+    m = re.sub(r"^(?:[a-z][a-z0-9-]*\.)?anthropic\.", "", m)   # Bedrock, anche con la regione davanti
+    m = re.sub(r"@[\w.-]*$", "", m)                              # Vertex: claude-sonnet-4-5@20250929
+    m = re.sub(r"-v\d+(?::\d+)?$", "", m)                        # Bedrock: …-v1:0
     return re.sub(r"-(\d{8}|\d{4}-\d{2}-\d{2})$", "", m)
 
 

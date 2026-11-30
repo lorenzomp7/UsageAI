@@ -219,6 +219,23 @@ def test_prezzi_e_normalizzazione():
     assert costi.costo_usd("claude-nuovo-9", [1, 0, 0, 1, 0, 0, 0]) is None
 
 
+def test_nomi_di_vertex_e_bedrock():
+    sonnet = prezzi.PREZZI["claude-sonnet-4-5"]
+    for nome in ("claude-sonnet-4-5@20250929",                        # Vertex
+                 "anthropic.claude-sonnet-4-5-20250929-v1:0",          # Bedrock
+                 "us.anthropic.claude-sonnet-4-5-20250929-v1:0",       # Bedrock, profilo di regione
+                 "eu.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                 "apac.anthropic.claude-sonnet-4-5-20250929-v2:0",
+                 "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+                 "ANTHROPIC.CLAUDE-SONNET-4-5-V1"):
+        assert prezzi.normalizza(nome) == "claude-sonnet-4-5", nome
+        assert prezzi.prezzo(nome) == sonnet, nome
+    assert prezzi.prezzo("us.anthropic.claude-opus-4-1-20250805-v1:0") == prezzi.PREZZI["claude-opus-4-1"]
+    assert prezzi.prezzo("claude-opus-4-1@20250805") == prezzi.PREZZI["claude-opus-4-1"]
+    assert prezzi.prezzo("us.anthropic.claude-opus-4-9-v1:0") is None    # versione nuova: resta senza prezzo
+    assert prezzi.normalizza("gpt-5.4") == "gpt-5.4"                       # i nomi di OpenAI non cambiano
+
+
 def test_leggi_claude_tollerante():
     base = {"type": "assistant", "timestamp": "2026-11-30T23:30:00Z", "requestId": "r", "sessionId": "s",
             "message": {"id": "m", "model": "claude-haiku-4-5", "usage": {"input_tokens": "x", "output_tokens": 5}}}
@@ -348,9 +365,185 @@ def test_stato_salvato_e_ricaricato(tmp_path):
     c, x = copia_dati(tmp_path)
     stato = scansiona({}, c, x)
     costi.salva_stato(tmp_path, stato)
-    assert costi.carica_stato(tmp_path) == json.loads(json.dumps(stato))
+    caricato = costi.carica_stato(tmp_path)
+    assert caricato["file"] == json.loads(json.dumps(stato["file"]))
+    assert dict(caricato["claude_chiavi"]) == dict(stato["claude_chiavi"]) and caricato["claude_chiavi"]
+    assert "cambiato" not in caricato and caricato["versione"] == costi.VERSIONE
+    assert costi.rapporto(caricato, OGGI, 1.0, UTC) == costi.rapporto(stato, OGGI, 1.0, UTC)
     (tmp_path / "costi.json").write_text("rotto", encoding="utf-8")
-    assert costi.carica_stato(tmp_path) == {"file": {}}
+    assert costi.carica_stato(tmp_path) == {"versione": costi.VERSIONE, "file": {}, "claude_chiavi": {}}
+
+
+def riga_claude(mid: str, req: str, out: int = 1000, pad: int = 0, ora: str = "11:00") -> str:
+    r = {"type": "assistant", "timestamp": f"2026-11-30T{ora}:00Z", "requestId": req, "sessionId": "sess-segreta",
+         "message": {"id": mid, "model": "claude-haiku-4-5", "usage": {"input_tokens": 0, "output_tokens": out}}}
+    if pad:
+        r["pad"] = "x" * pad
+    return json.dumps(r) + "\n"
+
+
+def test_riga_lunga_al_confine_del_budget_si_rilegge_alla_passata_dopo(tmp_path):
+    # A (più recente, letto per primo) usa quasi tutto il budget; B comincia con una riga di circa 5 KB.
+    c = tmp_path / "claude"
+    (c / "p").mkdir(parents=True)
+    a, b = c / "p" / "a.jsonl", c / "p" / "b.jsonl"
+    a.write_text("".join(riga_claude(f"msg_a{i}", f"req_a{i}", pad=1000) for i in range(6)), encoding="utf-8")
+    b.write_text(riga_claude("msg_b", "req_b", out=2000, pad=5000), encoding="utf-8")
+    os.utime(b, (1_000_000, 1_000_000))
+    budget = a.stat().st_size + 1000           # dopo A restano 1000 byte: meno della riga di B
+    assert b.stat().st_size > 5000 and b.stat().st_size < budget
+    stato = costi.scansiona({}, [c], [], tz=UTC, now=OGGI, budget_byte=budget)
+    assert stato["da_leggere"] is True
+    eb = stato["file"][costi.chiave_file("claude", str(b))]
+    assert eb["offset"] == 0                   # la riga di B non è saltata
+    stato = costi.scansiona(stato, [c], [], tz=UTC, now=OGGI, budget_byte=budget)
+    assert stato["da_leggere"] is False
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx((6 * 1000 + 2000) * 5 / 1e6)
+    # Una riga più lunga dell'intero budget, con il budget pieno, si salta (e la passata dopo va avanti).
+    c2 = tmp_path / "claude2"
+    (c2 / "p").mkdir(parents=True)
+    (c2 / "p" / "lunga.jsonl").write_text(riga_claude("m1", "r1", pad=8000) + riga_claude("m2", "r2"),
+                                          encoding="utf-8")
+    stato = costi.scansiona({}, [c2], [], tz=UTC, now=OGGI, budget_byte=4000)
+    stato = costi.scansiona(stato, [c2], [], tz=UTC, now=OGGI, budget_byte=4000)
+    assert stato["da_leggere"] is False
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx(1000 * 5 / 1e6)
+
+
+def test_costi_json_riscritto_solo_se_cambia_qualcosa(tmp_path, monkeypatch):
+    c, x = copia_dati(tmp_path)
+    salvataggi = []
+    vero = costi.salva_stato
+    monkeypatch.setattr(costi, "salva_stato", lambda f, s: (salvataggi.append(1), vero(f, s)))
+    passate = iter([False, False, True])        # tre passate, poi stop
+    app = SimpleNamespace(settings=Settings(), refresh_tray=lambda: None,
+                          _stop=SimpleNamespace(is_set=lambda: False))
+    costi.loop(app, wait=lambda s: next(passate), folder=tmp_path, cartelle=([c], [x]))
+    assert len(salvataggi) == 1                  # solo la prima passata ha letto qualcosa
+    prima = (tmp_path / "costi.json").stat().st_mtime_ns
+    passate = iter([True])
+    costi.loop(app, wait=lambda s: next(passate), folder=tmp_path, cartelle=([c], [x]))
+    assert len(salvataggi) == 1 and (tmp_path / "costi.json").stat().st_mtime_ns == prima
+    with (c / "progetto-prova" / "sessione-1.jsonl").open("a", encoding="utf-8", newline="\n") as f:
+        f.write(riga_claude("msg_nuovo", "req_nuovo"))
+    passate = iter([True])
+    costi.loop(app, wait=lambda s: next(passate), folder=tmp_path, cartelle=([c], [x]))
+    assert len(salvataggi) == 2
+
+
+def test_scansione_non_tocca_lo_stato_vecchio_e_copia_solo_i_file_letti(tmp_path):
+    c, x = copia_dati(tmp_path)
+    stato = scansiona({}, c, x)
+    stato.pop("cambiato")
+    foto = json.dumps(stato, sort_keys=True)
+    path = c / "progetto-prova" / "sessione-1.jsonl"
+    with path.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(riga_claude("msg_nuovo", "req_nuovo"))
+    nuovo = scansiona(stato, c, x)
+    assert json.dumps(stato, sort_keys=True) == foto          # il menu intanto legge lo stato vecchio intatto
+    kc = costi.chiave_file("claude", str(path))
+    kx = next(k for k in nuovo["file"] if k.startswith("codex:"))
+    assert nuovo["file"][kx] is stato["file"][kx]              # file non cambiato: niente copia
+    assert nuovo["file"][kc] is not stato["file"][kc]
+    assert nuovo["cambiato"] is True
+    assert scansiona(nuovo, c, x)["cambiato"] is False
+
+
+def test_chiavi_per_file_poche_e_svuotate_nei_file_fermi(tmp_path):
+    c = tmp_path / "claude"
+    (c / "p").mkdir(parents=True)
+    f = c / "p" / "s.jsonl"
+    f.write_text("".join(riga_claude(f"m{i}", f"r{i}", out=1) for i in range(300)), encoding="utf-8")
+    t = OGGI.timestamp() - 600
+    os.utime(f, (t, t))
+    stato = costi.scansiona({}, [c], [], tz=UTC, now=OGGI)
+    e = stato["file"][costi.chiave_file("claude", str(f))]
+    assert len(e["seen"]) == costi.SEEN_MAX == 100
+    assert len(stato["claude_chiavi"]) == 300
+    dopo = OGGI + timedelta(hours=2)                          # fermo da oltre 1 ora
+    stato = costi.scansiona(stato, [c], [], tz=UTC, now=dopo)
+    assert stato["cambiato"] is True and stato["file"][costi.chiave_file("claude", str(f))]["seen"] == {}
+    assert costi.scansiona(stato, [c], [], tz=UTC, now=dopo)["cambiato"] is False
+    # Una riga già contata che ricompare nel file fermo non si conta di nuovo (chiavi globali).
+    with f.open("a", encoding="utf-8", newline="\n") as g:
+        g.write(riga_claude("m5", "r5", out=1))
+    stato = costi.scansiona(stato, [c], [], tz=UTC, now=dopo)
+    assert costi.rapporto(stato, dopo, 1.0, UTC)["oggi"] == pytest.approx(300 * 5 / 1e6)
+
+
+def test_stesso_messaggio_in_due_file_contato_una_volta(tmp_path):
+    c = tmp_path / "claude"
+    (c / "uno").mkdir(parents=True)
+    (c / "due").mkdir()
+    (c / "uno" / "a.jsonl").write_text(riga_claude("msg_X", "req_X") + riga_claude("msg_Y", "req_Y"),
+                                       encoding="utf-8")
+    # sessione ripresa: Claude Code ricopia nel file nuovo le risposte già scritte
+    (c / "due" / "b.jsonl").write_text(riga_claude("msg_X", "req_X") + riga_claude("msg_Z", "req_Z"),
+                                       encoding="utf-8")
+    stato = costi.scansiona({}, [c], [], tz=UTC, now=OGGI)
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx(3 * 1000 * 5 / 1e6)
+    # anche se il secondo file arriva in una passata dopo, e dopo un salvataggio
+    (c / "tre").mkdir()
+    (c / "tre" / "c.jsonl").write_text(riga_claude("msg_Y", "req_Y"), encoding="utf-8")
+    costi.salva_stato(tmp_path, stato)
+    stato = costi.scansiona(costi.carica_stato(tmp_path), [c], [], tz=UTC, now=OGGI)
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx(3 * 1000 * 5 / 1e6)
+    # un file riscritto da capo si riconta (le sue chiavi globali si tolgono), senza doppioni
+    a = c / "uno" / "a.jsonl"
+    a.write_text(riga_claude("msg_Y", "req_Y"), encoding="utf-8")
+    stato = costi.scansiona(stato, [c], [], tz=UTC, now=OGGI)
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx(3 * 1000 * 5 / 1e6)
+
+
+def test_chiavi_globali_limitate_e_compatte(tmp_path, monkeypatch):
+    monkeypatch.setattr(costi, "CHIAVI_MAX", 50)
+    c = tmp_path / "claude"
+    (c / "p").mkdir(parents=True)
+    (c / "p" / "s.jsonl").write_text("".join(riga_claude(f"m{i}", f"r{i}", out=1) for i in range(80)),
+                                     encoding="utf-8")
+    stato = costi.scansiona({}, [c], [], tz=UTC, now=OGGI)
+    assert len(stato["claude_chiavi"]) == 50                   # le più vecchie si dimenticano (FIFO)
+    costi.salva_stato(tmp_path, stato)
+    raw = json.loads((tmp_path / "costi.json").read_text(encoding="utf-8"))
+    assert isinstance(raw["claude_chiavi"], str) and len(raw["claude_chiavi"]) == 50 * 14
+
+
+def test_costi_json_senza_percorsi_ne_id(tmp_path):
+    c, x = copia_dati(tmp_path)
+    stato = scansiona({}, c, x)
+    costi.salva_stato(tmp_path, stato)
+    testo = (tmp_path / "costi.json").read_text(encoding="utf-8")
+    for segreto in (str(tmp_path), "progetto-prova", "sessione-1", "rollout-2026", "msg_A", "req_A", "sess-1",
+                    "path"):
+        assert segreto not in testo
+
+
+def test_stato_vecchio_convertito_senza_rileggere_ne_contare_due_volte(tmp_path):
+    c, x = copia_dati(tmp_path)
+    nuovo = scansiona({}, c, x)
+    # Lo stesso stato nel formato 1: chiavi con il percorso, "path", chiavi dei doppioni in chiaro.
+    vecchio = {"file": {}, "da_leggere": False}
+    path_c = c / "progetto-prova" / "sessione-1.jsonl"
+    path_x = next((x / "sessions").rglob("*.jsonl"))
+    for k, p, tipo in ((f"claude:{path_c}", path_c, "claude"), (f"codex:{path_x.name}", path_x, "codex")):
+        e = json.loads(json.dumps(nuovo["file"][costi.chiave_file(tipo, str(p) if tipo == "claude" else p.name)]))
+        e["path"] = str(p)
+        e["seen"] = {"msg_A|req_A": ["2026-11-30", "claude-sonnet-4-5-20250929", [100, 5000, 1000, 50, 0, 0, 0]]} \
+            if tipo == "claude" else {}
+        vecchio["file"][k] = e
+    (tmp_path / "costi.json").write_text(json.dumps(vecchio), encoding="utf-8")
+    app = SimpleNamespace(settings=Settings(cost_enabled=False), _stop=SimpleNamespace(is_set=lambda: False))
+    costi.loop(app, wait=lambda s: True, folder=tmp_path)
+    testo = (tmp_path / "costi.json").read_text(encoding="utf-8")
+    assert str(tmp_path) not in testo and "msg_A" not in testo and '"versione":2' in testo   # riscritto subito
+    stato = costi.carica_stato(tmp_path)
+    assert set(stato["file"]) == set(nuovo["file"])
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx(CLAUDE_USD + CODEX_USD)
+    # Una riga già contata, riscritta nel file, resta un doppione anche dopo la conversione.
+    with path_c.open("a", encoding="utf-8", newline="\n") as f:
+        f.write(path_c.read_text(encoding="utf-8").splitlines()[1] + "\n")
+    stato = scansiona(stato, c, x)
+    assert costi.rapporto(stato, OGGI, 1.0, UTC)["oggi"] == pytest.approx(CLAUDE_USD + CODEX_USD)
 
 
 # ---------- testi e impostazioni ----------

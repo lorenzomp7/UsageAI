@@ -3,6 +3,13 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
+// Chiave di firma segreta (mod. 35): su GitHub Actions il workflow decodifica il keystore dai Secrets in un
+// file temporaneo e passa percorso, password e alias in queste variabili d'ambiente. Nessun segreto nel codice.
+// Senza (build locali, branch e PR senza secret) si firma con debug.keystore: build di prova, non pubblicabili.
+val releaseKeystore: String? = System.getenv("USAGEAI_KEYSTORE_FILE")
+    ?.takeIf { it.isNotBlank() && file(it).isFile && !System.getenv("USAGEAI_KEYSTORE_PASSWORD").isNullOrEmpty() &&
+        !System.getenv("USAGEAI_KEY_ALIAS").isNullOrEmpty() }
+
 android {
     namespace = "io.github.lorenzomp7.usageai"
     compileSdk = 35
@@ -17,14 +24,22 @@ android {
         versionName = "2.5"
     }
 
-    // Chiave di firma fissa nella repo: ogni build di GitHub Actions si installa sopra la precedente
-    // senza dover disinstallare l'app. È una chiave di debug, non adatta al Play Store.
+    // L'APK pubblicato è la build debug firmata con la chiave segreta; senza chiave, con debug.keystore.
     signingConfigs {
         getByName("debug") {
-            storeFile = file("debug.keystore")
-            storePassword = "android"
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
+            if (releaseKeystore != null) {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("USAGEAI_KEYSTORE_PASSWORD")
+                keyAlias = System.getenv("USAGEAI_KEY_ALIAS")
+                // Password della chiave: se non è data a parte è la stessa del keystore (come nei PKCS12).
+                keyPassword = System.getenv("USAGEAI_KEY_PASSWORD")?.takeIf { it.isNotEmpty() }
+                    ?: System.getenv("USAGEAI_KEYSTORE_PASSWORD")
+            } else {
+                storeFile = file("debug.keystore")
+                storePassword = "android"
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+            }
         }
     }
 

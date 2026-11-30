@@ -460,22 +460,56 @@ class MainActivity : Activity() {
     private fun offerUpdate(info: UpdateInfo) {
         if (isFinishing || isDestroyed) return
         Updater.markDialogShown(applicationContext, info)
+        if (Updater.installedNeedsReinstall(this)) {
+            showReinstallNeeded(info)
+            return
+        }
         val notes = if (info.notes.isBlank()) "" else "\n${info.notes}"
         AlertDialog.Builder(this)
             .setTitle("Nuova versione di UsageAI")
             .setMessage(
                 "Versione ${info.versionName} (build ${info.versionCode}).$notes\n\n" +
-                    "L'APK viene scaricato da GitHub e controllato: SHA-256 uguale a quello pubblicato e firma uguale " +
-                    "a quella dell'app installata (protegge da file corrotti o sbagliati). Poi Android chiede di " +
-                    "installarlo. Dati e credenziali restano."
+                    "L'APK viene scaricato da GitHub e controllato: SHA-256 uguale a quello pubblicato e firma con " +
+                    "la chiave segreta di UsageAI, la stessa dell'app installata (scarta file corrotti, sbagliati o " +
+                    "contraffatti). Poi Android chiede di installarlo. Dati e credenziali restano."
             )
             .setPositiveButton("Installa") { _, _ -> installUpdate(info) }
             .setNegativeButton("Più tardi", null)
             .show()
     }
 
+    /**
+     * Le installazioni firmate con la vecchia chiave di prova (debug.keystore) non si aggiornano sopra:
+     * Android rifiuta una firma diversa. Serve una reinstallazione manuale, una volta sola.
+     */
+    private fun showReinstallNeeded(info: UpdateInfo) {
+        if (isFinishing || isDestroyed) return
+        AlertDialog.Builder(this)
+            .setTitle("Reinstallazione necessaria (una volta sola)")
+            .setMessage(
+                "È uscita la versione ${info.versionName} (build ${info.versionCode}), firmata con la nuova chiave " +
+                    "segreta di UsageAI. Questa copia è firmata con la vecchia chiave di prova, quindi Android non " +
+                    "installa l'aggiornamento sopra.\n\nPer passare alla nuova firma: disinstalla UsageAI, poi scarica " +
+                    "e installa UsageAI.apk dalla release «Ultima build». Impostazioni e credenziali andranno " +
+                    "reinserite. Dopo, gli aggiornamenti tornano a funzionare dall'app."
+            )
+            .setPositiveButton("Apri la release") { _, _ ->
+                try {
+                    startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(RELEASE_PAGE)))
+                } catch (e: Exception) {
+                    Toast.makeText(this, RELEASE_PAGE, Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("Più tardi", null)
+            .show()
+    }
+
     /** Solo da un pulsante nell'app: scarica, controlla (SHA-256 e firma) e passa l'APK all'installatore. */
     private fun installUpdate(info: UpdateInfo) {
+        if (Updater.installedNeedsReinstall(this)) {
+            showReinstallNeeded(info)
+            return
+        }
         if (!packageManager.canRequestPackageInstalls()) {
             AlertDialog.Builder(this)
                 .setTitle("Permesso necessario")

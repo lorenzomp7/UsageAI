@@ -36,8 +36,8 @@ class UpdateException(message: String) : Exception(message)
  * Aggiornamento dall'app (mod. 35): legge update-android.json della release «ultima-build» all'apertura
  * e ogni 24 ore, notifica una volta per versione; l'installazione parte solo dal pulsante nell'app.
  * Prima di installare: SHA-256 uguale a quello pubblicato, stesso pacchetto, versionCode atteso e firma
- * uguale a quella dell'app installata. Questi controlli proteggono da file corrotti o sbagliati; la chiave
- * di firma (debug.keystore) è pubblica nella repo, quindi non proteggono da un APK costruito ad arte.
+ * con la chiave segreta di UsageAI, uguale a quella dell'app installata. Finché la chiave resta segreta
+ * questi controlli proteggono da file corrotti o sbagliati e anche da APK costruiti ad arte.
  */
 object Updater {
     const val EXTRA_UPDATE = "usageai.update"
@@ -83,6 +83,19 @@ object Updater {
             if (signing.hasMultipleSigners()) signing.apkContentsSigners else signing.signingCertificateHistory
         if (sigs == null || sigs.isEmpty()) return null
         return sigs.map { sha256Hex(it.toByteArray()) }.toSet()
+    }
+
+    private fun installedSigners(context: Context): Set<String> =
+        signers(ownPackage(context, PackageManager.GET_SIGNING_CERTIFICATES)) ?: emptySet()
+
+    /**
+     * Vero se questa installazione è firmata con un'altra chiave (es. debug.keystore delle versioni vecchie):
+     * Android non installerebbe l'aggiornamento sopra, serve una reinstallazione manuale una volta sola.
+     */
+    fun installedNeedsReinstall(context: Context): Boolean = try {
+        needsReinstall(installedSigners(context))
+    } catch (e: Exception) {
+        false
     }
 
     @Suppress("DEPRECATION")
@@ -191,8 +204,7 @@ object Updater {
             file.delete()
             throw UpdateException(MSG_VERSION)
         }
-        val installedSigners = signers(ownPackage(context, PackageManager.GET_SIGNING_CERTIFICATES)) ?: emptySet()
-        if (!signerAccepted(archiveSigners, installedSigners)) {
+        if (!signerAccepted(archiveSigners, installedSigners(context))) {
             file.delete()
             throw UpdateException(MSG_SIGNATURE)
         }

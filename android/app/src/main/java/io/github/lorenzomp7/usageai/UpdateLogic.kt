@@ -13,9 +13,16 @@ import java.security.MessageDigest
 
 const val UPDATE_URL = "https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/update-android.json"
 const val UPDATE_APK_PREFIX = "https://github.com/lorenzomp7/UsageAI/releases/download/"
+const val RELEASE_PAGE = "https://github.com/lorenzomp7/UsageAI/releases/tag/ultima-build"
 
-/** SHA-256 del certificato di android/app/debug.keystore (letto con keytool, valido fino al 2054). */
-const val SIGNING_CERT_SHA256 = "69570b662406159f270aeb94920ec6511fef351c964d5941d601bf9de5d0c2c0"
+/**
+ * SHA-256 del certificato della chiave di firma segreta delle build pubblicate (la chiave sta nei Secrets
+ * della repo, mai nel codice). Il workflow build-android legge questo valore per controllare l'APK firmato.
+ */
+const val SIGNING_CERT_SHA256 = "8dc88c68ef88df4aa499798ef711c6f8dbf8cd7145342bda69efa502de5a6f14"
+
+/** Certificato di android/app/debug.keystore: le installazioni vecchie e le build di prova. */
+const val DEBUG_CERT_SHA256 = "69570b662406159f270aeb94920ec6511fef351c964d5941d601bf9de5d0c2c0"
 
 data class UpdateInfo(
     val versionCode: Long,
@@ -76,11 +83,19 @@ fun digestMatches(expectedHex: String, actualHex: String): Boolean =
 
 /**
  * Firma accettata se l'APK è firmato con il certificato fissato di UsageAI e ha almeno un certificato
- * in comune con l'app installata (impronte SHA-256 dei certificati). La chiave è pubblica nella repo:
- * il controllo scarta file corrotti o sbagliati, non un APK costruito ad arte.
+ * in comune con l'app installata (impronte SHA-256 dei certificati). Finché la chiave resta segreta il
+ * controllo scarta file corrotti o sbagliati e anche APK costruiti ad arte.
  */
 fun signerAccepted(archive: Set<String>, installed: Set<String>, pinned: String = SIGNING_CERT_SHA256): Boolean {
     val a = archive.map { it.lowercase() }.toSet()
     val i = installed.map { it.lowercase() }.toSet()
     return pinned.lowercase() in a && a.intersect(i).isNotEmpty()
 }
+
+/**
+ * L'app installata è firmata con un'altra chiave (es. le installazioni vecchie firmate con debug.keystore)?
+ * Allora Android non installerebbe l'aggiornamento sopra: serve una reinstallazione manuale, una volta sola.
+ * Con impronte sconosciute (insieme vuoto) non si decide nulla: ci pensano le verifiche dopo il download.
+ */
+fun needsReinstall(installed: Set<String>, pinned: String = SIGNING_CERT_SHA256): Boolean =
+    installed.isNotEmpty() && pinned.lowercase() !in installed.map { it.lowercase() }.toSet()

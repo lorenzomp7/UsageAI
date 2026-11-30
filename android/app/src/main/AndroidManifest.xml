@@ -11,6 +11,8 @@
     <!-- mod. 62: vibrazione breve al tocco sul pulsante aggiorna del widget «più servizi» -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- mod. 25: notifica fissa «promossa» in cima e sulla schermata di blocco (Live Update, Android 16) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
@@ -160,5 +162,11 @@
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
+
+        <!-- mod. 25, 28 e 39: barra di stato, notifica fissa e Tasker -->
+        <activity
+            android:name=".BarraStatoActivity"
+            android:exported="false"
+            android:label="@string/barra_title" />
     </application>
 </manifest>

@@ -215,6 +215,7 @@ class MainActivity : Activity() {
                 "Gli indirizzi usati per leggere il consumo non sono documentati dai produttori e potrebbero cambiare.",
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
+        col.addView(button("Barra di stato, notifica fissa e Tasker…") { startActivity(Intent(this, BarraStatoActivity::class.java)) })   // mod. 25, 28, 39
 
         col.addView(section("Aggiornamenti"))   // mod. 35
         updateText = text("", 13f, dim = 0.7f)

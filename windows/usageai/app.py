@@ -15,6 +15,8 @@ from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
+from .core import forget_last_util, next_reset_check   # mod. 4 e 57
+from . import quiet   # mod. 38
 from .providers import base as providers_base
 from .registra import Registratore
 
@@ -31,6 +33,26 @@ USAGE_PAGES = {
     "kimi": "https://www.kimi.com/code",
 }
 log = logging.getLogger("usageai")
+
+
+# Limiti del fumetto di Windows (NOTIFYICONDATA: szInfo WCHAR[256], szInfoTitle WCHAR[64]); oltre, pystray
+# dà errore e la notifica non parte. Si contano le unità UTF-16, come fa Windows.
+TRAY_TEXT_MAX = 255
+TRAY_TITLE_MAX = 63
+
+
+def _utf16_len(s: str) -> int:
+    return len(s.encode("utf-16-le")) // 2
+
+
+def _fit(s: str, limit: int) -> str:
+    """Taglia s a limit unità UTF-16, con «…» in fondo se serve."""
+    if _utf16_len(s) <= limit:
+        return s
+    s = s[:limit]   # ogni carattere vale almeno 1 unità
+    while s and _utf16_len(s) + 1 > limit:
+        s = s[:-1]
+    return s + "…"
 
 
 def _default_http():
@@ -52,6 +74,8 @@ class UsageApp:
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._settings_open = threading.Lock()
+        # Un controllo alla volta; il cambio di credenziale (finestra Impostazioni) aspetta il controllo in corso.
+        self._check_lock = threading.RLock()
         self.tray = tray
 
     def enable_recording(self, folder=None) -> Registratore:
@@ -93,6 +117,10 @@ class UsageApp:
     # ---------- controllo ----------
 
     def check_once(self) -> list:
+        with self._check_lock:
+            return self._check_once()
+
+    def _check_once(self) -> list:
         active = self.active_providers()
         active_ids = {p.id for p, _ in active}
         for pid in list(self.windows):
@@ -101,6 +129,7 @@ class UsageApp:
                 self.errors.pop(pid, None)
         if not active:
             self.general_error = "Nessun servizio attivo: apri Impostazioni."
+            self.deliver([], datetime.now(timezone.utc))   # mod. 38: la coda delle ore di silenzio si svuota lo stesso
             return []
         self.general_error = None
         now = datetime.now(timezone.utc)
@@ -129,8 +158,7 @@ class UsageApp:
         self.last_check = now
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         storage.save_state(self.state, self.caches)
-        for a in alerts:
-            self.notify(a.title, a.text)
+        self.deliver(alerts, now)   # mod. 5, 38
         return alerts
 
     def loop(self):
@@ -141,23 +169,69 @@ class UsageApp:
                 log.exception("errore inatteso")
                 self.general_error = "Errore inatteso: vedi usageai.log"
             self.refresh_tray()
-            self._wake.wait(self.settings.interval_min * 60)
+            self._wake.wait(self.next_wait())
             self._wake.clear()
+
+    def next_wait(self) -> float:
+        """Secondi fino al prossimo controllo. Con l'avviso di reset acceso (mod. 57) il controllo
+        parte subito dopo il reset di una finestra quasi esaurita, invece di aspettare l'intervallo."""
+        wait = float(self.settings.interval_min * 60)
+        if self.settings.reset_alerts_enabled and self.settings.notifications_enabled:
+            now = datetime.now(timezone.utc)
+            at = next_reset_check(self.all_windows(), now, self.state)
+            if at is not None:
+                wait = min(wait, max(30.0, (at - now).total_seconds()))
+        return wait
+
+    def forget_provider(self, pid: str) -> None:
+        """Credenziale cambiata (forse un altro account): dimentica le finestre mostrate e l'ultimo consumo
+        del servizio, così il calo dal vecchio account non sembra un reset (mod. 4). Il resto dello stato resta."""
+        with self._check_lock:
+            self.state = forget_last_util(self.state, pid)
+            self.windows.pop(pid, None)
+            storage.save_state(self.state, self.caches)
+
+    def deliver(self, alerts: list, now: datetime) -> None:
+        """Mostra gli avvisi di un controllo (mod. 38): nelle ore di silenzio solo quelli critici, gli altri
+        restano in coda (silenzio.json) e alla fine arriva un solo riassunto. L'accesso scaduto non passa
+        di qui: arriva subito. Con le notifiche spente non si mette in coda nulla."""
+        if not self.settings.notifications_enabled:
+            return
+        queue = getattr(self, "_quiet_queue", None)
+        if queue is None:
+            queue = quiet.load_queue(storage.data_dir())
+        windows = [w for ws in self.windows.values() for w in ws]
+        post, new_queue, flushed = quiet.route(alerts, queue, now, self.settings, windows=windows)
+        for a in post:
+            self.notify(a.title, a.text)
+        s = quiet.summary(quiet.drop_stale(flushed, now))
+        if s is not None and not self.notify(*s):
+            new_queue = flushed   # riassunto non partito: la coda resta e si riprova al prossimo controllo
+        self._quiet_queue = new_queue
+        if new_queue != queue:
+            try:
+                quiet.save_queue(storage.data_dir(), new_queue)
+            except OSError:
+                log.exception("coda delle ore di silenzio non salvata")
 
     def refresh_now(self, *_):
         self._wake.set()
 
     # ---------- interfaccia ----------
 
-    def notify(self, title: str, text: str):
+    def notify(self, title: str, text: str) -> bool:
+        """Mostra il fumetto; True se è partito. Testo e titolo si tagliano ai limiti di Windows (pystray)."""
         log.info("notifica: %s | %s", title, text)
         if not self.settings.notifications_enabled:
-            return
-        if self.tray is not None:
-            try:
-                self.tray.notify(text, title)
-            except Exception:
-                log.exception("notifica non mostrata")
+            return False
+        if self.tray is None:
+            return False
+        try:
+            self.tray.notify(_fit(text, TRAY_TEXT_MAX), _fit(title, TRAY_TITLE_MAX))
+            return True
+        except Exception:
+            log.exception("notifica non mostrata")
+            return False
 
     def all_windows(self) -> list[Window]:
         """Solo le finestre con una percentuale (le righe informative restano fuori), con giorni di uso e ritmo
@@ -248,10 +322,12 @@ class UsageApp:
             def on_save(new_settings, credentials: dict, autostart: bool):
                 self.settings = new_settings
                 storage.save_settings(new_settings)
-                for pid, value in credentials.items():
-                    storage.set_credential(pid, value)   # None = rimuovi
-                    self.caches.pop(pid, None)
-                    self.auth_warned.discard(pid)
+                with self._check_lock:   # nessun controllo a metà fra credenziale vecchia e nuova
+                    for pid, value in credentials.items():
+                        storage.set_credential(pid, value)   # None = rimuovi
+                        self.caches.pop(pid, None)
+                        self.forget_provider(pid)
+                        self.auth_warned.discard(pid)
                 try:
                     storage.set_autostart(autostart)
                 except OSError:

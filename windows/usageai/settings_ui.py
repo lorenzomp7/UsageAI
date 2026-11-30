@@ -61,6 +61,19 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
             row=r, column=0, columnspan=2, sticky="w", padx=(24, 0))
         r += 1
 
+    def pair(label1, value1, label2, value2):
+        """Due campi sulla stessa riga (mod. 5 e 38): la finestra non si ridimensiona e così resta bassa."""
+        nonlocal r
+        row = ttk.Frame(alerts)
+        row.grid(row=r, column=0, columnspan=2, sticky="w", pady=2, padx=(24, 0))
+        v1, v2 = tk.StringVar(value=value1), tk.StringVar(value=value2)
+        ttk.Label(row, text=label1).grid(row=0, column=0, sticky="w")
+        ttk.Entry(row, textvariable=v1, width=5).grid(row=0, column=1, sticky="w", padx=(6, 16))
+        ttk.Label(row, text=label2).grid(row=0, column=2, sticky="w")
+        ttk.Entry(row, textvariable=v2, width=5).grid(row=0, column=3, sticky="w", padx=(6, 0))
+        r += 1
+        return v1, v2
+
     notif_var = check("Notifiche attive (interruttore generale)", settings.notifications_enabled, pad=0)
     short_var = check("Soglie delle sessioni brevi (es. 5 ore)", settings.short_enabled)
     ts = entry("Soglie (%)", ", ".join(map(str, settings.thresholds_short)))
@@ -85,6 +98,20 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                       "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
+    reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
+                      settings.reset_alerts_enabled)
+    # Quota non usata prima del reset (mod. 5) e ore di silenzio (mod. 38)
+    unused_var = check("Quota non usata: avviso quando una finestra sta per azzerarsi con molta quota libera",
+                       settings.unused_alerts_enabled)
+    unused_long_h, unused_long_pct = pair("Settimana o mese: ore prima del reset", str(settings.unused_long_hours),
+                                          "Settimana o mese: avvisa se resta più del (%)", str(settings.unused_long_pct))
+    unused_short_min, unused_short_pct = pair("Sessione: minuti prima del reset", str(settings.unused_short_minutes),
+                                              "Sessione: avvisa se resta più del (%)", str(settings.unused_short_pct))
+    quiet_var = check("Ore di silenzio: di notte niente notifiche (tranne accesso scaduto ed esaurimento entro 1 ora)",
+                      settings.quiet_enabled)
+    quiet_start, quiet_end = pair("Dalle ore (0-23)", str(settings.quiet_start),
+                                  "Alle ore (0-23)", str(settings.quiet_end))
+    note("Gli avvisi della notte arrivano tutti insieme alla fine.")
     ttk.Separator(alerts).grid(row=r, column=0, columnspan=2, sticky="we", pady=10)
     r += 1
     ttk.Label(alerts, text="Controlla ogni (minuti)").grid(row=r, column=0, sticky="w")
@@ -147,6 +174,15 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 work_days=wd_values[wd_labels.index(work_days_var.get())] if work_days_var.get() in wd_labels else 7,
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
+                reset_alerts_enabled=reset_var.get(),
+                unused_alerts_enabled=unused_var.get(),
+                unused_long_hours=int(unused_long_h.get()),
+                unused_long_pct=int(unused_long_pct.get()),
+                unused_short_minutes=int(unused_short_min.get()),
+                unused_short_pct=int(unused_short_pct.get()),
+                quiet_enabled=quiet_var.get(),
+                quiet_start=int(quiet_start.get()),
+                quiet_end=int(quiet_end.get()),
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),
                 interval_min=int(interval.get()),
                 record_responses=record_var.get(),
@@ -155,6 +191,14 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 raise ValueError("Il margine sul ritmo va da 1 a 50 punti.")
             if not 1 <= new.interval_min <= 60:
                 raise ValueError("L'intervallo va da 1 a 60 minuti.")
+            if not 1 <= new.unused_long_hours <= 48:
+                raise ValueError("Ore prima del reset: da 1 a 48")
+            if not (1 <= new.unused_long_pct <= 99 and 1 <= new.unused_short_pct <= 99):
+                raise ValueError("Percentuale libera: da 1 a 99")
+            if not 5 <= new.unused_short_minutes <= 240:
+                raise ValueError("Minuti prima del reset: da 5 a 240")
+            if not (0 <= new.quiet_start <= 23 and 0 <= new.quiet_end <= 23 and new.quiet_start != new.quiet_end):
+                raise ValueError("Ore di silenzio: ore da 0 a 23, inizio diverso dalla fine")
         except ValueError as e:
             msg = str(e) if "invalid literal" not in str(e) else "Usa solo numeri interi."
             messagebox.showerror("Valore non valido", msg, parent=root)

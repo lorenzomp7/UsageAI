@@ -85,6 +85,11 @@ data class AlertSettings(
     val dailyEnabled: Boolean = true,   // quota giornaliera: 100% / giorni del periodo
     val forecastEnabled: Boolean = true,   // mod. 1: avviso «finisci prima del reset»
     val resetEnabled: Boolean = false,     // mod. 4: avviso di reset avvenuto, spento di default
+    val unusedEnabled: Boolean = false,    // mod. 5: avviso di quota non usata (spento di default)
+    val unusedLongHours: Int = 12,
+    val unusedLongPct: Int = 40,
+    val unusedShortMinutes: Int = 60,
+    val unusedShortPct: Int = 50,
 )
 
 data class WindowState(
@@ -100,6 +105,7 @@ data class WindowState(
     val paceEarly: Boolean = false,        // mod. 1: il ritmo ha avvisato quando la previsione non era calcolabile
     val samples: List<Sample> = emptyList(),   // mod. 54: storico breve
     val resetAlerted: String? = null,      // mod. 4: resetsAt della finestra il cui reset è già stato avvisato
+    val unusedNotified: Boolean = false,   // mod. 5
 )
 
 data class Alert(val key: String, val title: String, val text: String, val critical: Boolean = false)
@@ -180,7 +186,7 @@ fun formatReset(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDe
     else "reset $whenText (tra $hours h $minutes min)"
 }
 
-private fun sameWindow(oldIso: String?, new: Instant?): Boolean {
+internal fun sameWindow(oldIso: String?, new: Instant?): Boolean {
     val old = parseInstant(oldIso)
     if (old == null || new == null) return old == null && new == null
     return abs(Duration.between(old, new).toMillis()) <= NEW_WINDOW_TOLERANCE.toMillis()
@@ -263,6 +269,15 @@ fun evaluate(
         val wf: UsageWindow = enrichWindow(w, ws, settings.workDays, now, zone)        // mod. 3 e 54
         ws = updateDay(ws, old, newWindow, w, today)
 
+        // Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
+        if (old != null) {
+            if (newWindow) ws = ws.copy(resetAlerted = old.resetAlerted)
+            // Calo sospetto: l'ultimo consumo vero resta, così anche le letture difettose di seguito si riconoscono
+            // (serve all'avviso di reset, mod. 4, e alla quota non usata, mod. 5).
+            else if ((settings.resetEnabled || settings.unusedEnabled) && dropBeforeReset(w, old, now)) ws = ws.copy(lastUtil = old.lastUtil)
+            if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
+        }
+
         val thresholds = when {
             w.isLong -> if (settings.longEnabled) settings.thresholdsLong else emptyList()
             else -> if (settings.shortEnabled) settings.thresholdsShort else emptyList()
@@ -324,6 +339,14 @@ fun evaluate(
             )
             ws = ws.copy(dayNotified = true)
         }
+
+        // Quota non usata prima del reset (mod. 5): una volta per finestra, in fondo così vede l'avviso di
+        // previsione di questo stesso controllo, e mai con un calo sospetto prima del reset (risposta difettosa).
+        // mod. 5: dopo l'unione aggiungere anche forecast(...) == null
+        val faultyDrop: Boolean = old != null && dropBeforeReset(w, old, now)
+        if (settings.unusedEnabled && !ws.unusedNotified && !ws.forecastNotified && !faultyDrop) {
+            unusedAlert(w, now, settings, zone)?.let { alerts += it; ws = ws.copy(unusedNotified = true) }
+        }
         newState[w.key] = ws
     }
     return alerts to newState
@@ -357,6 +380,7 @@ fun stateToJson(state: Map<String, WindowState>): String = buildJsonObject {
             put("pace_early", v.paceEarly)
             put("samples", samplesToJson(v.samples))
             put("reset_alerted", v.resetAlerted)
+            put("unused_notified", v.unusedNotified)
         })
     }
 }.toString()
@@ -381,6 +405,7 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             paceEarly = (o["pace_early"] as? JsonPrimitive)?.booleanOrNull ?: false,
             samples = samplesFromJson(o["samples"]),
             resetAlerted = o.str("reset_alerted"),
+            unusedNotified = (o["unused_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
         )
     }.toMap()
 }

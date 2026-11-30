@@ -34,6 +34,11 @@ class Store(context: Context) {
             dailyEnabled = prefs.getBoolean("daily", true),
             forecastEnabled = prefs.getBoolean("forecast", true),
             resetEnabled = prefs.getBoolean("reset_alert", false),
+            unusedEnabled = prefs.getBoolean("unused_on", false),
+            unusedLongHours = prefs.getInt("unused_long_h", 12),
+            unusedLongPct = prefs.getInt("unused_long_pct", 40),
+            unusedShortMinutes = prefs.getInt("unused_short_min", 60),
+            unusedShortPct = prefs.getInt("unused_short_pct", 50),
         )
         set(v) {
             prefs.edit()
@@ -47,6 +52,11 @@ class Store(context: Context) {
                 .putBoolean("daily", v.dailyEnabled)
                 .putBoolean("forecast", v.forecastEnabled)
                 .putBoolean("reset_alert", v.resetEnabled)
+                .putBoolean("unused_on", v.unusedEnabled)
+                .putInt("unused_long_h", v.unusedLongHours)
+                .putInt("unused_long_pct", v.unusedLongPct)
+                .putInt("unused_short_min", v.unusedShortMinutes)
+                .putInt("unused_short_pct", v.unusedShortPct)
                 .apply()
         }
 
@@ -109,7 +119,39 @@ class Store(context: Context) {
         errors = errors - provider
         authWarned = authWarned - provider
         lastWindows = lastWindows.filter { it.provider != provider }
+        // Forse è un altro account: il prossimo controllo dimentica l'ultimo consumo (mod. 4), dentro il suo Mutex.
+        credentialChanged = credentialChanged + provider
     }
+
+    /** Servizi con la credenziale cambiata, in attesa del prossimo controllo (UsageChecker). */
+    var credentialChanged: Set<String>
+        get() = prefs.getStringSet("cred_changed", emptySet())?.toSet() ?: emptySet()
+        set(v) { prefs.edit().putStringSet("cred_changed", v).apply() }
+
+    /** Ore di silenzio (mod. 38): di notte solo gli avvisi critici, gli altri in coda fino alla fine. */
+    var quietHours: QuietHours
+        get() = QuietHours(
+            enabled = prefs.getBoolean("quiet_on", false),
+            startHour = prefs.getInt("quiet_start", 23),
+            endHour = prefs.getInt("quiet_end", 7),
+        )
+        set(v) {
+            prefs.edit()
+                .putBoolean("quiet_on", v.enabled)
+                .putInt("quiet_start", v.startHour)
+                .putInt("quiet_end", v.endHour)
+                .apply()
+        }
+
+    /** Avvisi tenuti da parte durante le ore di silenzio (mod. 38). */
+    var quietQueue: List<QueuedAlert>
+        get() = queueFromJson(prefs.getString("quiet_queue", null))
+        set(v) { prefs.edit().putString("quiet_queue", queueToJson(v)).apply() }
+
+    /** «Silenzia fino al reset» (mod. 26): chiave della finestra -> resetsAt della finestra silenziata. */
+    var mutedWindows: Map<String, String>
+        get() = mapFromJson(prefs.getString("muted_windows", null))
+        set(v) { prefs.edit().putString("muted_windows", mapToJson(v)).apply() }
 
     /** Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre. */
     fun updateCredential(provider: String, value: String) {

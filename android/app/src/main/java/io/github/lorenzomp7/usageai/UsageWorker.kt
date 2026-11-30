@@ -5,19 +5,31 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
 /** Un controllo completo di tutti i servizi configurati: scarica, valuta, notifica, aggiorna il widget. */
 object UsageChecker {
+    /** Un controllo alla volta (periodico, «Aggiorna ora», allarme del reset): niente stato perso né avvisi doppi. */
+    private val mutex = Mutex()
+
     suspend fun check(context: Context) {
+        mutex.withLock { checkLocked(context) }
+    }
+
+    private suspend fun checkLocked(context: Context) {
         val store = Store(context)
+        // Credenziali cambiate prima di questo controllo (mod. 4); quelle cambiate durante restano per il prossimo.
+        val changed = store.credentialChanged
         val http = Http(context)
         val now = Instant.now()
         val previous = store.lastWindows
@@ -53,8 +65,10 @@ object UsageChecker {
         }
 
         val activeIds = active.map { it.first.id }.toSet()
-        val (alerts, newState) = evaluate(fresh, store.settings, store.state, now)
+        val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
+        val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState
+        store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente
         store.lastWindows = enrichWindows((fresh + kept).filter { it.provider in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } },
@@ -62,7 +76,8 @@ object UsageChecker {
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()
-        alerts.forEach { Notifier.alert(context, it) }
+        ResetAlarm.update(context, now)   // mod. 57
+        AlertDelivery.deliver(context, alerts, store.lastWindows, now)   // mod. 5, 26, 38
         UsageWidget.updateAll(context)
     }
 }
@@ -72,6 +87,9 @@ class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         UsageChecker.check(applicationContext)
         return Result.success()
     }
+
+    /** Serve sotto Android 12, dove un lavoro urgente (allarme del reset, mod. 57) gira in primo piano. */
+    override suspend fun getForegroundInfo(): ForegroundInfo = ResetAlarm.foregroundInfo(applicationContext)
 
     companion object {
         private const val PERIODIC = "usage_periodic"

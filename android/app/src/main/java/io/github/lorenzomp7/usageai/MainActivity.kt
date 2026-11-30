@@ -40,6 +40,16 @@ class MainActivity : Activity() {
     private lateinit var workDaysSpinner: android.widget.Spinner   // mod. 3
     private lateinit var marginField: EditText
     private lateinit var dailyBox: CheckBox
+    private lateinit var resetBox: CheckBox
+    private lateinit var exactAlarmButton: Button
+    private lateinit var unusedBox: CheckBox                 // mod. 5
+    private lateinit var unusedLongHoursField: EditText
+    private lateinit var unusedLongPctField: EditText
+    private lateinit var unusedShortMinField: EditText
+    private lateinit var unusedShortPctField: EditText
+    private lateinit var quietBox: CheckBox                  // mod. 38
+    private lateinit var quietStartField: EditText
+    private lateinit var quietEndField: EditText
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
@@ -61,6 +71,8 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         render()
+        updateExactAlarmUi()
+        ResetAlarm.update(this)
     }
 
     override fun onDestroy() {
@@ -144,6 +156,38 @@ class MainActivity : Activity() {
         col.addView(text("Ritmo, previsione e quota giornaliera dei periodi lunghi contano solo questi giorni.", 12f, dim = 0.6f))
         dailyBox = check("Quota giornaliera: 100% / giorni (di uso) del periodo (settimana = 14,29% al giorno, lun-ven = 20%)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
+        resetBox = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile")
+        exactAlarmButton = button("Consenti l'avviso all'ora esatta (Sveglie e promemoria)") {
+            if (Build.VERSION.SDK_INT >= 31) {
+                val intent = Intent(
+                    android.provider.Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName"),
+                )
+                try {
+                    startActivity(intent)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Apri Impostazioni > App > UsageAI > Sveglie e promemoria", Toast.LENGTH_LONG).show()
+                }
+            }
+        }.also { col.addView(indent(it)) }
+        resetBox.setOnCheckedChangeListener { _, _ -> updateExactAlarmUi() }
+        // Quota non usata prima del reset (mod. 5)
+        unusedBox = check("Quota non usata: avviso quando una finestra sta per azzerarsi con molta quota libera")
+        col.addView(indent(text("Settimana o mese: ore prima del reset", 14f)))
+        unusedLongHoursField = field("12").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
+        col.addView(indent(text("Settimana o mese: avvisa se resta più del (%)", 14f)))
+        unusedLongPctField = field("40").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
+        col.addView(indent(text("Sessione: minuti prima del reset", 14f)))
+        unusedShortMinField = field("60").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
+        col.addView(indent(text("Sessione: avvisa se resta più del (%)", 14f)))
+        unusedShortPctField = field("50").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
+        // Ore di silenzio (mod. 38)
+        quietBox = check("Ore di silenzio: di notte niente notifiche (tranne accesso scaduto ed esaurimento entro 1 ora)")
+        col.addView(indent(text("Dalle ore (0-23)", 14f)))
+        quietStartField = field("23").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
+        col.addView(indent(text("Alle ore (0-23)", 14f)))
+        quietEndField = field("7").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
+        col.addView(indent(text("Gli avvisi della notte arrivano tutti insieme alla fine.", 12f, dim = 0.6f)))
         col.addView(button("Salva impostazioni") { saveSettings() })
 
         col.addView(text(
@@ -258,11 +302,36 @@ class MainActivity : Activity() {
         workDaysSpinner.setSelection(WORK_DAY_OPTIONS.indexOfFirst { it.first == s.workDays }.coerceAtLeast(0))
         marginField.setText(s.paceMargin.toString())
         dailyBox.isChecked = s.dailyEnabled
+        resetBox.isChecked = s.resetEnabled
+        unusedBox.isChecked = s.unusedEnabled
+        unusedLongHoursField.setText(s.unusedLongHours.toString())
+        unusedLongPctField.setText(s.unusedLongPct.toString())
+        unusedShortMinField.setText(s.unusedShortMinutes.toString())
+        unusedShortPctField.setText(s.unusedShortPct.toString())
+        store.quietHours.let { q ->
+            quietBox.isChecked = q.enabled
+            quietStartField.setText(q.startHour.toString())
+            quietEndField.setText(q.endHour.toString())
+        }
     }
 
     private fun saveSettings() {
         val oldWorkDays: Int = store.settings.workDays   // mod. 3
         try {
+            // Quota non usata (mod. 5) e ore di silenzio (mod. 38)
+            fun intIn(f: EditText, range: IntRange, error: String): Int {
+                val v: Int = f.text.toString().trim().toIntOrNull() ?: throw IllegalArgumentException(error)
+                if (v !in range) throw IllegalArgumentException(error)
+                return v
+            }
+            val unusedLongH: Int = intIn(unusedLongHoursField, 1..48, "Ore prima del reset: da 1 a 48")
+            val unusedLongP: Int = intIn(unusedLongPctField, 1..99, "Percentuale libera: da 1 a 99")
+            val unusedShortM: Int = intIn(unusedShortMinField, 5..240, "Minuti prima del reset: da 5 a 240")
+            val unusedShortP: Int = intIn(unusedShortPctField, 1..99, "Percentuale libera: da 1 a 99")
+            val quietError = "Ore di silenzio: ore da 0 a 23, inizio diverso dalla fine"
+            val quietStart: Int = intIn(quietStartField, 0..23, quietError)
+            val quietEnd: Int = intIn(quietEndField, 0..23, quietError)
+            require(quietStart != quietEnd) { quietError }
             val margin = marginField.text.toString().trim().toIntOrNull()
                 ?: throw IllegalArgumentException("Il margine deve essere un numero intero")
             require(margin in 1..50) { "Il margine sul ritmo va da 1 a 50 punti" }
@@ -277,11 +346,19 @@ class MainActivity : Activity() {
                 workDays = WORK_DAY_OPTIONS[workDaysSpinner.selectedItemPosition.coerceIn(0, WORK_DAY_OPTIONS.size - 1)].first,
                 paceMargin = margin,
                 dailyEnabled = dailyBox.isChecked,
+                resetEnabled = resetBox.isChecked,
+                unusedEnabled = unusedBox.isChecked,
+                unusedLongHours = unusedLongH,
+                unusedLongPct = unusedLongP,
+                unusedShortMinutes = unusedShortM,
+                unusedShortPct = unusedShortP,
             )
             store.notificationsEnabled = notifBox.isChecked
             store.authAlertsEnabled = authBox.isChecked
             store.backgroundEnabled = backgroundBox.isChecked
+            store.quietHours = QuietHours(quietBox.isChecked, quietStart, quietEnd)
             UsageWorker.applySetting(this)
+            ResetAlarm.update(this)
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
             loadSettingsIntoFields()
             // mod. 3: la schermata applica subito i giorni di uso; per il widget li riscrive un controllo nuovo
@@ -290,6 +367,12 @@ class MainActivity : Activity() {
         } catch (e: IllegalArgumentException) {
             Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
         }
+    }
+
+    /** Il pulsante «all'ora esatta» serve solo da Android 12, senza permesso e con l'avviso di reset acceso. */
+    private fun updateExactAlarmUi() {
+        val show = Build.VERSION.SDK_INT >= 31 && !ResetAlarm.canExact(this) && resetBox.isChecked
+        exactAlarmButton.visibility = if (show) View.VISIBLE else View.GONE
     }
 
     // ---------- account ----------

@@ -3,6 +3,8 @@ package io.github.lorenzomp7.usageai
 import android.content.Context
 import android.content.SharedPreferences
 import android.graphics.drawable.Icon
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
@@ -29,8 +31,8 @@ class UsageTileService : TileService() {
         super.onStartListening()
         stopPrefsListener()
         val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            // "last_check" è l'ultima cosa scritta da un controllo; null = preferenze svuotate.
-            if (key == null || key == "last_check") refreshTile()
+            // null = preferenze svuotate; le altre sono le chiavi dei dati e delle soglie scritte da Store.
+            if (key == null || key in WATCHED_KEYS) refreshTile()
         }
         prefsListener = listener
         prefs().registerOnSharedPreferenceChangeListener(listener)
@@ -46,7 +48,7 @@ class UsageTileService : TileService() {
         super.onClick()
         UsageWorker.runNow(applicationContext)
         val tile = qsTile ?: return
-        tile.subtitle = "Aggiorno…"
+        tile.subtitle = if (hasNetwork(applicationContext)) "Aggiorno…" else "In attesa di rete"
         tile.updateTile()
     }
 
@@ -70,4 +72,16 @@ class UsageTileService : TileService() {
         }
         tile.updateTile()
     }
+
+    private companion object {
+        val WATCHED_KEYS = setOf("last_check", "last_windows", "errors", "t_short", "t_long", "short_on", "long_on")
+    }
 }
+
+/** Vero se c'è una rete con accesso a Internet. Se non si può sapere, si suppone di sì. */
+fun hasNetwork(context: Context): Boolean = runCatching {
+    val cm = context.getSystemService(ConnectivityManager::class.java) ?: return@runCatching true
+    val network = cm.activeNetwork ?: return@runCatching false
+    val caps = cm.getNetworkCapabilities(network) ?: return@runCatching false
+    caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+}.getOrDefault(true)

@@ -2,6 +2,7 @@ package io.github.lorenzomp7.usageai
 
 import android.app.Activity
 import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.Intent
 import android.graphics.Typeface
 import android.os.Bundle
@@ -13,7 +14,6 @@ import android.widget.RadioButton
 import android.widget.RadioGroup
 import android.widget.ScrollView
 import android.widget.TextView
-import kotlin.math.roundToInt
 
 /**
  * Scelta del servizio e della finestra per un widget ad anello (mod. 23).
@@ -27,6 +27,7 @@ class RingWidgetConfigActivity : Activity() {
     private val serviceIds = mutableMapOf<Int, String>()
     private val windowKeys = mutableMapOf<Int, String>()
     private var chosenService: String? = null
+    private var chosenWindow: String = ""
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -34,12 +35,21 @@ class RingWidgetConfigActivity : Activity() {
         setResult(RESULT_CANCELED)
         widgetId = intent?.getIntExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID)
             ?: AppWidgetManager.INVALID_APPWIDGET_ID
-        if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        // L'attività è esportata: accetto solo id che appartengono a un widget ad anello di questa app.
+        val info = if (widgetId == AppWidgetManager.INVALID_APPWIDGET_ID) null
+        else AppWidgetManager.getInstance(this).getAppWidgetInfo(widgetId)
+        if (info == null || info.provider != ComponentName(this, RingWidget::class.java)) {
             finish()
             return
         }
         store = Store(this)
-        setContentView(buildUi())
+        setContentView(buildUi(savedInstanceState))
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        chosenService?.let { outState.putString(STATE_SERVICE, it) }
+        outState.putString(STATE_WINDOW, chosenWindow)
     }
 
     // ---------- mattoncini dell'interfaccia (come MainActivity) ----------
@@ -61,16 +71,31 @@ class RingWidgetConfigActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    private fun buildUi(): View {
+    private fun radio(label: String) = RadioButton(this).apply {
+        id = View.generateViewId()
+        text = label
+        // Lo stato della scelta lo conservo io in onSaveInstanceState (gli id cambiano a ogni creazione).
+        isSaveEnabled = false
+    }
+
+    private fun buildUi(saved: Bundle?): View {
         val col = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(24), dp(20), dp(32))
         }
         col.addView(text("Widget ad anello", 24f, bold = true))
 
-        val services = SERVICES.filter { store.credential(it.id) != null }
+        val savedService = RingConfig.provider(this, widgetId)
+        val services = SERVICES.filter { store.isEnabled(it.id) && store.credential(it.id) != null }
         if (services.isEmpty()) {
-            col.addView(text("Configura prima un servizio in UsageAI.", 15f).apply { setPadding(0, dp(16), 0, dp(8)) })
+            val explanation = if (savedService == null) {
+                "Nessun servizio è configurato e attivo in UsageAI, quindi il widget non viene aggiunto. " +
+                    "Configura o accendi un servizio in UsageAI, poi aggiungi di nuovo il widget."
+            } else {
+                "Nessun servizio è configurato e attivo in UsageAI: il widget resta com'è. " +
+                    "Configura o accendi un servizio in UsageAI, poi torna qui con pressione lunga sul widget → Modifica."
+            }
+            col.addView(text(explanation, 15f).apply { setPadding(0, dp(16), 0, dp(8)) })
             col.addView(button("Apri UsageAI") {
                 startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 finish()
@@ -79,17 +104,21 @@ class RingWidgetConfigActivity : Activity() {
             return ScrollView(this).apply { addView(col) }
         }
 
-        val savedService = RingConfig.provider(this, widgetId)
-        val savedWindow = RingConfig.window(this, widgetId)
-        val initial = services.firstOrNull { it.id == savedService } ?: services.first()
+        // Scelta iniziale: quella in corso prima di una rotazione, poi quella salvata, poi il primo servizio.
+        val restoredService = saved?.getString(STATE_SERVICE)
+        val initial = services.firstOrNull { it.id == restoredService }
+            ?: services.firstOrNull { it.id == savedService }
+            ?: services.first()
+        val initialWindow = when {
+            restoredService == initial.id -> saved?.getString(STATE_WINDOW) ?: ""
+            savedService == initial.id -> RingConfig.window(this, widgetId)
+            else -> ""
+        }
 
         col.addView(section("Scegli il servizio"))
         val serviceGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         for (s in services) {
-            val rb = RadioButton(this).apply {
-                id = View.generateViewId()
-                text = s.name
-            }
+            val rb = radio(s.name)
             serviceIds[rb.id] = s.id
             serviceGroup.addView(rb)
             if (s.id == initial.id) rb.isChecked = true
@@ -100,12 +129,16 @@ class RingWidgetConfigActivity : Activity() {
         windowGroup = RadioGroup(this).apply { orientation = RadioGroup.VERTICAL }
         col.addView(windowGroup)
         chosenService = initial.id
-        fillWindows(initial.id, if (initial.id == savedService) savedWindow else "")
+        fillWindows(initial.id, initialWindow)
 
         serviceGroup.setOnCheckedChangeListener { _, checkedId ->
             val sid = serviceIds[checkedId] ?: return@setOnCheckedChangeListener
             chosenService = sid
             fillWindows(sid, "")
+        }
+        windowGroup.setOnCheckedChangeListener { _, checkedId ->
+            val key = windowKeys[checkedId] ?: return@setOnCheckedChangeListener
+            chosenWindow = key
         }
 
         val confirmLabel = if (savedService != null) "Salva" else "Aggiungi"
@@ -125,14 +158,12 @@ class RingWidgetConfigActivity : Activity() {
         windowKeys.clear()
         val options = mutableListOf("" to "La più critica (consigliato)")
         store.lastWindows.filter { it.provider == provider && !it.isInfo }.forEach { w ->
-            options += w.key to "${w.label} (${w.utilization.roundToInt()}%)"
+            options += w.key to "${w.label} (${pctLabel(w.utilization)})"
         }
         val selected = if (options.any { it.first == selectedKey }) selectedKey else ""
+        chosenWindow = selected
         for ((key, label) in options) {
-            val rb = RadioButton(this).apply {
-                id = View.generateViewId()
-                text = label
-            }
+            val rb = radio(label)
             windowKeys[rb.id] = key
             windowGroup.addView(rb)
             if (key == selected) rb.isChecked = true
@@ -144,10 +175,14 @@ class RingWidgetConfigActivity : Activity() {
 
     private fun confirm() {
         val provider = chosenService ?: return
-        val windowKey = windowKeys[windowGroup.checkedRadioButtonId] ?: ""
-        RingConfig.save(this, widgetId, provider, windowKey)
+        RingConfig.save(this, widgetId, provider, chosenWindow)
         RingWidget.render(this, AppWidgetManager.getInstance(this), widgetId)
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
         finish()
+    }
+
+    private companion object {
+        const val STATE_SERVICE = "ring_service"
+        const val STATE_WINDOW = "ring_window"
     }
 }

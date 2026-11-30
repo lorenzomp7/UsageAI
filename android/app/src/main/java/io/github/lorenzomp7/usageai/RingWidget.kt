@@ -10,6 +10,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.RectF
+import android.graphics.Typeface
 import android.net.Uri
 import android.widget.RemoteViews
 import java.time.Instant
@@ -36,7 +37,7 @@ class RingWidget : AppWidgetProvider() {
         if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
             // Solo la riga sotto: il resto resta com'è finché il controllo finisce (UsageWidget.updateAll).
             val views = RemoteViews(context.packageName, R.layout.widget_ring)
-            views.setTextViewText(R.id.ring_sub, "Aggiorno…")
+            views.setTextViewText(R.id.ring_sub, if (hasNetwork(context)) "Aggiorno…" else "In attesa di rete")
             AppWidgetManager.getInstance(context).partiallyUpdateAppWidget(id, views)
         }
     }
@@ -52,40 +53,65 @@ class RingWidget : AppWidgetProvider() {
         }
 
         fun render(context: Context, manager: AppWidgetManager, id: Int) {
-            val store = Store(context)
-            val now = Instant.now()
-            val provider = RingConfig.provider(context, id)
             val views = RemoteViews(context.packageName, R.layout.widget_ring)
             val side = (96 * context.resources.displayMetrics.density).roundToInt().coerceIn(96, 320)
+            val provider = RingConfig.provider(context, id)
 
             if (provider == null) {
                 // Widget non ancora configurato: il tocco apre la scelta del servizio.
-                views.setTextViewText(R.id.ring_label, context.getString(R.string.app_name))
-                views.setTextViewText(R.id.ring_value, "–")
-                views.setTextViewText(R.id.ring_sub, "Tocca per scegliere")
-                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0))
-                views.setOnClickPendingIntent(R.id.ring_root, configureIntent(context, id))
+                showMessage(context, views, id, side, context.getString(R.string.app_name), "Da configurare")
                 manager.updateAppWidget(id, views)
                 return
             }
 
+            val store = Store(context)
+            val name = PROVIDER_NAMES[provider] ?: provider
+            if (store.credential(provider) == null) {
+                showMessage(context, views, id, side, name, "Non configurato")
+                manager.updateAppWidget(id, views)
+                return
+            }
+            if (!store.isEnabled(provider)) {
+                showMessage(context, views, id, side, name, "Servizio spento")
+                manager.updateAppWidget(id, views)
+                return
+            }
+
+            val now = Instant.now()
+            val service = ringService(provider, store.errors)
             val w = ringPick(provider, RingConfig.window(context, id), store.lastWindows, now)
-            views.setTextViewText(R.id.ring_label, ringTitle(provider, w, store.errors))
+            views.setTextViewText(R.id.ring_label, service)
             if (w == null) {
-                views.setTextViewText(R.id.ring_value, "–")
+                views.setTextViewText(R.id.ring_window, "")
                 views.setTextViewText(R.id.ring_sub, "Tocca per aggiornare")
-                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0))
+                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0, "–"))
+                views.setContentDescription(R.id.ring_image, "$service: nessun dato")
             } else {
-                views.setTextViewText(R.id.ring_value, "${w.utilization.roundToInt()}%")
+                val pct = pctLabel(w.utilization)
+                views.setTextViewText(R.id.ring_window, w.label)
                 views.setTextViewText(R.id.ring_sub, ringSub(w, now))
-                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, w.utilization))
+                views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, w.utilization, pct))
+                views.setContentDescription(R.id.ring_image, "$service, ${w.label}: $pct")
             }
             views.setOnClickPendingIntent(R.id.ring_root, refreshIntent(context, id))
             manager.updateAppWidget(id, views)
         }
 
-        /** Anello su Bitmap quadrata (lato ≤ 320 px per restare nel limite di memoria di RemoteViews). */
-        private fun ringBitmap(side: Int, util: Double): Bitmap {
+        /** Widget senza dati da mostrare (da configurare, servizio spento…): il tocco apre la configurazione. */
+        private fun showMessage(context: Context, views: RemoteViews, id: Int, side: Int, title: String, message: String) {
+            views.setTextViewText(R.id.ring_label, title)
+            views.setTextViewText(R.id.ring_window, message)
+            views.setTextViewText(R.id.ring_sub, "Tocca per scegliere")
+            views.setImageViewBitmap(R.id.ring_image, ringBitmap(side, 0.0, "–"))
+            views.setContentDescription(R.id.ring_image, "$title: $message")
+            views.setOnClickPendingIntent(R.id.ring_root, configureIntent(context, id))
+        }
+
+        /**
+         * Anello su Bitmap quadrata (lato ≤ 320 px per restare nel limite di memoria di RemoteViews),
+         * con la % disegnata al centro: si ridimensiona con l'anello e non dipende dalla scala dei caratteri.
+         */
+        private fun ringBitmap(side: Int, util: Double, centerText: String): Bitmap {
             val bmp = Bitmap.createBitmap(side, side, Bitmap.Config.ARGB_8888)
             val canvas = Canvas(bmp)
             val stroke = side * 0.11f
@@ -102,6 +128,18 @@ class RingWidget : AppWidgetProvider() {
                 paint.color = ringColor(util)
                 canvas.drawArc(rect, -90f, sweep, false, paint)
             }
+
+            val text = Paint(Paint.ANTI_ALIAS_FLAG)
+            text.color = 0xFFFFFFFF.toInt()
+            text.typeface = Typeface.DEFAULT_BOLD
+            text.textAlign = Paint.Align.CENTER
+            text.textSize = side * 0.26f
+            // Il testo deve stare nel foro dell'anello: se è troppo largo («100%», «120%») si rimpicciolisce.
+            val maxWidth = (side - 2f * stroke) * 0.78f
+            val width = text.measureText(centerText)
+            if (width > maxWidth) text.textSize = text.textSize * maxWidth / width
+            val y = side / 2f - (text.descent() + text.ascent()) / 2f
+            canvas.drawText(centerText, side / 2f, y, text)
             return bmp
         }
 

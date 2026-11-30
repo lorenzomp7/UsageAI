@@ -3,6 +3,7 @@ package io.github.lorenzomp7.usageai
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
+import kotlin.math.floor
 import kotlin.math.roundToInt
 
 /**
@@ -10,10 +11,19 @@ import kotlin.math.roundToInt
  * Niente Android: si prova con JUnit. «La finestra più critica» arriva solo da Critical.kt.
  */
 
-/** Sottotitolo del riquadro: «Claude 72%»; senza finestre «Errore» se c'è un errore, altrimenti «Nessun dato». */
+/**
+ * Percentuale da mostrare: sotto il 100 per difetto (99,6 → «99%», così non sembra esaurita),
+ * da 100 in su arrotondata («100%», «120%»).
+ */
+fun pctLabel(util: Double): String {
+    val v = if (util >= 100.0) util.roundToInt() else floor(util).toInt().coerceAtLeast(0)
+    return "$v%"
+}
+
+/** Sottotitolo del riquadro: «72% · Claude»; senza finestre «Errore» se c'è un errore, altrimenti «Nessun dato». */
 fun tileSubtitle(windows: List<UsageWindow>, errors: Map<String, String>, now: Instant): String {
     val w = mostCritical(windows, now)
-    if (w != null) return "${PROVIDER_NAMES[w.provider] ?: w.provider} ${w.utilization.roundToInt()}%"
+    if (w != null) return "${pctLabel(w.utilization)} · ${PROVIDER_NAMES[w.provider] ?: w.provider}"
     return if (errors.isNotEmpty()) "Errore" else "Nessun dato"
 }
 
@@ -40,34 +50,52 @@ fun ringPick(provider: String, windowKey: String, windows: List<UsageWindow>, no
     return mostCriticalOf(provider, windows, now)
 }
 
-/** Riga in alto nel widget ad anello: «Claude · Settimana», con «⚠ » davanti se il servizio è in errore. */
-fun ringTitle(provider: String, w: UsageWindow?, errors: Map<String, String>): String {
-    val base = w?.fullLabel ?: (PROVIDER_NAMES[provider] ?: provider)
-    return if (provider in errors) "⚠ $base" else base
+/** Prima riga del widget ad anello: il nome del servizio, con «⚠ » davanti se il servizio è in errore. */
+fun ringService(provider: String, errors: Map<String, String>): String {
+    val name = PROVIDER_NAMES[provider] ?: provider
+    return if (provider in errors) "⚠ $name" else name
 }
 
-/** Riga sotto l'anello: il motivo di criticità se c'è, altrimenti il reset in forma breve. */
-fun ringSub(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
-    criticalReason(w, now) ?: compactReset(w.resetsAt, now, zone)
-
-private val RING_DAYS = listOf("lun", "mar", "mer", "gio", "ven", "sab", "dom")
+/** Motivo di criticità in forma breve per il 2×2 («finisce prima del reset» → «prima del reset»). */
+fun shortReason(reason: String): String = reason.removePrefix("finisce ").trim()
 
 /**
- * Reset in forma breve per il widget 2×2:
- * «nessun reset», «reset in corso», «reset tra 3 h 20 min» (o «reset tra 45 min»),
- * «reset ven 09:00» entro 6 giorni, «reset 29/09 09:00» più avanti (mesi).
+ * Riga sotto l'anello: sempre il reset in forma breve; se la finestra è critica il motivo va davanti,
+ * es. «esaurita · ven 09:00», «prima del reset · tra 3 h».
  */
-fun compactReset(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-    if (resetsAt == null) return "nessun reset"
-    val secs = Duration.between(now, resetsAt).seconds
-    if (secs <= 0) return "reset in corso"
-    val hours = secs / 3600
-    val minutes = (secs % 3600) / 60
-    if (hours < 24) return if (hours == 0L) "reset tra $minutes min" else "reset tra $hours h $minutes min"
-    val t = resetsAt.atZone(zone)
-    return if (hours < 24 * 6) "reset %s %02d:%02d".format(RING_DAYS[t.dayOfWeek.value - 1], t.hour, t.minute)
-    else "reset %02d/%02d %02d:%02d".format(t.dayOfMonth, t.monthValue, t.hour, t.minute)
+fun ringSub(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
+    val reason = criticalReason(w, now) ?: return compactReset(w.resetsAt, now, zone)
+    val whenText = compactWhen(w.resetsAt, now, zone) ?: return shortReason(reason)
+    return "${shortReason(reason)} · $whenText"
 }
+
+/**
+ * Quando arriva il reset, senza la parola «reset»: «in corso», «tra 45 min», «tra 3 h», «tra 3 h 20 min»,
+ * «ven 09:00» entro 6 giorni (144 h), «29/09 09:00» più avanti (mesi). null se non c'è un reset.
+ * I minuti sono arrotondati per eccesso (minimo 1), così non compare mai «0 min».
+ */
+fun compactWhen(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? {
+    if (resetsAt == null) return null
+    val secs = Duration.between(now, resetsAt).seconds
+    if (secs <= 0) return "in corso"
+    val totalMinutes = (secs + 59) / 60
+    if (totalMinutes < 24 * 60) {
+        val hours = totalMinutes / 60
+        val minutes = totalMinutes % 60
+        return when {
+            hours == 0L -> "tra $minutes min"
+            minutes == 0L -> "tra $hours h"
+            else -> "tra $hours h $minutes min"
+        }
+    }
+    val t = resetsAt.atZone(zone)
+    return if (secs < 144L * 3600) "%s %02d:%02d".format(DAYS_IT[t.dayOfWeek.value - 1], t.hour, t.minute)
+    else "%02d/%02d %02d:%02d".format(t.dayOfMonth, t.monthValue, t.hour, t.minute)
+}
+
+/** Reset in forma breve: «nessun reset», «reset in corso», «reset tra 3 h 20 min», «reset ven 09:00», «reset 29/09 09:00». */
+fun compactReset(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
+    compactWhen(resetsAt, now, zone)?.let { "reset $it" } ?: "nessun reset"
 
 /** Colore dell'anello come ARGB (stessi colori dell'icona di Windows, icon.py): verde, arancione, rosso. */
 fun ringColor(util: Double): Int = when {

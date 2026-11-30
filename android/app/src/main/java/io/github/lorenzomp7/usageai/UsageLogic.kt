@@ -143,7 +143,7 @@ fun paceText(w: UsageWindow, now: Instant): String? {
     }
 }
 
-private val DAYS_IT = listOf("lun", "mar", "mer", "gio", "ven", "sab", "dom")
+internal val DAYS_IT = listOf("lun", "mar", "mer", "gio", "ven", "sab", "dom")
 
 fun formatReset(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
     if (resetsAt == null) return "nessuna finestra attiva"

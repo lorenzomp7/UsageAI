@@ -23,7 +23,7 @@ Ci sono due app che fanno la stessa cosa:
 
 | | Android (`android/`) | Windows (`windows/`) |
 |---|---|---|
-| Dove la vedi | Notifiche, widget nella Home (le finestre più critiche), widget 2×2 ad anello per un servizio, riquadro nelle Impostazioni rapide | Icona nella barra delle notifiche con la % della finestra più critica; menu con tutti i servizi |
+| Dove la vedi | Notifiche + widget nella Home (il valore più alto di ogni servizio) | Icona nella barra delle notifiche con la % più alta; menu con tutti i servizi |
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |
@@ -62,8 +62,8 @@ dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salva
 
 ## Riquadro rapido e widget ad anello (solo Android)
 
-- **Riquadro nelle Impostazioni rapide**: apri le Impostazioni rapide → matita (Modifica) → trascina «UsageAI» fra i riquadri attivi. Mostra la % della finestra più critica (es. «Claude 72%»); un tocco avvia un controllo e il valore si aggiorna in pochi secondi; la pressione lunga apre l'app. Il riquadro è acceso se una finestra ha raggiunto la sua soglia più bassa (sessioni brevi o periodi lunghi, se quelle soglie sono attive).
-- **Widget «UsageAI · servizio» (2×2)**: quando lo aggiungi nella Home scegli il servizio e la finestra (o «la più critica», consigliato). Mostra un anello colorato con la % al centro e il reset sotto; un tocco aggiorna. Per cambiare servizio o finestra: pressione lunga sul widget → Modifica. Puoi aggiungerne più di uno, ad esempio uno per Claude e uno per Codex.
+- **Riquadro nelle Impostazioni rapide**: apri le Impostazioni rapide → matita (Modifica) → trascina «UsageAI» fra i riquadri attivi. Mostra la % della finestra più critica fra i servizi attivi e il nome del servizio, ad esempio «72% · Claude». Un tocco avvia un controllo e il valore si aggiorna in pochi secondi (senza connessione mostra «In attesa di rete»); la pressione lunga apre l'app. Il riquadro è acceso se una finestra ha raggiunto la sua soglia più bassa (sessioni brevi o periodi lunghi, se quelle soglie sono attive).
+- **Widget «UsageAI · servizio» (2×2)**: quando lo aggiungi nella Home scegli il servizio (fra quelli configurati e accesi) e la finestra, oppure «la più critica». Mostra il servizio, la finestra, un anello colorato con la % al centro (verde sotto il 60%, arancione fino all'85%, poi rosso) e il reset sotto; un tocco aggiorna. Per cambiare servizio o finestra: pressione lunga sul widget → Modifica. Puoi aggiungerne più di uno, ad esempio uno per Claude e uno per Codex. Se il servizio viene spento o la credenziale tolta, il widget lo dice e un tocco riapre la scelta.
 
 ## Scaricare le app
 

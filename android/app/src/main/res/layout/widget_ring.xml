@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Widget 2×2 ad anello (mod. 23). Le tre righe hanno altezza fissa e autoSize: con la scala
+     dei caratteri 1,3 o con nomi lunghi il testo si rimpicciolisce invece di sparire.
+     La % è disegnata dentro la Bitmap dell'anello, così cresce e cala con l'anello. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/ring_root"
     android:layout_width="match_parent"
@@ -10,44 +13,50 @@
     <TextView
         android:id="@+id/ring_label"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="16dp"
+        android:autoSizeMaxTextSize="12sp"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
         android:ellipsize="end"
-        android:gravity="center_horizontal"
+        android:gravity="center"
         android:maxLines="1"
         android:text="@string/app_name"
-        android:textColor="#CCFFFFFF"
-        android:textSize="11sp" />
+        android:textColor="#E6FFFFFF"
+        android:textStyle="bold" />
 
-    <FrameLayout
+    <TextView
+        android:id="@+id/ring_window"
+        android:layout_width="match_parent"
+        android:layout_height="14dp"
+        android:autoSizeMaxTextSize="10sp"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
+        android:ellipsize="end"
+        android:gravity="center"
+        android:maxLines="1"
+        android:textColor="#B3FFFFFF" />
+
+    <ImageView
+        android:id="@+id/ring_image"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_weight="1">
-
-        <ImageView
-            android:id="@+id/ring_image"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:importantForAccessibility="no"
-            android:scaleType="fitCenter" />
-
-        <TextView
-            android:id="@+id/ring_value"
-            android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_gravity="center"
-            android:text="–"
-            android:textColor="#FFFFFFFF"
-            android:textSize="20sp"
-            android:textStyle="bold" />
-    </FrameLayout>
+        android:layout_marginTop="2dp"
+        android:layout_marginBottom="2dp"
+        android:layout_weight="1"
+        android:scaleType="fitCenter" />
 
     <TextView
         android:id="@+id/ring_sub"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="14dp"
+        android:autoSizeMaxTextSize="10sp"
+        android:autoSizeMinTextSize="7sp"
+        android:autoSizeStepGranularity="1sp"
+        android:autoSizeTextType="uniform"
         android:ellipsize="end"
-        android:gravity="center_horizontal"
+        android:gravity="center"
         android:maxLines="1"
-        android:textColor="#99FFFFFF"
-        android:textSize="10sp" />
+        android:textColor="#99FFFFFF" />
 </LinearLayout>

@@ -7,10 +7,9 @@ import webbrowser
 from datetime import datetime, timezone
 
 from . import storage
-from .core import Window, evaluate, format_reset, pace_text, today_text
+from .core import Window, evaluate, forget_provider, format_reset, next_reset_check, pace_text, today_text
 from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
-from .core import next_reset_check
 from .providers import base as providers_base
 from .registra import Registratore
 
@@ -144,12 +143,19 @@ class UsageApp:
         """Secondi fino al prossimo controllo. Con l'avviso di reset acceso (mod. 57) il controllo
         parte subito dopo il reset di una finestra quasi esaurita, invece di aspettare l'intervallo."""
         wait = float(self.settings.interval_min * 60)
-        if self.settings.reset_alerts_enabled:
+        if self.settings.reset_alerts_enabled and self.settings.notifications_enabled:
             now = datetime.now(timezone.utc)
             at = next_reset_check(self.all_windows(), now)
             if at is not None:
                 wait = min(wait, max(30.0, (at - now).total_seconds()))
         return wait
+
+    def forget_provider(self, pid: str) -> None:
+        """Credenziale cambiata (forse un altro account): dimentica stato e finestre del servizio,
+        così il calo dal vecchio account non sembra un reset (mod. 4)."""
+        self.state = forget_provider(self.state, pid)
+        self.windows.pop(pid, None)
+        storage.save_state(self.state, self.caches)
 
     def refresh_now(self, *_):
         self._wake.set()
@@ -250,6 +256,7 @@ class UsageApp:
                 for pid, value in credentials.items():
                     storage.set_credential(pid, value)   # None = rimuovi
                     self.caches.pop(pid, None)
+                    self.forget_provider(pid)
                     self.auth_warned.discard(pid)
                 try:
                     storage.set_autostart(autostart)

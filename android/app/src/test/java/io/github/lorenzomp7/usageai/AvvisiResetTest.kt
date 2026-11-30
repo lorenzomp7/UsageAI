@@ -46,7 +46,7 @@ class AvvisiResetTest {
         val a = r.first[0]
         assertEquals("claude:five_hour:reset", a.key)
         assertEquals("Claude · Sessione 5 ore: di nuovo disponibile", a.title)
-        assertTrue(a.text, a.text.startsWith("Il limite si è azzerato: ora sei al 2% (prima 95%)."))
+        assertTrue(a.text, a.text.startsWith("Il limite si è azzerato (utilizzo: 2%, prima 95%)."))
         assertTrue(a.text, a.text.contains("Prossimo reset"))
         // controllo successivo: nessun altro avviso
         r = step(r.second, session(5.0, now.plus(h(6))), t1.plus(m(15)))
@@ -99,6 +99,92 @@ class AvvisiResetTest {
         val r = step(emptyMap(), session(95.0, now.plus(h(1))), now)
         val r2 = step(r.second, session(75.0, now.plus(h(6))), now.plus(h(1)).plus(m(5)))
         assertTrue(r2.first.isEmpty())
+    }
+
+    @Test fun scenarioAAccountChangeBeforeReset() {
+        // cambio account prima del reset: 95% -> 10% con un'altra ora di reset, nessun avviso
+        val r = step(emptyMap(), session(95.0, now.plus(h(3))), now)
+        val r2 = step(r.second, session(10.0, now.plus(h(5))), now.plus(m(5)))
+        assertTrue(r2.first.isEmpty())
+    }
+
+    @Test fun scenarioACredentialChangeForgetsState() {
+        val r = step(emptyMap(), session(95.0, now.plus(h(1))), now)
+        val withOther = r.second + ("codex:week" to WindowState(lastUtil = 50.0))
+        val state = forgetProvider(withOther, "claude")
+        assertEquals(setOf("codex:week"), state.keys)
+        // anche dopo l'ora del vecchio reset il nuovo account non dà un avviso
+        val r2 = step(state, session(10.0, now.plus(h(6))), now.plus(h(1)).plus(m(5)))
+        assertTrue(r2.first.isEmpty())
+    }
+
+    @Test fun scenarioGFaultyZeroThenRealReset() {
+        val oldReset = now.plus(h(2))
+        var r = step(emptyMap(), session(95.0, oldReset), now)
+        r = step(r.second, session(0.0, now.plus(h(7))), now.plus(m(15)))
+        assertTrue(r.first.isEmpty())
+        r = step(r.second, session(95.0, oldReset), now.plus(m(30)))
+        assertTrue(r.first.isEmpty())
+        r = step(r.second, session(1.0, oldReset.plus(h(5))), oldReset.plus(m(2)))
+        assertEquals(listOf("claude:five_hour:reset"), r.first.map { it.key })
+        r = step(r.second, session(3.0, oldReset.plus(h(5))), oldReset.plus(m(20)))
+        assertTrue(r.first.isEmpty())
+    }
+
+    @Test fun sameWindowZeroedAfterResetTime() {
+        val reset = now.plus(h(1))
+        var r = step(emptyMap(), session(95.0, reset), now)
+        // prima dell'ora di reset un calo nella stessa finestra non conta
+        r = step(r.second, session(40.0, reset), now.plus(m(30)))
+        assertTrue(r.first.isEmpty())
+        r = step(emptyMap(), session(95.0, reset), now)
+        r = step(r.second, session(3.0, reset), reset.plus(m(1)))
+        assertEquals(listOf("claude:five_hour:reset"), r.first.map { it.key })
+        // poi arriva la nuova ora di reset: nessun secondo avviso
+        r = step(r.second, session(4.0, reset.plus(h(5))), reset.plus(m(16)))
+        assertTrue(r.first.isEmpty())
+    }
+
+    @Test fun noAlertLongAfterReset() {
+        val reset = now.plus(h(1))
+        val r = step(emptyMap(), session(95.0, reset), now)
+        assertTrue(step(r.second, session(2.0, reset.plus(h(15))), reset.plus(h(13))).first.isEmpty())
+        assertEquals(1, step(r.second, session(2.0, reset.plus(h(15))), reset.plus(h(11))).first.size)
+    }
+
+    @Test fun claudeNullResetAndZeroAfterReset() {
+        val reset = now.plus(h(1))
+        var r = step(emptyMap(), session(95.0, reset), now)
+        r = step(r.second, session(0.0, null), reset.plus(m(3)))
+        assertEquals(1, r.first.size)
+        assertEquals("Il limite si è azzerato (utilizzo: 0%, prima 95%).", r.first[0].text)
+        r = step(r.second, session(0.0, null), reset.plus(m(18)))
+        assertTrue(r.first.isEmpty())
+    }
+
+    @Test fun oldStateWithoutResetAlerted() {
+        val reset = now.plus(h(1))
+        val json = """{"claude:five_hour":{"resets_at":"$reset","notified":[80],"pace_notified":false,""" +
+            """"day":"2026-11-27","day_start":60.0,"day_notified":false,"last_util":95.0}}"""
+        val state = stateFromJson(json)
+        assertNull(state["claude:five_hour"]?.resetAlerted)
+        val r = step(state, session(2.0, reset.plus(h(5))), reset.plus(m(2)))
+        assertEquals(1, r.first.size)
+    }
+
+    @Test fun roundingHalfUp() {
+        assertEquals(listOf(1, 2, 3, 95, 2), listOf(0.5, 1.5, 2.5, 94.5, 2.49).map { roundHalfUp(it) })
+        val r = step(emptyMap(), session(94.5, now.plus(h(1))), now)
+        val r2 = step(r.second, session(2.5, now.plus(h(6))), now.plus(h(1)).plus(m(5)))
+        assertTrue(r2.first[0].text, r2.first[0].text.startsWith("Il limite si è azzerato (utilizzo: 3%, prima 95%)."))
+    }
+
+    @Test fun scheduleAlarmOnlyWhenEverythingIsOn() {
+        val on = AlertSettings(resetEnabled = true)
+        assertTrue(shouldScheduleResetAlarm(on, notificationsEnabled = true, backgroundEnabled = true))
+        assertFalse(shouldScheduleResetAlarm(AlertSettings(), notificationsEnabled = true, backgroundEnabled = true))
+        assertFalse(shouldScheduleResetAlarm(on, notificationsEnabled = false, backgroundEnabled = true))
+        assertFalse(shouldScheduleResetAlarm(on, notificationsEnabled = true, backgroundEnabled = false))
     }
 
     @Test fun resetAlertIsOffByDefault() {

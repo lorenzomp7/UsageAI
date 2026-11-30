@@ -159,7 +159,7 @@ fun formatReset(resetsAt: Instant?, now: Instant, zone: ZoneId = ZoneId.systemDe
     else "reset $whenText (tra $hours h $minutes min)"
 }
 
-private fun sameWindow(oldIso: String?, new: Instant?): Boolean {
+internal fun sameWindow(oldIso: String?, new: Instant?): Boolean {
     val old = parseInstant(oldIso)
     if (old == null || new == null) return old == null && new == null
     return abs(Duration.between(old, new).toMillis()) <= NEW_WINDOW_TOLERANCE.toMillis()
@@ -228,8 +228,8 @@ fun evaluate(
         ws = updateDay(ws, old, newWindow, w, today)
 
         // Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
-        if (newWindow && old != null) {
-            ws = ws.copy(resetAlerted = old.resetAlerted)
+        if (old != null) {
+            if (newWindow) ws = ws.copy(resetAlerted = old.resetAlerted)
             if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
         }
 

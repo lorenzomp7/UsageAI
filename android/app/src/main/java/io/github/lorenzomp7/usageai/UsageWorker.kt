@@ -5,6 +5,7 @@ import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.ForegroundInfo
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
@@ -71,6 +72,9 @@ class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
         UsageChecker.check(applicationContext)
         return Result.success()
     }
+
+    /** Serve sotto Android 12, dove un lavoro urgente (allarme del reset, mod. 57) gira in primo piano. */
+    override suspend fun getForegroundInfo(): ForegroundInfo = ResetAlarm.foregroundInfo(applicationContext)
 
     companion object {
         private const val PERIODIC = "usage_periodic"

@@ -4,6 +4,7 @@ Niente rete, niente interfaccia: tutto qui è testabile da solo.
 """
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
@@ -17,6 +18,10 @@ PACE_MIN_UTILIZATION = 20.0
 # e ora è scesa di almeno 30 punti.
 RESET_ALERT_MIN_BEFORE = 80.0
 RESET_ALERT_MIN_DROP = 30.0
+# Un calo più di 5 minuti prima del vecchio reset non è un reset (cambio account, risposta difettosa);
+# oltre 12 ore dopo il vecchio reset l'avviso non serve più (PC spento, servizio disattivato a lungo).
+RESET_ALERT_EARLY = timedelta(minutes=5)
+RESET_ALERT_MAX_LATE = timedelta(hours=12)
 # Controllo all'ora del reset (mod. 57): un minuto dopo il reset; se il reset è passato da poco
 # (al massimo 10 minuti) si riprova dopo 2 minuti.
 RESET_ALARM_DELAY = timedelta(minutes=1)
@@ -233,11 +238,17 @@ def _update_day(ws: WindowState, old: WindowState | None, new_window: bool, w: W
     ws.last_util = w.utilization
 
 
+def round_half_up(v: float) -> int:
+    """Arrotondamento con .5 per eccesso, uguale a roundHalfUp di ResetLogic.kt."""
+    return math.floor(v + 0.5)
+
+
 def reset_alert(w: Window, old: WindowState, now: datetime) -> Alert | None:
     """Avviso «di nuovo disponibile» (mod. 4) quando una finestra quasi esaurita si è azzerata.
 
-    Da chiamare solo quando è iniziata una finestra nuova. Scatta una volta sola per reset:
-    old.reset_alerted ricorda il resets_at della finestra già avvisata.
+    old è lo stato salvato al controllo precedente. Vale sia quando è iniziata una finestra nuova sia
+    quando il servizio azzera il consumo prima di aggiornare l'ora di reset (stessa finestra, reset passato).
+    Scatta una volta sola per reset: old.reset_alerted ricorda il resets_at già avvisato.
     """
     if w.is_info or old.last_util is None or old.last_util < RESET_ALERT_MIN_BEFORE:
         return None
@@ -246,9 +257,16 @@ def reset_alert(w: Window, old: WindowState, now: datetime) -> Alert | None:
     old_reset = parse_datetime(old.resets_at)
     if old_reset is None:
         return None
-    if _same_window(old.reset_alerted, old_reset):
+    if now < old_reset - RESET_ALERT_EARLY:          # troppo presto: il vecchio reset non è arrivato
         return None
-    text = f"Il limite si è azzerato: ora sei al {w.utilization:.0f}% (prima {old.last_util:.0f}%)."
+    if _same_window(old.resets_at, w.resets_at) and now < old_reset:   # stessa finestra, reset non passato
+        return None
+    if now - old_reset > RESET_ALERT_MAX_LATE:       # troppo tardi
+        return None
+    if old.reset_alerted is not None and _same_window(old.reset_alerted, old_reset):   # già avvisato
+        return None
+    text = (f"Il limite si è azzerato (utilizzo: {round_half_up(w.utilization)}%, "
+            f"prima {round_half_up(old.last_util)}%).")
     if w.resets_at is not None:
         text += " Prossimo " + format_reset(w.resets_at, now)
     return Alert(key=w.key + ":reset", title=f"{w.full_label}: di nuovo disponibile", text=text)
@@ -272,6 +290,11 @@ def next_reset_check(windows: list[Window], now: datetime) -> datetime | None:
         if best is None or at < best:
             best = at
     return best
+
+
+def forget_provider(state: dict[str, WindowState], provider: str) -> dict[str, WindowState]:
+    """Stato senza le finestre di provider: si usa quando cambia la credenziale (può essere un altro account)."""
+    return {k: v for k, v in state.items() if not k.startswith(provider + ":")}
 
 
 def evaluate(windows: list[Window], settings: Settings,
@@ -298,8 +321,9 @@ def evaluate(windows: list[Window], settings: Settings,
         _update_day(ws, old, new_window, w, today)
 
         # Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
-        if new_window and old is not None:
-            ws.reset_alerted = old.reset_alerted
+        if old is not None:
+            if new_window:
+                ws.reset_alerted = old.reset_alerted
             if settings.reset_alerts_enabled:
                 ra = reset_alert(w, old, now)
                 if ra is not None:

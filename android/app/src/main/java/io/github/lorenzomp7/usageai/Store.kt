@@ -107,6 +107,8 @@ class Store(context: Context) {
         errors = errors - provider
         authWarned = authWarned - provider
         lastWindows = lastWindows.filter { it.provider != provider }
+        // Forse è un altro account: senza lo stato vecchio il calo di consumo non sembra un reset (mod. 4).
+        state = forgetProvider(state, provider)
     }
 
     /** Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre. */

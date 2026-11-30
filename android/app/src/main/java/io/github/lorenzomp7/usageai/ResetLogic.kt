@@ -2,18 +2,22 @@ package io.github.lorenzomp7.usageai
 
 import java.time.Duration
 import java.time.Instant
-import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlin.math.floor
 
 /*
  * Avviso di reset avvenuto (mod. 4) e ora del prossimo controllo per l'allarme (mod. 57).
- * Logica pura, niente Android. È la stessa dell'app Windows: reset_alert e next_reset_check in core.py.
+ * Logica pura, niente Android. È la stessa dell'app Windows: reset_alert, next_reset_check,
+ * forget_provider e round_half_up in core.py.
  */
 
 /** Il reset è confermato se prima la finestra era almeno all'80%… */
 const val RESET_ALERT_MIN_BEFORE = 80.0
 /** …e ora è scesa di almeno 30 punti. */
 const val RESET_ALERT_MIN_DROP = 30.0
+/** Un calo che arriva più di 5 minuti prima del vecchio reset non è un reset (cambio account, risposta difettosa). */
+val RESET_ALERT_EARLY: Duration = Duration.ofMinutes(5)
+/** Oltre 12 ore dopo il vecchio reset l'avviso non serve più (PC spento, servizio disattivato a lungo). */
+val RESET_ALERT_MAX_LATE: Duration = Duration.ofHours(12)
 
 /** L'allarme suona un minuto dopo il reset. */
 val RESET_ALARM_DELAY: Duration = Duration.ofMinutes(1)
@@ -21,18 +25,14 @@ val RESET_ALARM_DELAY: Duration = Duration.ofMinutes(1)
 val RESET_ALARM_RETRY: Duration = Duration.ofMinutes(2)
 /** …ma solo fino a 10 minuti dopo il reset. */
 val RESET_ALARM_GRACE: Duration = Duration.ofMinutes(10)
-/** Stessa tolleranza di UsageLogic.kt per dire che due orari di reset sono la stessa finestra. */
-private val RESET_SAME_TOLERANCE: Duration = Duration.ofMinutes(30)
 
-/** Come sameWindow di UsageLogic.kt (che è privata): due orari entro 30 minuti sono lo stesso reset. */
-private fun sameResetTime(a: Instant?, b: Instant?): Boolean {
-    if (a == null || b == null) return false
-    return abs(Duration.between(a, b).toMillis()) <= RESET_SAME_TOLERANCE.toMillis()
-}
+/** Arrotondamento con .5 per eccesso, uguale a round_half_up di core.py. */
+fun roundHalfUp(v: Double): Int = floor(v + 0.5).toInt()
 
 /**
  * Avviso «di nuovo disponibile» quando una finestra quasi esaurita si è azzerata.
- * Da chiamare solo quando è iniziata una finestra nuova ([old] è lo stato della finestra precedente).
+ * [old] è lo stato salvato al controllo precedente. Vale sia quando è iniziata una finestra nuova sia
+ * quando il servizio azzera il consumo prima di aggiornare l'ora di reset (stessa finestra, reset passato).
  * Scatta una volta sola per reset: [WindowState.resetAlerted] ricorda il resetsAt già avvisato.
  */
 fun resetAlert(w: UsageWindow, old: WindowState, now: Instant): Alert? {
@@ -41,13 +41,20 @@ fun resetAlert(w: UsageWindow, old: WindowState, now: Instant): Alert? {
     if (before < RESET_ALERT_MIN_BEFORE) return null
     if (w.utilization > before - RESET_ALERT_MIN_DROP) return null
     val oldReset: Instant = parseInstant(old.resetsAt) ?: return null
-    if (sameResetTime(parseInstant(old.resetAlerted), oldReset)) return null
+    // Troppo presto: il vecchio reset non è ancora arrivato.
+    if (now.isBefore(oldReset.minus(RESET_ALERT_EARLY))) return null
+    // Stessa finestra (ora di reset invariata): conta solo se l'ora di reset è passata.
+    if (sameWindow(old.resetsAt, w.resetsAt) && now.isBefore(oldReset)) return null
+    // Troppo tardi: il reset è di molte ore fa.
+    if (Duration.between(oldReset, now) > RESET_ALERT_MAX_LATE) return null
+    // Già avvisato per questo reset.
+    if (old.resetAlerted != null && sameWindow(old.resetAlerted, oldReset)) return null
     val next: String = w.resetsAt?.let { " Prossimo " + formatReset(it, now) } ?: ""
     return Alert(
         key = w.key + ":reset",
         title = "${w.fullLabel}: di nuovo disponibile",
-        text = "Il limite si è azzerato: ora sei al ${w.utilization.roundToInt()}% " +
-            "(prima ${before.roundToInt()}%).$next",
+        text = "Il limite si è azzerato (utilizzo: ${roundHalfUp(w.utilization)}%, " +
+            "prima ${roundHalfUp(before)}%).$next",
     )
 }
 
@@ -69,3 +76,11 @@ fun nextResetAlarmAt(windows: List<UsageWindow>, now: Instant): Instant? {
     }
     return best
 }
+
+/** L'allarme del reset serve solo con l'avviso di reset, le notifiche e il controllo in background accesi. */
+fun shouldScheduleResetAlarm(settings: AlertSettings, notificationsEnabled: Boolean, backgroundEnabled: Boolean): Boolean =
+    settings.resetEnabled && notificationsEnabled && backgroundEnabled
+
+/** Stato senza le finestre di [provider]: si usa quando cambia la credenziale (può essere un altro account). */
+fun forgetProvider(state: Map<String, WindowState>, provider: String): Map<String, WindowState> =
+    state.filterKeys { !it.startsWith("$provider:") }

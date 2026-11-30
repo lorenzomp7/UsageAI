@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from usageai import storage
-from usageai.core import Settings, Window, evaluate, next_reset_check
+from usageai.core import Settings, Window, WindowState, evaluate, forget_provider, next_reset_check, round_half_up
 
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=timezone.utc)
 H5 = timedelta(hours=5)
@@ -44,7 +44,7 @@ def test_reset_after_95_percent_alerts_once():
     a = alerts[0]
     assert a.key == "claude:five_hour:reset"
     assert a.title == "Claude · Sessione 5 ore: di nuovo disponibile"
-    assert a.text.startswith("Il limite si è azzerato: ora sei al 2% (prima 95%).")
+    assert a.text.startswith("Il limite si è azzerato (utilizzo: 2%, prima 95%).")
     assert "Prossimo reset" in a.text
     # controllo successivo: nessun altro avviso
     alerts, state = step(state, session(5, NOW + timedelta(hours=6)), t1 + timedelta(minutes=15))
@@ -105,6 +105,96 @@ def test_no_alert_without_a_real_drop():
     assert alerts == []
 
 
+def test_scenario_a_account_change_before_reset():
+    """Cambio account prima del reset: 95% -> 10% con un'altra ora di reset, nessun avviso."""
+    _, state = step({}, session(95, NOW + timedelta(hours=3)), NOW)
+    alerts, _ = step(state, session(10, NOW + timedelta(hours=5)), NOW + timedelta(minutes=5))
+    assert alerts == []
+
+
+def test_scenario_a_credential_change_forgets_state():
+    _, state = step({}, session(95, NOW + timedelta(hours=1)), NOW)
+    state["codex:week"] = WindowState(resets_at=None, last_util=50)
+    state = forget_provider(state, "claude")
+    assert list(state) == ["codex:week"]
+    # anche dopo l'ora del vecchio reset il nuovo account non dà un avviso
+    alerts, _ = step(state, session(10, NOW + timedelta(hours=6)), NOW + timedelta(hours=1, minutes=5))
+    assert alerts == []
+
+
+def test_scenario_g_faulty_zero_then_real_reset():
+    """Risposta difettosa (0% con un reset nuovo) prima del reset, poi di nuovo 95%: niente avviso falso,
+    poi l'avviso arriva al reset vero."""
+    old_reset = NOW + timedelta(hours=2)
+    _, state = step({}, session(95, old_reset), NOW)
+    alerts, state = step(state, session(0, NOW + timedelta(hours=7)), NOW + timedelta(minutes=15))
+    assert alerts == []
+    alerts, state = step(state, session(95, old_reset), NOW + timedelta(minutes=30))
+    assert alerts == []
+    alerts, state = step(state, session(1, old_reset + timedelta(hours=5)), old_reset + timedelta(minutes=2))
+    assert [a.key for a in alerts] == ["claude:five_hour:reset"]
+    alerts, _ = step(state, session(3, old_reset + timedelta(hours=5)), old_reset + timedelta(minutes=20))
+    assert alerts == []
+
+
+def test_same_window_zeroed_after_reset_time():
+    """Il servizio azzera il consumo prima di aggiornare l'ora di reset: vale come reset, una volta sola."""
+    reset = NOW + timedelta(hours=1)
+    _, state = step({}, session(95, reset), NOW)
+    # prima dell'ora di reset un calo nella stessa finestra non conta
+    alerts, state = step(state, session(40, reset), NOW + timedelta(minutes=30))
+    assert alerts == []
+    _, state = step({}, session(95, reset), NOW)
+    alerts, state = step(state, session(3, reset), reset + timedelta(minutes=1))
+    assert [a.key for a in alerts] == ["claude:five_hour:reset"]
+    # poi arriva la nuova ora di reset: nessun secondo avviso
+    alerts, _ = step(state, session(4, reset + timedelta(hours=5)), reset + timedelta(minutes=16))
+    assert alerts == []
+
+
+def test_no_alert_long_after_reset():
+    """PC spento o servizio disattivato per più di 12 ore dopo il reset: nessun avviso."""
+    reset = NOW + timedelta(hours=1)
+    _, state = step({}, session(95, reset), NOW)
+    alerts, _ = step(state, session(2, reset + timedelta(hours=15)), reset + timedelta(hours=13))
+    assert alerts == []
+    alerts, _ = step(state, session(2, reset + timedelta(hours=15)), reset + timedelta(hours=11))
+    assert len(alerts) == 1
+
+
+def test_claude_null_reset_and_zero_after_reset():
+    """Dopo il reset Claude può rispondere 0% senza ora di reset: avviso, senza «Prossimo reset»."""
+    reset = NOW + timedelta(hours=1)
+    _, state = step({}, session(95, reset), NOW)
+    alerts, state = step(state, session(0, None), reset + timedelta(minutes=3))
+    assert len(alerts) == 1
+    assert alerts[0].text == "Il limite si è azzerato (utilizzo: 0%, prima 95%)."
+    alerts, _ = step(state, session(0, None), reset + timedelta(minutes=18))
+    assert alerts == []
+
+
+def test_old_state_without_reset_alerted(tmp_path, monkeypatch):
+    """Stato salvato da una versione precedente (senza reset_alerted): l'avviso funziona."""
+    import json
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    reset = NOW + timedelta(hours=1)
+    (tmp_path / "UsageAI").mkdir()
+    (tmp_path / "UsageAI" / "state.json").write_text(json.dumps({"windows": {"claude:five_hour": {
+        "resets_at": reset.isoformat(), "notified": [80], "pace_notified": False,
+        "day": "2026-11-27", "day_start": 60.0, "day_notified": False, "last_util": 95.0}}}), encoding="utf-8")
+    state = storage.load_state()[0]
+    assert state["claude:five_hour"].reset_alerted is None
+    alerts, _ = step(state, session(2, reset + timedelta(hours=5)), reset + timedelta(minutes=2))
+    assert len(alerts) == 1
+
+
+def test_rounding_half_up():
+    assert [round_half_up(x) for x in (0.5, 1.5, 2.5, 94.5, 2.49)] == [1, 2, 3, 95, 2]
+    _, state = step({}, session(94.5, NOW + timedelta(hours=1)), NOW)
+    alerts, _ = step(state, session(2.5, NOW + timedelta(hours=6)), NOW + timedelta(hours=1, minutes=5))
+    assert alerts[0].text.startswith("Il limite si è azzerato (utilizzo: 3%, prima 95%).")
+
+
 def test_reset_alert_is_off_by_default():
     assert Settings().reset_alerts_enabled is False
 
@@ -161,6 +251,21 @@ def test_loop_wakes_up_after_reset(tmp_path, monkeypatch):
     a.settings.reset_alerts_enabled = True
     a.windows["claude"] = [session(90, now - timedelta(minutes=5))]   # reset passato da 5 min, dato vecchio
     assert a.next_wait() == pytest.approx(120, abs=5)
+    a.windows["claude"] = [session(90, now - timedelta(seconds=45))]  # allarme fra 15 s: minimo 30 s
+    assert a.next_wait() == 30
+    a.settings.notifications_enabled = False                            # notifiche spente: intervallo normale
+    assert a.next_wait() == 15 * 60
+
+
+def test_credential_change_forgets_provider_state(tmp_path, monkeypatch):
+    from usageai import app as app_mod
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    a = app_mod.UsageApp(providers=[], http=object(), tray=None)
+    a.state = {"claude:five_hour": WindowState(last_util=95), "codex:week": WindowState(last_util=10)}
+    a.windows["claude"] = [session(95, NOW)]
+    a.forget_provider("claude")
+    assert list(a.state) == ["codex:week"] and "claude" not in a.windows
+    assert list(storage.load_state()[0]) == ["codex:week"]
 
 
 def test_settings_window_keeps_fields_it_does_not_show(monkeypatch):

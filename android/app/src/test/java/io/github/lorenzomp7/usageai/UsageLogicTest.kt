@@ -77,7 +77,8 @@ class UsageLogicTest {
 
     @Test fun paceAlertAndRearm() {
         assertEquals(300.0 / 7, expectedUtilization(claude()[1], now)!!, 0.01)
-        val s = AlertSettings(thresholdsLong = emptyList(), paceMargin = 10)
+        // previsione spenta: a 60% dopo 3 giorni su 7 scatterebbe lei al posto del ritmo (niente doppioni)
+        val s = AlertSettings(thresholdsLong = emptyList(), paceMargin = 10, forecastEnabled = false)
         var (alerts, state) = evaluate(claude(week = 60.0), s, emptyMap(), now)
         val pace = alerts.single { it.key == "claude:seven_day:pace" }
         assertTrue(pace.text, pace.text.contains("saresti al 43%"))
@@ -90,8 +91,15 @@ class UsageLogicTest {
     @Test fun paceOnMonthlyWindow() {
         val month = UsageWindow("cursor", "cursor:plan", "Uso incluso nel mese", 70.0,
             now.plus(Duration.ofDays(20)), Duration.ofDays(30))
-        val alerts = evaluate(listOf(month), AlertSettings(thresholdsLong = emptyList()), emptyMap(), now).first
-        assertTrue(alerts.single { it.key.endsWith(":pace") }.text.contains("saresti al 33%"))
+        val s = AlertSettings(thresholdsLong = emptyList())
+        // ritmo e previsione accesi: scatterebbero entrambi, arriva un solo avviso (la previsione)
+        val (alerts, state) = evaluate(listOf(month), s, emptyMap(), now)
+        assertEquals(listOf("cursor:plan:forecast"), alerts.map { it.key })
+        assertTrue(state.getValue("cursor:plan").paceNotified)
+        assertTrue(state.getValue("cursor:plan").forecastNotified)
+        // con la previsione spenta l'avviso sul ritmo vale anche per il mese
+        val paceOnly = evaluate(listOf(month), s.copy(forecastEnabled = false), emptyMap(), now).first
+        assertTrue(paceOnly.single().text.contains("saresti al 33%"))
     }
 
     @Test fun paceQuietAtStartOfWeek() {

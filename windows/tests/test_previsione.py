@@ -2,14 +2,19 @@
 
 Stessi casi di android/app/src/test/.../PrevisioneTest.kt.
 """
+import json
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
-from usageai.core import Settings, Window, evaluate
+import pytest
+
+from usageai.core import Settings, Window, WindowState, evaluate
 from usageai.critical import critical_first, critical_reason, most_critical
-from usageai.forecast import OWN, SERVICE, forecast, forecast_alert, forecast_short, forecast_text
+from usageai.forecast import (
+    OWN, SERVICE, forecast, forecast_alert, forecast_short, forecast_text, pct_al, pct_articolo, round_pct,
+)
 from usageai.providers import claude
-from usageai.storage import load_state, save_state
+from usageai.storage import data_dir, load_state, save_state
 
 UTC = timezone.utc
 NOW = datetime(2026, 11, 27, 12, 0, tzinfo=UTC)   # venerdì
@@ -72,19 +77,19 @@ def test_exhausted():
 
 def test_forecast_alert_once_per_window():
     s = Settings(thresholds_long=[], pace_enabled=False)
-    w = week(30.0, NOW + timedelta(days=5))
+    w = week(40.0, NOW + timedelta(days=5))                                 # 140% al reset
     alerts, state = evaluate([w], s, {}, NOW, UTC)
     a = [x for x in alerts if x.key.endswith(":forecast")]
     assert len(a) == 1 and a[0].key == "claude:seven_day:forecast"
     assert a[0].title == "Claude · Settimana: finisci prima del reset"
-    assert a[0].text == ("Al ritmo attuale finisci mer verso le 04:00, prima del reset di mer 12:00. "
-                         "Ora sei al 30%.")
+    assert a[0].text == ("Al ritmo attuale finisci lun verso le 12:00, prima del reset di mer 12:00. "
+                         "Ora sei al 40%.")
     assert state["claude:seven_day"].forecast_notified
     # stesso stato: nessun nuovo avviso
     again, state2 = evaluate([w], s, state, NOW, UTC)
     assert not [x for x in again if x.key.endswith(":forecast")]
     # finestra nuova: l'avviso torna
-    new = week(30.0, NOW + timedelta(days=5, hours=1))
+    new = week(40.0, NOW + timedelta(days=5, hours=1))
     fresh, _ = evaluate([new], s, state2, NOW, UTC)
     assert [x.key for x in fresh if x.key.endswith(":forecast")] == ["claude:seven_day:forecast"]
 
@@ -98,7 +103,9 @@ def test_forecast_alert_when_not_needed():
     assert fc([week(10.0, NOW + timedelta(days=4))]) == []                  # arrivi al reset
     low = week(15.0, NOW + timedelta(days=6))                               # finisce prima, ma al 15%
     assert forecast(low, NOW).runs_out_at is not None and fc([low]) == []
-    assert fc([week(30.0, NOW + timedelta(days=5))], replace(s, forecast_enabled=False)) == []
+    near = week(30.0, NOW + timedelta(days=5))                              # 105%: finisce prima, ma entro il margine
+    assert forecast(near, NOW).runs_out_at is not None and fc([near]) == []
+    assert fc([week(40.0, NOW + timedelta(days=5))], replace(s, forecast_enabled=False)) == []
     short = session(30.0, NOW + timedelta(hours=4))                         # sessione che finisce prima
     assert forecast(short, NOW).runs_out_at is not None and fc([short]) == []
 
@@ -106,10 +113,151 @@ def test_forecast_alert_when_not_needed():
 def test_forecast_notified_is_saved(tmp_path, monkeypatch):
     monkeypatch.setenv("APPDATA", str(tmp_path))
     s = Settings(thresholds_long=[], pace_enabled=False)
-    _, state = evaluate([week(30.0, NOW + timedelta(days=5))], s, {}, NOW, UTC)
+    _, state = evaluate([week(40.0, NOW + timedelta(days=5))], s, {}, NOW, UTC)
     save_state(state, {})
     loaded, _ = load_state()
     assert loaded["claude:seven_day"].forecast_notified is True
+
+
+def test_old_state_without_forecast_key_starts_from_pace(tmp_path, monkeypatch):
+    # stato salvato da una versione senza la previsione: parte da pace_notified
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    reset = (NOW + timedelta(days=5)).isoformat()
+    raw = {"windows": {
+        "claude:seven_day": {"resets_at": reset, "notified": [], "pace_notified": True},
+        "codex:seven_day": {"resets_at": reset, "notified": [], "pace_notified": False},
+        "cursor:seven_day": {"resets_at": reset, "notified": [], "pace_notified": True, "forecast_notified": False},
+    }}
+    (data_dir() / "state.json").write_text(json.dumps(raw), encoding="utf-8")
+    loaded, _ = load_state()
+    assert loaded["claude:seven_day"].forecast_notified is True
+    assert loaded["codex:seven_day"].forecast_notified is False
+    assert loaded["cursor:seven_day"].forecast_notified is False            # la chiave presente vince
+    # subito dopo l'aggiornamento: chi aveva già avuto l'avviso sul ritmo non riceve anche la previsione
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    alerts, _ = evaluate([week(40.0, NOW + timedelta(days=5)), week(40.0, NOW + timedelta(days=5), "codex")],
+                         s, loaded, NOW, UTC)
+    assert [a.key for a in alerts] == ["codex:seven_day:forecast"]
+
+
+# ---------- ritmo e previsione insieme: niente doppioni ----------
+
+def test_pace_and_forecast_together_give_one_alert():
+    s = Settings(thresholds_long=[], daily_enabled=False)                   # ritmo e previsione accesi
+    w = week(40.0, NOW + timedelta(days=5))     # avanti di 11 punti sul ritmo (28,6%) e 140% al reset
+    alerts, state = evaluate([w], s, {}, NOW, UTC)
+    assert [a.key for a in alerts] == ["claude:seven_day:forecast"]
+    assert state["claude:seven_day"].pace_notified and state["claude:seven_day"].forecast_notified
+    again, _ = evaluate([w], s, state, NOW, UTC)
+    assert again == []
+    # previsione già data in questa finestra: se il ritmo si riarma e riscatta, arriva solo lui
+    rearmed = {w.key: replace(state[w.key], pace_notified=False)}
+    alerts, _ = evaluate([w], s, rearmed, NOW, UTC)
+    assert [a.key for a in alerts] == ["claude:seven_day:pace"]
+    # con la previsione spenta torna l'avviso sul ritmo
+    alerts, _ = evaluate([w], replace(s, forecast_enabled=False), {}, NOW, UTC)
+    assert [a.key for a in alerts] == ["claude:seven_day:pace"]
+
+
+# ---------- bordi ----------
+
+def test_edge_first_10_percent_and_15_minutes():
+    tenth = WEEK / 10                                                       # 16,8 ore
+    assert forecast(week(30.0, NOW + WEEK - tenth), NOW) is not None
+    assert forecast(week(30.0, NOW + WEEK - tenth + timedelta(seconds=1)), NOW) is None
+    assert forecast(session(30.0, NOW + timedelta(minutes=285)), NOW) is not None
+    assert forecast(session(30.0, NOW + timedelta(minutes=285, seconds=1)), NOW) is None
+
+
+def test_edge_exactly_100_and_100_plus_margin():
+    half = NOW + timedelta(days=3, hours=12)                                # metà settimana
+    at100 = week(50.0, half)
+    f = forecast(at100, NOW)
+    assert f.at_reset == 100 and f.runs_out_at is None
+    assert forecast_text(at100, NOW, UTC) == "Al ritmo attuale arrivi al reset di mar 00:00 con circa il 100%: al limite"
+    assert forecast_alert(at100, NOW, UTC) is None and critical_reason(at100, NOW) is None
+    at110 = week(55.0, half)                                                # esattamente 100 + margine 10
+    assert forecast(at110, NOW).at_reset == 110 and forecast(at110, NOW).runs_out_at is not None
+    assert forecast_alert(at110, NOW, UTC, 10) is None
+    assert critical_reason(at110, NOW) == "finisce prima del reset"         # l'ordine non usa il margine
+    assert forecast_alert(week(56.0, half), NOW, UTC, 10) is not None       # 112%
+    # il margine viene dalle impostazioni del ritmo
+    s = Settings(thresholds_long=[], pace_enabled=False)
+    assert [a for a in evaluate([at110], s, {}, NOW, UTC)[0]] == []
+    assert [a.key for a in evaluate([at110], replace(s, pace_margin=5), {}, NOW, UTC)[0]] == ["claude:seven_day:forecast"]
+
+
+# ---------- testi: articoli, arrotondamento, date ----------
+
+def test_articles():
+    assert [pct_articolo(n) for n in (0, 1, 8, 11, 18, 23, 80, 89, 100, 108, 800, 1000, 8000)] == [
+        "lo 0%", "l'1%", "l'8%", "l'11%", "il 18%", "il 23%", "l'80%", "l'89%", "il 100%", "il 108%",
+        "l'800%", "il 1000%", "l'8000%"]
+    assert [pct_al(n) for n in (0, 8, 11, 23, 80)] == ["allo 0%", "all'8%", "all'11%", "al 23%", "all'80%"]
+    w = replace(week(40.0, NOW + timedelta(days=4)), vendor_at_reset=80.0)
+    assert forecast_short(w, NOW, UTC) == "Arrivi al reset con circa l'80%"
+    assert forecast_text(w, NOW, UTC).endswith("con circa l'80%: nessun problema")
+
+
+def test_rounding_half_up_like_android():
+    assert [round_pct(x) for x in (78.5, 0.5, 2.5, 22.5, 78.49)] == [79, 1, 3, 23, 78]
+    own = week(39.25, NOW + timedelta(days=3, hours=12))                    # 78,5% al reset
+    assert forecast(own, NOW).at_reset == 78.5
+    assert forecast_text(own, NOW, UTC).endswith("con circa il 79%: nessun problema")
+    assert forecast_short(own, NOW, UTC) == "Arrivi al reset con circa il 79%"
+    a = forecast_alert(week(22.5, NOW + timedelta(days=6)), NOW, UTC)      # 157,5% al reset
+    assert a.text == ("Al ritmo attuale finisci lun verso le 22:40, prima del reset di gio 03/12 12:00. "
+                      "Ora sei al 23%.")
+
+
+def test_tight_above_90():
+    w = week(40.0, NOW + timedelta(days=4))
+    assert forecast_text(replace(w, vendor_at_reset=90.0), NOW, UTC).endswith("circa il 90%: nessun problema")
+    assert forecast_text(replace(w, vendor_at_reset=90.5), NOW, UTC).endswith("circa il 91%: al limite")
+    # solo l'ora del servizio, poco dopo il reset: 60 punti in 97 ore, al reset (96 ore) sei al 99%
+    just_after = replace(w, vendor_runs_out_at=NOW + timedelta(days=4, hours=1))
+    assert forecast_text(just_after, NOW, UTC) == "Previsione di Claude: al ritmo attuale arrivi al reset di mar 12:00: al limite"
+
+
+def test_date_from_six_days():
+    assert forecast_text(week(100.0, NOW + timedelta(days=6)), NOW, UTC) == \
+        "Esaurita: torna disponibile al reset di gio 03/12 12:00"
+    assert forecast_text(week(100.0, NOW + timedelta(days=6) - timedelta(minutes=1)), NOW, UTC) == \
+        "Esaurita: torna disponibile al reset di gio 11:59"
+    month = Window("cursor", "cursor:plan", "Mese", 40.0, NOW + timedelta(days=20), timedelta(days=30))
+    assert forecast_text(month, NOW, UTC) == \
+        "Al ritmo attuale finisci sab 12/12 verso le 12:00, prima del reset di gio 17/12 12:00"
+    assert forecast_short(month, NOW, UTC) == "Finisci sab 12/12 12:00, prima del reset"
+
+
+def _rome():
+    try:
+        from zoneinfo import ZoneInfo
+        return ZoneInfo("Europe/Rome")
+    except Exception:                       # Windows senza il pacchetto tzdata
+        pytest.skip("fuso Europe/Rome non disponibile")
+
+
+def test_dst_october_2026_rome():
+    rome = _rome()
+    now = datetime(2026, 10, 24, 10, 0, tzinfo=UTC)                         # sab 12:00 (ora legale)
+    reset = datetime(2026, 10, 28, 10, 0, tzinfo=UTC)                       # mer 11:00 (ora solare)
+    assert forecast_text(week(30.0, reset), now, rome) == \
+        "Al ritmo attuale arrivi al reset di mer 11:00 con circa il 70%: nessun problema"
+    w = week(60.0, reset)
+    assert forecast(w, now).runs_out_at == datetime(2026, 10, 26, 10, 0, tzinfo=UTC)   # 48 ore vere dopo
+    assert forecast_text(w, now, rome) == "Al ritmo attuale finisci lun verso le 11:00, prima del reset di mer 11:00"
+    assert forecast_short(w, now, rome) == "Finisci lun 11:00, prima del reset"
+
+
+def test_dst_march_2027_rome():
+    rome = _rome()
+    now = datetime(2027, 3, 26, 11, 0, tzinfo=UTC)                          # ven 12:00 (ora solare)
+    reset = datetime(2027, 3, 30, 11, 0, tzinfo=UTC)                        # mar 13:00 (ora legale)
+    w = week(60.0, reset)
+    assert forecast_text(w, now, rome) == "Al ritmo attuale finisci dom verso le 13:00, prima del reset di mar 13:00"
+    a = forecast_alert(w, now, rome)
+    assert a.text == "Al ritmo attuale finisci dom verso le 13:00, prima del reset di mar 13:00. Ora sei al 60%."
 
 
 # ---------- finestra più critica (mod. 6) ----------
@@ -153,7 +301,7 @@ def test_claude_pace_percent():
     assert w.vendor_at_reset == 92
     assert forecast(w, NOW56).source == SERVICE
     assert forecast_text(w, NOW56, UTC) == ("Previsione di Claude: al ritmo attuale arrivi al reset di lun 00:00 "
-                                            "con circa il 92%: nessun problema")
+                                            "con circa il 92%: al limite")
 
 
 def test_claude_pace_time():
@@ -190,3 +338,32 @@ def test_service_forecast_runs_out_from_percent():
     w = replace(week(40.0, NOW + timedelta(days=4)), vendor_runs_out_at=NOW + timedelta(days=5))
     assert forecast_text(w, NOW, UTC) == "Previsione di Claude: al ritmo attuale arrivi al reset di mar 12:00: nessun problema"
     assert forecast_short(w, NOW, UTC) == "Arrivi al reset"
+
+
+def test_alert_with_claude_sentence_uses_own_text():
+    # Claude dà solo una frase: la riga dell'app la mostra, ma l'avviso nasce dal calcolo proprio e usa la sua frase
+    w = replace(week(40.0, NOW + timedelta(days=5)), vendor_text="Al ritmo attuale finisci presto.")
+    assert forecast_text(w, NOW, UTC) == "Previsione di Claude: Al ritmo attuale finisci presto."
+    a = forecast_alert(w, NOW, UTC)
+    assert a.text == "Al ritmo attuale finisci lun verso le 12:00, prima del reset di mer 12:00. Ora sei al 40%."
+    assert ".." not in a.text
+
+
+def test_service_time_already_passed_uses_own_forecast():
+    w = replace(week(40.0, NOW + timedelta(days=4)), vendor_runs_out_at=NOW - timedelta(hours=1))
+    f = forecast(w, NOW)
+    assert f.source == OWN and f.runs_out_at is None and round_pct(f.at_reset) == 93
+    assert forecast_text(w, NOW, UTC) == "Al ritmo attuale arrivi al reset di mar 12:00 con circa il 93%: al limite"
+    # ora del servizio non ancora passata: vale la sua
+    w = replace(week(40.0, NOW + timedelta(days=4)), vendor_runs_out_at=NOW + timedelta(days=1))
+    assert forecast(w, NOW).source == SERVICE and forecast(w, NOW).runs_out_at == NOW + timedelta(days=1)
+
+
+def test_service_time_alert_uses_equivalent_percent():
+    # solo l'ora di esaurimento: 60 punti in 1 giorno su 4 restanti = 280% al reset, ben oltre il margine
+    soon = replace(week(40.0, NOW + timedelta(days=4)), vendor_runs_out_at=NOW + timedelta(days=1))
+    assert forecast_alert(soon, NOW, UTC).text == ("Previsione di Claude: al ritmo attuale finisci sab verso le 12:00, "
+                                                   "prima del reset di mar 12:00. Ora sei al 40%.")
+    # finisce poco prima del reset: 60 punti in 3,9 giorni su 4 = 101,5%, sotto 100 + 10
+    late = replace(week(40.0, NOW + timedelta(days=4)), vendor_runs_out_at=NOW + timedelta(days=3, hours=21, minutes=36))
+    assert forecast(late, NOW).runs_out_at is not None and forecast_alert(late, NOW, UTC) is None

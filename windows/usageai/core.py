@@ -265,29 +265,35 @@ def evaluate(windows: list[Window], settings: Settings,
             ))
             ws.notified = sorted(set(ws.notified) | set(crossed))
 
+        pace_alert = None
         if w.is_long and settings.pace_enabled:
             exp = expected_utilization(w, now)
             if exp is not None:
                 ahead = w.utilization - exp
                 if (ahead > settings.pace_margin and w.utilization >= PACE_MIN_UTILIZATION
                         and not ws.pace_notified):
-                    alerts.append(Alert(
+                    pace_alert = Alert(
                         key=w.key + ":pace",
                         title=f"{w.full_label}: stai andando troppo veloce",
                         text=(f"Hai usato il {w.utilization:.0f}%, a ritmo costante saresti al "
                               f"{exp:.0f}%. {format_reset(w.resets_at, now)}"),
-                    ))
+                    )
                     ws.pace_notified = True
                 elif ahead <= 0:
                     ws.pace_notified = False   # tornato in linea: l'avviso si riarma
 
-        # Previsione di esaurimento (mod. 1)
+        # Previsione di esaurimento (mod. 1): solo oltre 100% + il margine del ritmo.
+        fa = None
         if settings.forecast_enabled and w.is_long and not ws.forecast_notified:
             from .forecast import forecast_alert   # qui dentro: forecast.py importa da core
-            fa = forecast_alert(w, now, tz)
+            fa = forecast_alert(w, now, tz, settings.pace_margin)
             if fa is not None:
-                alerts.append(fa)
                 ws.forecast_notified = True
+        # Niente doppioni: se scattano insieme, parte solo la previsione (il ritmo resta segnato come avvisato).
+        if pace_alert is not None and fa is None:
+            alerts.append(pace_alert)
+        if fa is not None:
+            alerts.append(fa)
 
         quota = daily_quota(w)
         used = used_today(w, ws)

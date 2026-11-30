@@ -244,12 +244,13 @@ fun evaluate(
             ws = ws.copy(notified = (ws.notified + crossed).toSortedSet().toList())
         }
 
+        var paceAlert: Alert? = null
         if (w.isLong && settings.paceEnabled) {
             val exp = expectedUtilization(w, now)
             if (exp != null) {
                 val ahead = w.utilization - exp
                 if (ahead > settings.paceMargin && w.utilization >= PACE_MIN_UTILIZATION && !ws.paceNotified) {
-                    alerts += Alert(
+                    paceAlert = Alert(
                         key = w.key + ":pace",
                         title = "${w.fullLabel}: stai andando troppo veloce",
                         text = "Hai usato il ${pct(w.utilization)}%, a ritmo costante saresti al " +
@@ -262,13 +263,15 @@ fun evaluate(
             }
         }
 
-        // Previsione di esaurimento (mod. 1)
+        // Previsione di esaurimento (mod. 1): solo oltre 100% + il margine del ritmo.
+        var forecastA: Alert? = null
         if (settings.forecastEnabled && w.isLong && !ws.forecastNotified) {
-            forecastAlert(w, now, zone)?.let {
-                alerts += it
-                ws = ws.copy(forecastNotified = true)
-            }
+            forecastA = forecastAlert(w, now, zone, settings.paceMargin)
+            if (forecastA != null) ws = ws.copy(forecastNotified = true)
         }
+        // Niente doppioni: se scattano insieme, parte solo la previsione (il ritmo resta segnato come avvisato).
+        if (paceAlert != null && forecastA == null) alerts += paceAlert
+        if (forecastA != null) alerts += forecastA
 
         val quota = dailyQuota(w)
         val used = usedToday(w, ws)
@@ -331,7 +334,9 @@ fun stateFromJson(json: String?): Map<String, WindowState> {
             dayStart = (o["day_start"] as? JsonPrimitive)?.doubleOrNull,
             dayNotified = (o["day_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
             lastUtil = (o["last_util"] as? JsonPrimitive)?.doubleOrNull,
-            forecastNotified = (o["forecast_notified"] as? JsonPrimitive)?.booleanOrNull ?: false,
+            // Stato salvato prima della previsione: parte da pace_notified, così l'aggiornamento non manda un avviso in più.
+            forecastNotified = (o["forecast_notified"] as? JsonPrimitive)?.booleanOrNull
+                ?: ((o["pace_notified"] as? JsonPrimitive)?.booleanOrNull ?: false),
             resetAlerted = o.str("reset_alerted"),
         )
     }.toMap()

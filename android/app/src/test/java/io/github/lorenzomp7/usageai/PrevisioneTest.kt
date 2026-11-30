@@ -79,18 +79,18 @@ class PrevisioneTest {
 
     @Test fun forecastAlertOncePerWindow() {
         val s = AlertSettings(thresholdsLong = emptyList(), paceEnabled = false)
-        val w = week(30.0, now.plus(Duration.ofDays(5)))
+        val w = week(40.0, now.plus(Duration.ofDays(5)))                                     // 140% al reset
         val (alerts, state) = evaluate(listOf(w), s, emptyMap(), now, utc)
         val a = forecastAlerts(alerts).single()
         assertEquals("claude:seven_day:forecast", a.key)
         assertEquals("Claude · Settimana: finisci prima del reset", a.title)
-        assertEquals("Al ritmo attuale finisci mer verso le 04:00, prima del reset di mer 12:00. Ora sei al 30%.", a.text)
+        assertEquals("Al ritmo attuale finisci lun verso le 12:00, prima del reset di mer 12:00. Ora sei al 40%.", a.text)
         assertTrue(state.getValue("claude:seven_day").forecastNotified)
         // stesso stato: nessun nuovo avviso
         val (again, state2) = evaluate(listOf(w), s, state, now, utc)
         assertTrue(forecastAlerts(again).isEmpty())
         // finestra nuova: l'avviso torna
-        val fresh = week(30.0, now.plus(Duration.ofDays(5)).plus(Duration.ofHours(1)))
+        val fresh = week(40.0, now.plus(Duration.ofDays(5)).plus(Duration.ofHours(1)))
         assertEquals(listOf("claude:seven_day:forecast"), forecastAlerts(evaluate(listOf(fresh), s, state2, now, utc).first).map { it.key })
         // lo stato salvato e riletto conserva l'avviso già dato
         assertEquals(state, stateFromJson(stateToJson(state)))
@@ -106,7 +106,10 @@ class PrevisioneTest {
         val low = week(15.0, now.plus(Duration.ofDays(6)))                                   // finisce prima, ma al 15%
         assertNotNull(forecast(low, now)!!.runsOutAt)
         assertTrue(fc(listOf(low)).isEmpty())
-        assertTrue(fc(listOf(week(30.0, now.plus(Duration.ofDays(5)))), s.copy(forecastEnabled = false)).isEmpty())
+        val near = week(30.0, now.plus(Duration.ofDays(5)))                                  // 105%: entro il margine
+        assertNotNull(forecast(near, now)!!.runsOutAt)
+        assertTrue(fc(listOf(near)).isEmpty())
+        assertTrue(fc(listOf(week(40.0, now.plus(Duration.ofDays(5)))), s.copy(forecastEnabled = false)).isEmpty())
         val short = session(30.0, now.plus(Duration.ofHours(4)))                             // sessione che finisce prima
         assertNotNull(forecast(short, now)!!.runsOutAt)
         assertTrue(fc(listOf(short)).isEmpty())
@@ -161,7 +164,7 @@ class PrevisioneTest {
         val w = ws[0]
         assertEquals(92.0, w.vendorAtReset!!, 0.0)
         assertEquals(ForecastSource.SERVICE, forecast(w, now56)!!.source)
-        assertEquals("Previsione di Claude: al ritmo attuale arrivi al reset di lun 00:00 con circa il 92%: nessun problema",
+        assertEquals("Previsione di Claude: al ritmo attuale arrivi al reset di lun 00:00 con circa il 92%: al limite",
             forecastText(w, now56, utc))
     }
 
@@ -208,5 +211,170 @@ class PrevisioneTest {
             week(10.0, now.plus(Duration.ofDays(4)), provider = "codex").copy(vendorText = "Al ritmo attuale ci arrivi"),
         )
         assertEquals(ws, windowsFromJson(windowsToJson(ws)))
+    }
+
+    // ---------- stato vecchio, ritmo e previsione insieme ----------
+
+    @Test fun oldStateWithoutForecastKeyStartsFromPace() {
+        val reset = now.plus(Duration.ofDays(5)).toString()
+        val loaded = stateFromJson("""{
+            "claude:seven_day":{"resets_at":"$reset","notified":[],"pace_notified":true},
+            "codex:seven_day":{"resets_at":"$reset","notified":[],"pace_notified":false},
+            "cursor:seven_day":{"resets_at":"$reset","notified":[],"pace_notified":true,"forecast_notified":false}}""")
+        assertTrue(loaded.getValue("claude:seven_day").forecastNotified)
+        assertFalse(loaded.getValue("codex:seven_day").forecastNotified)
+        assertFalse(loaded.getValue("cursor:seven_day").forecastNotified)                   // la chiave presente vince
+        // subito dopo l'aggiornamento: chi aveva già avuto l'avviso sul ritmo non riceve anche la previsione
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
+        val alerts = evaluate(listOf(week(40.0, now.plus(Duration.ofDays(5))),
+            week(40.0, now.plus(Duration.ofDays(5)), provider = "codex")), s, loaded, now, utc).first
+        assertEquals(listOf("codex:seven_day:forecast"), alerts.map { it.key })
+    }
+
+    @Test fun paceAndForecastTogetherGiveOneAlert() {
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)              // ritmo e previsione accesi
+        val w = week(40.0, now.plus(Duration.ofDays(5)))     // avanti di 11 punti sul ritmo (28,6%) e 140% al reset
+        val (alerts, state) = evaluate(listOf(w), s, emptyMap(), now, utc)
+        assertEquals(listOf("claude:seven_day:forecast"), alerts.map { it.key })
+        assertTrue(state.getValue(w.key).paceNotified)
+        assertTrue(state.getValue(w.key).forecastNotified)
+        assertTrue(evaluate(listOf(w), s, state, now, utc).first.isEmpty())
+        // previsione già data in questa finestra: se il ritmo si riarma e riscatta, arriva solo lui
+        val rearmed = mapOf(w.key to state.getValue(w.key).copy(paceNotified = false))
+        assertEquals(listOf("claude:seven_day:pace"), evaluate(listOf(w), s, rearmed, now, utc).first.map { it.key })
+        // con la previsione spenta torna l'avviso sul ritmo
+        assertEquals(listOf("claude:seven_day:pace"),
+            evaluate(listOf(w), s.copy(forecastEnabled = false), emptyMap(), now, utc).first.map { it.key })
+    }
+
+    // ---------- bordi ----------
+
+    @Test fun edgeFirst10PercentAnd15Minutes() {
+        val tenth: Duration = week7.dividedBy(10)                                            // 16,8 ore
+        assertNotNull(forecast(week(30.0, now.plus(week7).minus(tenth)), now))
+        assertNull(forecast(week(30.0, now.plus(week7).minus(tenth).plusSeconds(1)), now))
+        assertNotNull(forecast(session(30.0, now.plus(Duration.ofMinutes(285))), now))
+        assertNull(forecast(session(30.0, now.plus(Duration.ofMinutes(285)).plusSeconds(1)), now))
+    }
+
+    @Test fun edgeExactly100And100PlusMargin() {
+        val half: Instant = now.plus(Duration.ofHours(84))                                   // metà settimana
+        val at100 = week(50.0, half)
+        val f = forecast(at100, now)!!
+        assertEquals(100.0, f.atReset!!, 0.0)
+        assertNull(f.runsOutAt)
+        assertEquals("Al ritmo attuale arrivi al reset di mar 00:00 con circa il 100%: al limite", forecastText(at100, now, utc))
+        assertNull(forecastAlert(at100, now, utc))
+        assertNull(criticalReason(at100, now))
+        val at110 = week(55.0, half)                                                         // esattamente 100 + margine 10
+        assertEquals(110.0, forecast(at110, now)!!.atReset!!, 0.0)
+        assertNotNull(forecast(at110, now)!!.runsOutAt)
+        assertNull(forecastAlert(at110, now, utc, 10))
+        assertEquals("finisce prima del reset", criticalReason(at110, now))                  // l'ordine non usa il margine
+        assertNotNull(forecastAlert(week(56.0, half), now, utc, 10))                         // 112%
+        // il margine viene dalle impostazioni del ritmo
+        val s = AlertSettings(thresholdsLong = emptyList(), paceEnabled = false)
+        assertTrue(evaluate(listOf(at110), s, emptyMap(), now, utc).first.isEmpty())
+        assertEquals(listOf("claude:seven_day:forecast"),
+            evaluate(listOf(at110), s.copy(paceMargin = 5), emptyMap(), now, utc).first.map { it.key })
+    }
+
+    // ---------- testi: articoli, arrotondamento, date ----------
+
+    @Test fun articles() {
+        assertEquals(listOf("lo 0%", "l'1%", "l'8%", "l'11%", "il 18%", "il 23%", "l'80%", "l'89%", "il 100%", "il 108%",
+            "l'800%", "il 1000%", "l'8000%"),
+            listOf(0, 1, 8, 11, 18, 23, 80, 89, 100, 108, 800, 1000, 8000).map { pctArticolo(it) })
+        assertEquals(listOf("allo 0%", "all'8%", "all'11%", "al 23%", "all'80%"), listOf(0, 8, 11, 23, 80).map { pctAl(it) })
+        val w = week(40.0, now.plus(Duration.ofDays(4))).copy(vendorAtReset = 80.0)
+        assertEquals("Arrivi al reset con circa l'80%", forecastShort(w, now, utc))
+        assertTrue(forecastText(w, now, utc)!!.endsWith("con circa l'80%: nessun problema"))
+    }
+
+    @Test fun roundingHalfUpLikeWindows() {
+        assertEquals(listOf(79, 1, 3, 23, 78), listOf(78.5, 0.5, 2.5, 22.5, 78.49).map { roundPct(it) })
+        val own = week(39.25, now.plus(Duration.ofHours(84)))                                // 78,5% al reset
+        assertEquals(78.5, forecast(own, now)!!.atReset!!, 0.0)
+        assertTrue(forecastText(own, now, utc)!!.endsWith("con circa il 79%: nessun problema"))
+        assertEquals("Arrivi al reset con circa il 79%", forecastShort(own, now, utc))
+        val a = forecastAlert(week(22.5, now.plus(Duration.ofDays(6))), now, utc)!!          // 157,5% al reset
+        assertEquals("Al ritmo attuale finisci lun verso le 22:40, prima del reset di gio 03/12 12:00. Ora sei al 23%.", a.text)
+    }
+
+    @Test fun tightAbove90() {
+        val w = week(40.0, now.plus(Duration.ofDays(4)))
+        assertTrue(forecastText(w.copy(vendorAtReset = 90.0), now, utc)!!.endsWith("circa il 90%: nessun problema"))
+        assertTrue(forecastText(w.copy(vendorAtReset = 90.5), now, utc)!!.endsWith("circa il 91%: al limite"))
+        // solo l'ora del servizio, poco dopo il reset: 60 punti in 97 ore, al reset (96 ore) sei al 99%
+        val justAfter = w.copy(vendorRunsOutAt = now.plus(Duration.ofDays(4)).plus(Duration.ofHours(1)))
+        assertEquals("Previsione di Claude: al ritmo attuale arrivi al reset di mar 12:00: al limite", forecastText(justAfter, now, utc))
+    }
+
+    @Test fun dateFromSixDays() {
+        assertEquals("Esaurita: torna disponibile al reset di gio 03/12 12:00",
+            forecastText(week(100.0, now.plus(Duration.ofDays(6))), now, utc))
+        assertEquals("Esaurita: torna disponibile al reset di gio 11:59",
+            forecastText(week(100.0, now.plus(Duration.ofDays(6)).minus(Duration.ofMinutes(1))), now, utc))
+        val month = UsageWindow("cursor", "cursor:plan", "Mese", 40.0, now.plus(Duration.ofDays(20)), Duration.ofDays(30))
+        assertEquals("Al ritmo attuale finisci sab 12/12 verso le 12:00, prima del reset di gio 17/12 12:00",
+            forecastText(month, now, utc))
+        assertEquals("Finisci sab 12/12 12:00, prima del reset", forecastShort(month, now, utc))
+    }
+
+    @Test fun dstOctober2026Rome() {
+        val rome: ZoneId = ZoneId.of("Europe/Rome")
+        val n: Instant = Instant.parse("2026-10-24T10:00:00Z")                               // sab 12:00 (ora legale)
+        val reset: Instant = Instant.parse("2026-10-28T10:00:00Z")                           // mer 11:00 (ora solare)
+        assertEquals("Al ritmo attuale arrivi al reset di mer 11:00 con circa il 70%: nessun problema",
+            forecastText(week(30.0, reset), n, rome))
+        val w = week(60.0, reset)
+        assertEquals(Instant.parse("2026-10-26T10:00:00Z"), forecast(w, n)!!.runsOutAt)       // 48 ore vere dopo
+        assertEquals("Al ritmo attuale finisci lun verso le 11:00, prima del reset di mer 11:00", forecastText(w, n, rome))
+        assertEquals("Finisci lun 11:00, prima del reset", forecastShort(w, n, rome))
+    }
+
+    @Test fun dstMarch2027Rome() {
+        val rome: ZoneId = ZoneId.of("Europe/Rome")
+        val n: Instant = Instant.parse("2027-03-26T11:00:00Z")                               // ven 12:00 (ora solare)
+        val w = week(60.0, Instant.parse("2027-03-30T11:00:00Z"))                            // mar 13:00 (ora legale)
+        assertEquals("Al ritmo attuale finisci dom verso le 13:00, prima del reset di mar 13:00", forecastText(w, n, rome))
+        assertEquals("Al ritmo attuale finisci dom verso le 13:00, prima del reset di mar 13:00. Ora sei al 60%.",
+            forecastAlert(w, n, rome)!!.text)
+    }
+
+    // ---------- previsione del servizio: frase, ora passata, ora sola ----------
+
+    @Test fun alertWithClaudeSentenceUsesOwnText() {
+        // Claude dà solo una frase: la riga dell'app la mostra, ma l'avviso nasce dal calcolo proprio e usa la sua frase
+        val w = week(40.0, now.plus(Duration.ofDays(5))).copy(vendorText = "Al ritmo attuale finisci presto.")
+        assertEquals("Previsione di Claude: Al ritmo attuale finisci presto.", forecastText(w, now, utc))
+        val a = forecastAlert(w, now, utc)!!
+        assertEquals("Al ritmo attuale finisci lun verso le 12:00, prima del reset di mer 12:00. Ora sei al 40%.", a.text)
+        assertFalse(a.text.contains(".."))
+    }
+
+    @Test fun serviceTimeAlreadyPassedUsesOwnForecast() {
+        val w = week(40.0, now.plus(Duration.ofDays(4))).copy(vendorRunsOutAt = now.minus(Duration.ofHours(1)))
+        val f = forecast(w, now)!!
+        assertEquals(ForecastSource.OWN, f.source)
+        assertNull(f.runsOutAt)
+        assertEquals(93, roundPct(f.atReset!!))
+        assertEquals("Al ritmo attuale arrivi al reset di mar 12:00 con circa il 93%: al limite", forecastText(w, now, utc))
+        // ora del servizio non ancora passata: vale la sua
+        val later = week(40.0, now.plus(Duration.ofDays(4))).copy(vendorRunsOutAt = now.plus(Duration.ofDays(1)))
+        assertEquals(ForecastSource.SERVICE, forecast(later, now)!!.source)
+        assertEquals(now.plus(Duration.ofDays(1)), forecast(later, now)!!.runsOutAt)
+    }
+
+    @Test fun serviceTimeAlertUsesEquivalentPercent() {
+        // solo l'ora di esaurimento: 60 punti in 1 giorno su 4 restanti = 280% al reset, ben oltre il margine
+        val soon = week(40.0, now.plus(Duration.ofDays(4))).copy(vendorRunsOutAt = now.plus(Duration.ofDays(1)))
+        assertEquals("Previsione di Claude: al ritmo attuale finisci sab verso le 12:00, prima del reset di mar 12:00. " +
+            "Ora sei al 40%.", forecastAlert(soon, now, utc)!!.text)
+        // finisce poco prima del reset: 60 punti in 3,9 giorni su 4 = 101,5%, sotto 100 + 10
+        val late = week(40.0, now.plus(Duration.ofDays(4)))
+            .copy(vendorRunsOutAt = now.plus(Duration.ofDays(3)).plus(Duration.ofHours(21)).plus(Duration.ofMinutes(36)))
+        assertNotNull(forecast(late, now)!!.runsOutAt)
+        assertNull(forecastAlert(late, now, utc))
     }
 }

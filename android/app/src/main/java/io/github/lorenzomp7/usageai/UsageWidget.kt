@@ -57,8 +57,16 @@ class UsageWidget : AppWidgetProvider() {
                 views.setTextViewText(r[1], (if (w.provider in errors) "⚠ " else "") + w.fullLabel)
                 views.setTextViewText(r[2], "${w.utilization.roundToInt()}%")
                 views.setProgressBar(r[3], 100, w.utilization.roundToInt().coerceIn(0, 100), false)
-                val sub = forecastShort(w, now) ?: (if (w.isLong) todayText(w, state[w.key])?.replaceFirstChar { it.uppercase() }
-                    ?: formatReset(w.resetsAt, now) else formatReset(w.resetsAt, now))
+                // Lunghe: oggi, poi previsione, poi reset. Sessioni: la previsione solo se finisce prima del reset
+                // (o è esaurita), altrimenti l'ora del reset.
+                val sub: String = if (w.isLong) {
+                    todayText(w, state[w.key])?.replaceFirstChar { it.uppercase() }
+                        ?: forecastShort(w, now) ?: formatReset(w.resetsAt, now)
+                } else {
+                    val f: Forecast? = forecast(w, now)
+                    if (f != null && (f.runsOutAt != null || f.exhausted)) forecastShort(w, now) ?: formatReset(w.resetsAt, now)
+                    else formatReset(w.resetsAt, now)
+                }
                 views.setTextViewText(r[4], sub)
             }
             views.setViewVisibility(R.id.w_empty, if (shown.isEmpty()) View.VISIBLE else View.GONE)

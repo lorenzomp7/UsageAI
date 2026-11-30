@@ -68,7 +68,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     note("Più soglie separate da virgola, es. 50, 75, 90.")
     pace_var = check("Avviso sul ritmo: periodo lungo consumato più veloce del tempo passato", settings.pace_enabled)
     margin = entry("…oltre quanti punti di anticipo", str(settings.pace_margin))
-    forecast_var = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (settimana e mese)",
+    forecast_var = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (periodi lunghi)",
                          settings.forecast_enabled)
     daily_var = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)",
                       settings.daily_enabled)

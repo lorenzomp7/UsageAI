@@ -134,7 +134,7 @@ class MainActivity : Activity() {
         paceBox = check("Avviso sul ritmo: periodo lungo consumato più veloce del tempo passato")
         col.addView(indent(text("…oltre quanti punti di anticipo", 14f)))
         marginField = field("10").also { col.addView(indent(it)) }
-        forecastBox = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (settimana e mese)")
+        forecastBox = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (periodi lunghi)")
         dailyBox = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
         col.addView(button("Salva impostazioni") { saveSettings() })

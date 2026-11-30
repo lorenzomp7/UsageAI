@@ -82,15 +82,18 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             key = f"claude:{key}"
         def opt_float(x):
             return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+        pace_notified = bool(v.get("pace_notified", False))
+        # Stato salvato prima della previsione: parte da pace_notified, così l'aggiornamento non manda un avviso in più.
+        forecast_notified = v["forecast_notified"] if isinstance(v.get("forecast_notified"), bool) else pace_notified
         windows[key] = WindowState(
             resets_at=v.get("resets_at"),
             notified=[int(x) for x in v.get("notified", []) if isinstance(x, int)],
-            pace_notified=bool(v.get("pace_notified", False)),
+            pace_notified=pace_notified,
             day=v.get("day") if isinstance(v.get("day"), str) else None,
             day_start=opt_float(v.get("day_start")),
             day_notified=bool(v.get("day_notified", False)),
             last_util=opt_float(v.get("last_util")),
-            forecast_notified=bool(v.get("forecast_notified", False)),
+            forecast_notified=forecast_notified,
             reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}

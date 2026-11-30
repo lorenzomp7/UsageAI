@@ -50,8 +50,36 @@ jobs:
           --name usageai-barra
           --distpath dist-barra --workpath build-barra
           --hidden-import usageai._build
-          --exclude-module tkinter
+          --exclude-module tkinter --exclude-module _tkinter
+          --exclude-module keyring --exclude-module PIL
+          --exclude-module pystray --exclude-module curl_cffi
+          --exclude-module cffi --exclude-module win32ctypes
           barra.py
+
+      - name: L'exe della barra non contiene moduli inutili
+        shell: bash
+        run: |
+          python - <<'EOF'
+          from pathlib import Path
+          from PyInstaller.archive.readers import CArchiveReader
+          root = Path("dist-barra/usageai-barra")
+          bad = ("keyring", "PIL", "pystray", "curl_cffi", "tkinter")
+          files = [p.relative_to(root).as_posix() for p in root.rglob("*")]
+          print("\n".join(sorted(f for f in files if f.count("/") <= 1)))
+          mods = []
+          try:
+              arch = CArchiveReader(str(root / "usageai-barra.exe"))
+              for name in arch.toc:
+                  if name.startswith("PYZ"):
+                      mods += list(arch.open_embedded_archive(name).toc)
+          except Exception as e:
+              print(f"::warning::moduli dell'archivio non letti: {e}")
+          def wrong(x):
+              return any(x == b or x.startswith(b + ".") or ("/" + b) in x for b in bad)
+          found = [x for x in files + mods if wrong(x)]
+          print(f"{len(files)} file, {len(mods)} moduli")
+          assert not found, f"moduli inutili nell'exe della barra: {found}"
+          EOF
 
       - name: Crea UsageAI.exe
         run: >
@@ -69,10 +97,17 @@ jobs:
         run: |
           python - <<'EOF'
           from PyInstaller.archive.readers import CArchiveReader
+          import re
           names = [n.replace("\\", "/") for n in CArchiveReader("dist/UsageAI.exe").toc]
-          found = [n for n in names if n.endswith("barra/usageai-barra.exe")]
-          print(found)
-          assert found, "usageai-barra.exe manca dentro UsageAI.exe"
+          need = {
+              "usageai-barra.exe": lambda n: n == "barra/usageai-barra.exe",
+              "python3*.dll": lambda n: re.fullmatch(r"barra/_internal/python3\d*\.dll", n) is not None,
+              "base_library.zip": lambda n: n == "barra/_internal/base_library.zip",
+          }
+          for what, ok in need.items():
+              found = [n for n in names if ok(n)]
+              print(what, found)
+              assert found, f"{what} della barra manca dentro UsageAI.exe"
           EOF
         shell: bash
 
@@ -160,7 +195,10 @@ jobs:
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
           # Il numero di build nuovo deve superare quello pubblicato.
-          if gh release download ultima-build --pattern update-windows.json --output pubblicato.json 2>/dev/null; then
+          # JSON assente = primo giro; un errore di download invece ferma tutto.
+          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
+          if grep -qx 'update-windows.json' asset.txt; then
+            gh release download ultima-build --pattern update-windows.json --output pubblicato.json
             python - <<'EOF'
           import json, sys
           old = json.load(open("pubblicato.json", encoding="utf-8")).get("build", 0)
@@ -169,6 +207,8 @@ jobs:
           if not isinstance(old, int) or new <= old:
               sys.exit(f"::error::build {new} non più alta di quella pubblicata ({old}): pubblicazione fermata")
           EOF
+          else
+            echo "Nessun update-windows.json pubblicato: niente confronto."
           fi
           # Prima l'exe numerato, poi il JSON che lo indica: JSON ed exe restano sempre coerenti.
           cp dist/UsageAI.exe "dist/UsageAI-${GITHUB_RUN_NUMBER}.exe"
@@ -176,11 +216,14 @@ jobs:
           gh release upload ultima-build update-windows.json --clobber
           gh release upload ultima-build dist/UsageAI.exe --clobber     # link fisso per lo scaricamento a mano
           # Tiene solo gli ultimi 3 exe numerati.
-          gh release view ultima-build --json assets --jq '.assets[].name' > asset.txt
-          python - <<'EOF' > vecchi.txt
+          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
+          python - <<'EOF' | tr -d '\r' > vecchi.txt
           import re
           nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.exe", n.strip())))
           for n in nums[:-3]:
               print(f"UsageAI-{n}.exe")
           EOF
-          while read -r a; do gh release delete-asset ultima-build "$a" --yes; done < vecchi.txt
+          while read -r a; do
+            a=${a%$'\r'}     # Python su Windows scrive CRLF
+            if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
+          done < vecchi.txt

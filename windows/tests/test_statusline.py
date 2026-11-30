@@ -355,6 +355,11 @@ def test_install_bar_once_per_build(tmp_path):
     assert (data / "barra-57" / "_internal" / "python312.dll").exists()
     (source / sl.BAR_EXE).write_bytes(b"nuovo")
     assert sl.install_bar(data, source, "57").read_bytes() == b"exe"     # già copiato: non lo tocco
+    # copia rimasta a metà (manca il segno di copia completa) e cartella temporanea vecchia: si rifà
+    (data / "barra-57" / sl.BAR_DONE).unlink()
+    (data / ".barra-57.1234.tmp" / "x").mkdir(parents=True)
+    assert sl.install_bar(data, source, "57").read_bytes() == b"nuovo"
+    assert not (data / ".barra-57.1234.tmp").exists()
     exe58 = sl.install_bar(data, source, "58")
     sl.remove_old_bars(data, keep=exe58.parent)
     assert not (data / "barra-57").exists() and exe58.exists()

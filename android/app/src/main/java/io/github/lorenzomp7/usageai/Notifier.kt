@@ -56,7 +56,11 @@ object Notifier {
                 .putExtra(Updater.EXTRA_UPDATE, true),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
         )
-        val text = "Tocca per scaricarla e installarla. Dati e credenziali restano."
+        val text = if (Updater.installedNeedsReinstall(context)) {
+            "Per passare alla nuova firma serve una reinstallazione, una volta sola: tocca per i dettagli."
+        } else {
+            "Tocca per scaricarla e installarla. Dati e credenziali restano."
+        }
         val n = Notification.Builder(context, CH_UPDATE)
             .setSmallIcon(R.drawable.ic_stat_usage)
             .setContentTitle("UsageAI: nuova versione ${info.versionName} (build ${info.versionCode})")

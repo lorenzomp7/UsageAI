@@ -136,11 +136,13 @@ object Updater {
     fun dialogPending(context: Context, info: UpdateInfo): Boolean =
         shouldNotify(info, prefs(context).getLong("shown_version_code", 0L))
 
+    /** Finestra mostrata: per questa versione niente più finestra né notifica. */
     fun markDialogShown(context: Context, info: UpdateInfo) {
         val p = prefs(context)
-        if (info.versionCode > p.getLong("shown_version_code", 0L)) {
-            p.edit().putLong("shown_version_code", info.versionCode).apply()
-        }
+        val e = p.edit()
+        if (info.versionCode > p.getLong("shown_version_code", 0L)) e.putLong("shown_version_code", info.versionCode)
+        if (info.versionCode > p.getLong("notified_version_code", 0L)) e.putLong("notified_version_code", info.versionCode)
+        e.apply()
     }
 
     /** Scarica l'APK in cache (massimo 100 MB) calcolando lo SHA-256, poi fa tutte le verifiche. */

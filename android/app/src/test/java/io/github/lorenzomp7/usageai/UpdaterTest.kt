@@ -83,13 +83,17 @@ class UpdaterTest {
         assertFalse(signerAccepted(emptySet(), setOf(SIGNING_CERT_SHA256)))
     }
 
-    @Test fun pinnedCertificateIsTheSecretKey() {
+    // Controlla solo la trascrizione dell'impronta (formato keytool → minuscolo senza «:»). Che l'APK
+    // pubblicato sia davvero firmato con questa chiave lo verifica apksigner nel workflow build-android.
+    @Test fun pinnedFingerprintTranscription() {
         assertEquals(
             "8D:C8:8C:68:EF:88:DF:4A:A4:99:79:8E:F7:11:C6:F8:DB:F8:CD:71:45:34:2B:DA:69:EF:A5:02:DE:5A:6F:14"
                 .replace(":", "").lowercase(),
             SIGNING_CERT_SHA256,
         )
-        // un APK firmato con debug.keystore (pubblica) non è più accettato
+    }
+
+    @Test fun debugKeyIsNoLongerAccepted() {
         assertFalse(signerAccepted(setOf(DEBUG_CERT_SHA256), setOf(DEBUG_CERT_SHA256)))
         assertFalse(signerAccepted(setOf(SIGNING_CERT_SHA256), setOf(DEBUG_CERT_SHA256)))
     }

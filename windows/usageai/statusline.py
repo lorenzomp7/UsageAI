@@ -324,17 +324,26 @@ def bundled_bar() -> Path | None:
     return folder if (folder / BAR_EXE).exists() else None
 
 
+BAR_DONE = ".copia-completa"     # scritto per ultimo: una cartella senza questo file è rimasta a metà
+
+
 def install_bar(data_folder: Path, source: Path, build: str) -> Path:
-    """Copia l'exe piccolo in %APPDATA%\\UsageAI\\barra-<build> (una volta per build). Restituisce l'exe."""
+    """Copia l'exe piccolo in %APPDATA%\\UsageAI\\barra-<build> (una volta per build). Restituisce l'exe.
+
+    Toglie le cartelle temporanee di copie interrotte e rifà una copia rimasta a metà.
+    """
+    data_folder.mkdir(parents=True, exist_ok=True)
+    for stale in data_folder.glob(".barra-*.tmp"):
+        shutil.rmtree(stale, ignore_errors=True)
     dest = data_folder / f"barra-{build}"
     exe = dest / BAR_EXE
-    if exe.exists():
+    if exe.is_file() and (dest / BAR_DONE).is_file():
         return exe
     tmp = data_folder / f".barra-{build}.{os.getpid()}.tmp"
-    shutil.rmtree(tmp, ignore_errors=True)
     shutil.copytree(source, tmp)
+    (tmp / BAR_DONE).write_text(build, encoding="utf-8")
     shutil.rmtree(dest, ignore_errors=True)
-    os.replace(tmp, dest)
+    os.replace(tmp, dest)       # se la copia vecchia è in uso non va: si riprova al prossimo «Collega»
     return exe
 
 

@@ -44,6 +44,7 @@ class MainActivity : Activity() {
     private lateinit var longBox: CheckBox
     private lateinit var authBox: CheckBox
     private lateinit var backgroundBox: CheckBox
+    private lateinit var updateText: TextView   // mod. 35
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -55,6 +56,10 @@ class MainActivity : Activity() {
         }
         setContentView(buildUi())
         loadSettingsIntoFields()
+        // Mod. 35: controllo aggiornamenti all'apertura (e ogni 24 h in background); dalla notifica propone l'installazione.
+        Updater.schedule(this)
+        val fromNotification = intent?.getBooleanExtra(Updater.EXTRA_UPDATE, false) == true
+        checkUpdate(silent = !fromNotification, offer = fromNotification)
     }
 
     override fun onResume() {
@@ -65,6 +70,12 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(Updater.EXTRA_UPDATE, false)) checkUpdate(silent = false, offer = true)   // mod. 35
     }
 
     @Deprecated("Risultato del login")
@@ -142,6 +153,12 @@ class MainActivity : Activity() {
                 "Gli indirizzi usati per leggere il consumo non sono documentati dai produttori e potrebbero cambiare.",
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
+
+        col.addView(section("Aggiornamenti"))   // mod. 35
+        updateText = text("", 13f, dim = 0.7f)
+        col.addView(updateText)
+        col.addView(button("Controlla aggiornamenti") { checkUpdate(silent = false) })
+        showUpdateStatus(null)
         return ScrollView(this).apply { addView(col) }
     }
 
@@ -392,6 +409,96 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    // ---------- aggiornamenti (mod. 35) ----------
+
+    private fun showUpdateStatus(info: UpdateInfo?) {
+        var s = try {
+            "Versione installata: ${Updater.installedVersionName(this)} (build ${Updater.installedVersionCode(this)})"
+        } catch (e: Exception) {
+            "Versione installata: sconosciuta"
+        }
+        if (info != null) s += "\nDisponibile: ${info.versionName} (build ${info.versionCode})"
+        updateText.text = s
+    }
+
+    /** Legge update-android.json. [silent]: nessun messaggio se non c'è niente di nuovo o la rete manca. */
+    private fun checkUpdate(silent: Boolean, offer: Boolean = !silent) {
+        scope.launch {
+            try {
+                val info = Updater.check(applicationContext, notify = false)
+                showUpdateStatus(info)
+                if (info == null) {
+                    if (!silent) Toast.makeText(this@MainActivity, "Hai già l'ultima versione", Toast.LENGTH_SHORT).show()
+                } else if (offer) {
+                    offerUpdate(info)
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!silent) {
+                    Toast.makeText(this@MainActivity, "Controllo non riuscito: ${e.message ?: e.javaClass.simpleName}",
+                        Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+    }
+
+    private fun offerUpdate(info: UpdateInfo) {
+        if (isFinishing || isDestroyed) return
+        val notes = if (info.notes.isBlank()) "" else "\n${info.notes}"
+        AlertDialog.Builder(this)
+            .setTitle("Nuova versione di UsageAI")
+            .setMessage(
+                "Versione ${info.versionName} (build ${info.versionCode}).$notes\n\n" +
+                    "L'APK viene scaricato da GitHub, controllato (SHA-256 e firma) e poi Android chiede di installarlo. " +
+                    "Dati e credenziali restano."
+            )
+            .setPositiveButton("Installa") { _, _ -> installUpdate(info) }
+            .setNegativeButton("Più tardi", null)
+            .show()
+    }
+
+    /** Solo da un pulsante nell'app: scarica, verifica (SHA-256 e firma) e passa l'APK all'installatore. */
+    private fun installUpdate(info: UpdateInfo) {
+        if (!packageManager.canRequestPackageInstalls()) {
+            AlertDialog.Builder(this)
+                .setTitle("Permesso necessario")
+                .setMessage(
+                    "Per installare l'aggiornamento consenti a UsageAI di installare app sconosciute, poi torna qui, " +
+                        "premi «Controlla aggiornamenti» e di nuovo «Installa»."
+                )
+                .setPositiveButton("Apri impostazioni") { _, _ ->
+                    try {
+                        startActivity(
+                            Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName"))
+                        )
+                    } catch (e: Exception) {
+                        Toast.makeText(this, "Impostazione non trovata: cercala in Android → App → UsageAI.", Toast.LENGTH_LONG).show()
+                    }
+                }
+                .setNegativeButton("Annulla", null)
+                .show()
+            return
+        }
+        Toast.makeText(this, "Scarico l'aggiornamento…", Toast.LENGTH_LONG).show()
+        scope.launch {
+            try {
+                val file = Updater.download(applicationContext, info)
+                Updater.install(applicationContext, file)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (!isFinishing && !isDestroyed) {
+                    AlertDialog.Builder(this@MainActivity)
+                        .setTitle("Aggiornamento non riuscito")
+                        .setMessage(e.message ?: Updater.MSG_DOWNLOAD)
+                        .setPositiveButton("OK", null)
+                        .show()
+                }
+            }
+        }
     }
 
     companion object {

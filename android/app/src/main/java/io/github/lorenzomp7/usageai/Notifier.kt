@@ -13,6 +13,8 @@ import android.os.Build
 object Notifier {
     private const val CH_ALERTS = "alerts"
     private const val CH_ACCOUNT = "account"
+    private const val CH_UPDATE = "update"          // mod. 35
+    private const val UPDATE_NOTIFICATION_ID = 35
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -23,6 +25,10 @@ object Notifier {
         nm.createNotificationChannel(
             NotificationChannel(CH_ACCOUNT, "Accesso", NotificationManager.IMPORTANCE_DEFAULT)
                 .apply { description = "Accesso a un servizio scaduto" }
+        )
+        nm.createNotificationChannel(
+            NotificationChannel(CH_UPDATE, "Aggiornamenti", NotificationManager.IMPORTANCE_DEFAULT)
+                .apply { description = "Nuova versione di UsageAI disponibile" }
         )
     }
 
@@ -36,6 +42,30 @@ object Notifier {
     fun authExpired(context: Context, serviceName: String, detail: String) =
         post(context, CH_ACCOUNT, ("auth:$serviceName").hashCode(), "UsageAI: accesso a $serviceName scaduto",
             detail.ifBlank { "Apri l'app e rifai l'accesso per continuare a ricevere gli avvisi." })
+
+    /** Mod. 35: nuova versione. Il tocco apre l'app, che chiede conferma prima di scaricare e installare. */
+    fun update(context: Context, info: UpdateInfo) {
+        if (!canNotify(context)) return
+        if (!Store(context).notificationsEnabled) return
+        createChannels(context)
+        val open = PendingIntent.getActivity(
+            context, 35,
+            Intent(context, MainActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .putExtra(Updater.EXTRA_UPDATE, true),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val text = "Tocca per scaricarla e installarla. Dati e credenziali restano."
+        val n = Notification.Builder(context, CH_UPDATE)
+            .setSmallIcon(R.drawable.ic_stat_usage)
+            .setContentTitle("UsageAI: nuova versione ${info.versionName} (build ${info.versionCode})")
+            .setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .build()
+        context.getSystemService(NotificationManager::class.java).notify(UPDATE_NOTIFICATION_ID, n)
+    }
 
     private fun post(context: Context, channel: String, id: Int, title: String, text: String) {
         if (!canNotify(context)) return

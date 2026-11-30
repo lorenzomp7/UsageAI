@@ -10,6 +10,54 @@ from tkinter import messagebox, ttk
 from .core import Settings, parse_thresholds
 
 
+def _claude_code_box(tab, row: int) -> None:
+    """Mod. 9: «Collega a Claude Code» / «Scollega». Cambia ~/.claude/settings.json solo premendo i pulsanti."""
+    from datetime import datetime, timezone
+
+    from . import statusline, storage
+
+    box = ttk.Frame(tab)
+    box.grid(row=row, column=0, sticky="we", pady=(10, 0))
+    ttk.Separator(box).grid(row=0, column=0, columnspan=2, sticky="we", pady=(0, 8))
+    ttk.Label(box, text="Claude Code (facoltativo)", font=("Segoe UI", 9, "bold")).grid(
+        row=1, column=0, columnspan=2, sticky="w")
+    ttk.Label(box, text="Se usi Claude Code, UsageAI può leggere i limiti dalla sua barra di stato: si aggiornano "
+                        "a ogni messaggio e restano visibili anche quando il sessionKey scade. Non usa il login di "
+                        "Claude Code. La barra di prima continua a essere mostrata.",
+              foreground="#444", wraplength=430, justify="left").grid(row=2, column=0, columnspan=2, sticky="w")
+    status = tk.StringVar()
+
+    def update_status():
+        try:
+            status.set("Stato: " + statusline.link_status(statusline.settings_file()))
+        except Exception:
+            status.set("Stato: sconosciuto")
+    update_status()
+    ttk.Label(box, textvariable=status).grid(row=3, column=0, columnspan=2, sticky="w", pady=(6, 0))
+
+    def act(do):
+        parent = tab.winfo_toplevel()
+        try:
+            msg = do()
+        except (statusline.LinkError, ValueError, OSError) as e:
+            messagebox.showerror("Claude Code", str(e), parent=parent)
+        else:
+            messagebox.showinfo("Claude Code", msg, parent=parent)
+        update_status()
+
+    def do_link():
+        return statusline.link(statusline.settings_file(), storage.data_dir(), statusline.command_for_this_app(),
+                               datetime.now(timezone.utc))
+
+    def do_unlink():
+        return statusline.unlink(statusline.settings_file(), storage.data_dir())
+
+    ttk.Button(box, text="Collega a Claude Code", command=lambda: act(do_link)).grid(
+        row=4, column=0, sticky="w", pady=(6, 0))
+    ttk.Button(box, text="Scollega", command=lambda: act(do_unlink)).grid(
+        row=4, column=1, sticky="w", pady=(6, 0), padx=(8, 0))
+
+
 def open_settings(settings: Settings, providers, configured: dict, auto: dict, autostart: bool,
                   on_save, _autoclose_ms: int | None = None) -> None:
     """Blocca finché la finestra è aperta.
@@ -114,6 +162,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                             "resta salvata. La credenziale sta nella Gestione credenziali di Windows e viene "
                             "mandata solo al sito del servizio.",
                   foreground="#888", wraplength=430).grid(row=6, column=0, sticky="w", pady=(10, 0))
+        if p.id == "claude":
+            _claude_code_box(tab, 7)   # mod. 9
 
     def save():
         try:

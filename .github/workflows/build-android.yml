@@ -34,6 +34,10 @@ jobs:
         with:
           gradle-version: "8.10.2"
 
+      # Mod. 35: versionCode che cresce a ogni build, così l'app riconosce le versioni nuove.
+      - name: versionCode automatico
+        run: echo "USAGEAI_VERSION_CODE=$((1000 + GITHUB_RUN_NUMBER))" >> "$GITHUB_ENV"
+
       - name: Test e APK
         run: gradle --no-daemon testDebugUnitTest assembleDebug 2>&1 | tee build.log
 
@@ -46,10 +50,37 @@ jobs:
       - name: Rinomina APK
         run: cp app/build/outputs/apk/debug/app-debug.apk UsageAI.apk
 
+      # Mod. 35: descrizione della build per l'aggiornamento dall'app (letta dall'app Android).
+      - name: Scrivi update-android.json
+        run: |
+          python3 - <<'EOF'
+          import datetime, hashlib, json, os, re, subprocess
+          with open("UsageAI.apk", "rb") as f:
+              sha = hashlib.sha256(f.read()).hexdigest()
+          with open("app/build.gradle.kts", encoding="utf-8") as f:
+              m = re.search(r'versionName\s*=\s*"([^"]+)"', f.read())
+          notes = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          info = {
+              "versionCode": int(os.environ["USAGEAI_VERSION_CODE"]),
+              "versionName": m.group(1) if m else "",
+              "sha256": sha,
+              "apk": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI.apk",
+              "commit": os.environ["GITHUB_SHA"][:7],
+              "notes": notes[:300],
+              "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("update-android.json", "w", encoding="utf-8") as f:
+              json.dump(info, f, ensure_ascii=False, indent=2)
+          print(json.dumps(info, ensure_ascii=False, indent=2))
+          EOF
+
       - uses: actions/upload-artifact@v4
         with:
           name: UsageAI-android
-          path: android/UsageAI.apk
+          path: |
+            android/UsageAI.apk
+            android/update-android.json
 
       - name: Pubblica nella release «ultima-build»
         if: github.ref == 'refs/heads/main'
@@ -59,4 +90,6 @@ jobs:
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
+          # Prima l'APK, poi il JSON: chi legge un update-android.json nuovo trova già l'APK nuovo.
           gh release upload ultima-build UsageAI.apk --clobber
+          gh release upload ultima-build update-android.json --clobber

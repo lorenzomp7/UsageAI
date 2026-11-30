@@ -11,7 +11,9 @@ android {
         applicationId = "io.github.lorenzomp7.usageai"
         minSdk = 29
         targetSdk = 35
-        versionCode = 7
+        // Su GitHub Actions cresce a ogni build (serve all'aggiornamento dall'app, mod. 35): il workflow
+        // imposta USAGEAI_VERSION_CODE = 1000 + numero della build. In locale resta 7.
+        versionCode = System.getenv("USAGEAI_VERSION_CODE")?.toIntOrNull() ?: 7
         versionName = "2.5"
     }
 

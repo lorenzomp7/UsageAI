@@ -3,6 +3,7 @@
 
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
         android:allowBackup="false"
@@ -10,6 +11,9 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault.DayNight">
+
+        <!-- Mod. 35: esito dell'installazione dell'aggiornamento (PackageInstaller). -->
+        <receiver android:name=".InstallResultReceiver" android:exported="false" />
 
         <activity
             android:name=".MainActivity"

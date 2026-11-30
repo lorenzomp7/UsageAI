@@ -12,6 +12,7 @@ from .icon import render
 from .providers import PROVIDERS, ApiError, AuthError
 from .providers import base as providers_base
 from .registra import Registratore
+from . import statusline, updater
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -48,6 +49,10 @@ class UsageApp:
         self._stop = threading.Event()
         self._settings_open = threading.Lock()
         self.tray = tray
+        self.claude_session_ok = False       # mod. 9: l'ultimo controllo col sessionKey è riuscito
+        self.claude_session_windows = None   # mod. 9: finestre di Claude lette col sessionKey
+        self.claude_session_time = None      # mod. 9: quando sono state lette
+        self.update_info = None              # mod. 35: build nuova trovata in update-windows.json
 
     def enable_recording(self, folder=None) -> Registratore:
         """Salva (pulite) le risposte con campi nuovi, finché l'impostazione è accesa."""
@@ -94,7 +99,8 @@ class UsageApp:
             if pid not in active_ids:
                 self.windows.pop(pid, None)
                 self.errors.pop(pid, None)
-        if not active:
+        if not active and ("claude" in self.settings.disabled_providers
+                           or statusline.read_latest(storage.data_dir()) is None):   # mod. 9
             self.general_error = "Nessun servizio attivo: apri Impostazioni."
             return []
         self.general_error = None
@@ -121,6 +127,7 @@ class UsageApp:
                 self.errors[p.id] = f"Errore inatteso: {type(e).__name__}"
                 log.exception("%s: errore inatteso", p.id)
 
+        fresh = statusline.merge_into_app(self, fresh, now)   # mod. 9
         self.last_check = now
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         storage.save_state(self.state, self.caches)
@@ -258,6 +265,15 @@ class UsageApp:
         if self.tray is not None:
             self.tray.stop()
 
+    # ---------- aggiornamenti (mod. 35) ----------
+
+    def update_menu_text(self) -> str | None:
+        return updater.menu_text(self.update_info)
+
+    def open_update(self, *_):
+        if self.update_info:
+            webbrowser.open(self.update_info["exe"])
+
 
 def run():
     import pystray
@@ -276,6 +292,8 @@ def run():
         for line in app.menu_lines():
             yield pystray.MenuItem(line, None, enabled=False)
         yield pystray.Menu.SEPARATOR
+        if app.update_info:   # mod. 35
+            yield pystray.MenuItem(app.update_menu_text(), app.open_update)
         yield pystray.MenuItem("Aggiorna ora", app.refresh_now, default=True)
         yield pystray.MenuItem("Notifiche attive", app.toggle_notifications,
                                checked=lambda _item: app.settings.notifications_enabled)
@@ -293,5 +311,8 @@ def run():
         if not app.active_providers():
             app.open_settings()
         threading.Thread(target=app.loop, daemon=True).start()
+        # mod. 9: menu aggiornato appena Claude Code scrive un record; mod. 35: controllo aggiornamenti
+        threading.Thread(target=statusline.watch, args=(app, storage.data_dir(), app._stop), daemon=True).start()
+        threading.Thread(target=updater.loop, args=(app,), daemon=True).start()
 
     tray.run(setup=setup)

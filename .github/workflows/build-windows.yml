@@ -37,6 +37,11 @@ jobs:
       - name: Test
         run: python -m pytest -q tests
 
+      # Mod. 35: numero della build dentro l'exe, per riconoscere le versioni nuove.
+      - name: Numero della build
+        shell: bash
+        run: printf 'BUILD = %s\nCOMMIT = "%s"\n' "$GITHUB_RUN_NUMBER" "${GITHUB_SHA:0:7}" > usageai/_build.py
+
       - name: Crea UsageAI.exe
         run: >
           pyinstaller --noconfirm --onefile --windowed
@@ -45,6 +50,7 @@ jobs:
           --collect-all curl_cffi
           --hidden-import pystray._win32
           --hidden-import keyring.backends.Windows
+          --hidden-import usageai._build
           main.py
 
       - name: Prova che l'exe parta
@@ -56,10 +62,52 @@ jobs:
           Stop-Process -Id $p.Id -Force
           Write-Host "UsageAI.exe avviato correttamente"
 
+      # Mod. 9: l'exe --windowed deve leggere stdin e scrivere stdout come comando della barra di Claude Code.
+      - name: Prova la barra di stato
+        shell: pwsh
+        run: |
+          $dir = Join-Path $env:RUNNER_TEMP "usageai-barra"
+          New-Item -ItemType Directory -Force -Path $dir | Out-Null
+          $env:APPDATA = $dir
+          Set-Content -Path in.json -NoNewline -Value '{"rate_limits":{"five_hour":{"used_percentage":12,"resets_at":4102444800}}}'
+          $sw = [System.Diagnostics.Stopwatch]::StartNew()
+          $p = Start-Process -FilePath dist\UsageAI.exe -ArgumentList "--statusline" -RedirectStandardInput in.json -RedirectStandardOutput out.txt -NoNewWindow -Wait -PassThru
+          $sw.Stop()
+          if ($p.ExitCode -ne 0) { Write-Error "--statusline è uscito con $($p.ExitCode)"; exit 1 }
+          if (-not (Test-Path (Join-Path $dir "UsageAI\claude-statusline.jsonl"))) { Write-Error "manca claude-statusline.jsonl"; exit 1 }
+          $out = Get-Content -Path out.txt -Raw -Encoding utf8
+          if ($out -notmatch "12%") { Write-Error "uscita inattesa: '$out'"; exit 1 }
+          Write-Host "Barra di stato OK in $($sw.ElapsedMilliseconds) ms: $out"
+
+      # Mod. 35: descrizione della build per l'avviso di nuova versione (letta dall'app Windows).
+      - name: Scrivi update-windows.json
+        shell: bash
+        run: |
+          python - <<'EOF'
+          import datetime, hashlib, json, os, subprocess
+          with open("dist/UsageAI.exe", "rb") as f:
+              sha = hashlib.sha256(f.read()).hexdigest()
+          notes = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+          repo = os.environ["GITHUB_REPOSITORY"]
+          info = {
+              "build": int(os.environ["GITHUB_RUN_NUMBER"]),
+              "sha256": sha,
+              "exe": f"https://github.com/{repo}/releases/download/ultima-build/UsageAI.exe",
+              "commit": os.environ["GITHUB_SHA"][:7],
+              "notes": notes[:300],
+              "published": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+          }
+          with open("update-windows.json", "w", encoding="utf-8") as f:
+              json.dump(info, f, ensure_ascii=False, indent=2)
+          print(json.dumps(info, ensure_ascii=False, indent=2))
+          EOF
+
       - uses: actions/upload-artifact@v4
         with:
           name: UsageAI-windows
-          path: windows/dist/UsageAI.exe
+          path: |
+            windows/dist/UsageAI.exe
+            windows/update-windows.json
 
       - name: Pubblica nella release «ultima-build»
         if: github.ref == 'refs/heads/main'
@@ -70,4 +118,6 @@ jobs:
           gh release view ultima-build >/dev/null 2>&1 || \
             gh release create ultima-build --title "Ultima build" \
               --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
+          # Prima l'exe, poi il JSON: chi legge un update-windows.json nuovo trova già l'exe nuovo.
           gh release upload ultima-build dist/UsageAI.exe --clobber
+          gh release upload ultima-build update-windows.json --clobber

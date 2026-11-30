@@ -6,7 +6,7 @@ Servizi supportati:
 
 | Servizio | Cosa legge | Accesso su Android | Accesso su Windows |
 |---|---|---|---|
-| **Claude** | Sessione 5 ore, settimana, settimane per modello (anche Fable), spesa extra del mese, reset dei limiti disponibili | Login nell'app, link email o `sessionKey` | `sessionKey` |
+| **Claude** | Sessione 5 ore, settimana, settimane per modello (anche Fable), spesa extra del mese, reset dei limiti disponibili | Login nell'app, link email o `sessionKey` | `sessionKey`; in più, facoltativa, la barra di stato di Claude Code |
 | **ChatGPT / Codex** | Sessione 5 ore e settimana di Codex, limiti aggiuntivi, spesa del workspace, crediti, reset disponibili | **Codice** (accesso dal browser), login nell'app o cookie | Da solo, se usi la CLI di Codex (tramite `codex app-server`); altrimenti cookie |
 | **Gemini** | Sessione 5 ore e settimana del piano Google AI | Cookie (Google blocca il login nelle app) | Cookie |
 | **Cursor** | Uso incluso del mese, pool API e Auto, spesa extra | Login nell'app o `WorkosCursorSessionToken` | `WorkosCursorSessionToken` |
@@ -71,6 +71,13 @@ Nota: GitHub sospende i workflow programmati (la Sentinella) dopo 60 giorni senz
 
 L'APK è firmato con una chiave di debug fissa (`android/app/debug.keystore`), così ogni nuova versione si installa sopra la precedente senza disinstallare. Passando dalla versione 1 (solo Claude) le soglie, lo stato e il login di Claude restano.
 
+## Aggiornare le app
+
+- **Android**: all'apertura e una volta al giorno l'app legge `update-android.json` dalla release «Ultima build». Se c'è una versione più nuova arriva **una notifica per versione** (canale «Aggiornamenti»); in fondo alla schermata principale, sezione «Aggiornamenti», vedi la versione installata e quella disponibile, e il pulsante «Controlla aggiornamenti». Premendo «Installa» l'app scarica l'APK, controlla che lo **SHA-256** sia quello pubblicato e che la **firma** sia quella di UsageAI, poi Android chiede conferma. Un APK alterato viene rifiutato. La prima volta Android chiede di consentire a UsageAI l'installazione di app sconosciute. Dati e credenziali restano. L'installazione parte solo da un pulsante nell'app, mai da sola.
+- **Windows**: all'avvio e ogni 24 ore l'app legge `update-windows.json`. Se c'è un exe più nuovo ricevi una notifica e nel menu dell'icona compare **«Nuova versione disponibile (build N): scarica»**, che apre il download. Chiudi UsageAI e sostituisci il vecchio `UsageAI.exe` nello stesso posto (così l'avvio automatico e il collegamento a Claude Code continuano a funzionare).
+- Ogni build di GitHub Actions ha un numero che cresce da solo: su Android il `versionCode` è 1000 + numero della build, su Windows il numero della build è dentro l'exe. Il file JSON viene caricato nella release dopo l'APK o l'exe, solo dai push su `main`.
+- Per lo sviluppo: le build locali hanno `versionCode` 7 e non si installano sopra quelle di GitHub senza disinstallare; l'exe avviato con `python main.py` non avvisa mai.
+
 ## Come prendere le credenziali
 
 Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → scheda del servizio; Android: pulsante «Incolla»). In breve, da Chrome o Edge sul PC, già loggato:
@@ -85,6 +92,19 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **Kimi Code**: crea una chiave API nella console di Kimi Code (kimi.com/code) e incollala. Su Windows non serve se usi la CLI di Kimi Code (legge `%USERPROFILE%\.kimi-code\credentials\kimi-code.json`; se il login è scaduto apri Kimi Code).
 - **Mistral**: admin.mistral.ai/subscription → `F12` → Network → ricarica → richiesta «subscription» → tutto il valore di `cookie` (deve contenere `ory_session_…`).
 - **OpenRouter**: crea una chiave su openrouter.ai/settings/keys. Per avere un avviso utile dalle un limite di spesa (giornaliero, settimanale o mensile).
+
+## Claude Code: limiti dalla barra di stato (solo Windows)
+
+Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può leggere i limiti di Claude (sessione 5 ore e settimana) dalla sua barra di stato: si aggiornano a ogni messaggio, senza aspettare il controllo, e restano visibili anche quando il `sessionKey` scade (con la nota «solo mentre usi Claude Code»). Il `sessionKey` resta la fonte principale.
+
+- **Collegare**: Impostazioni → scheda Claude → «Collega a Claude Code». UsageAI salva la barra di stato che avevi, fa una copia di sicurezza di `~/.claude/settings.json` (`settings.json.usageai-AAAAMMGG-HHMMSS.bak`) e registra `UsageAI.exe --statusline` come comando della barra. La barra di prima continua a essere mostrata: UsageAI la esegue e ne stampa l'output; se prima non ne avevi una, mostra «UsageAI · 5 ore 23% · settimana 41%».
+- **Scollegare**: «Scollega» rimette la barra di stato di prima, identica (o la toglie, se prima non c'era).
+- `settings.json` viene modificato solo quando premi uno dei due pulsanti. Se non è un JSON valido, o se la barra attuale non è quella di UsageAI, non viene toccato.
+- **Cosa viene salvato**: solo le percentuali e gli orari di reset, in `%APPDATA%\UsageAI\claude-statusline.jsonl` (al massimo 200 righe). Niente cartelle, sessioni o altro dal JSON di Claude Code.
+- **Non usa il login di Claude Code**: legge solo il JSON che Claude Code passa alla barra di stato, mai `~/.claude/.credentials.json` né i token OAuth (le condizioni di Anthropic non ne permettono l'uso fuori dalle sue app).
+- **Prima di cancellare o spostare `UsageAI.exe` premi «Scollega»**, altrimenti la barra di stato di Claude Code resta vuota. Se l'hai già spostato, riapri le Impostazioni dal nuovo exe e premi «Collega»: il percorso viene aggiornato.
+- Il percorso dell'exe non deve contenere spazi (es. `C:\UsageAI\UsageAI.exe`), perché il comando deve funzionare sia in Git Bash sia in PowerShell.
+- La barra di stato di un progetto (`.claude/settings.json` nella cartella del progetto) ha la precedenza su quella dell'utente; la barra resta vuota anche nelle cartelle non ancora considerate attendibili da Claude Code o con `disableAllHooks`.
 
 ## Limiti da conoscere
 

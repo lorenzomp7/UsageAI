@@ -157,8 +157,23 @@ def test_work_millis_daylight_saving():
 
 def test_seven_days_unchanged():
     w = week(70.0)
-    assert expected_utilization(w, HALF, UTC) == expected_utilization(replace(w, work_days=7), HALF)
+    assert expected_utilization(w, HALF, UTC) == pytest.approx(50.0, abs=1e-12)   # 84 h su 168
+    assert expected_utilization(w, START + timedelta(hours=42), UTC) == pytest.approx(25.0, abs=1e-12)
     assert daily_quota(w) == pytest.approx(100.0 / 7, abs=1e-9)
+
+
+def test_monthly_quota_with_work_days():
+    # dicembre 2026 (dal 01/12 al 01/01): 23 giorni lun-ven → 100% / 23 = 4,35%
+    month = Window("cursor", "cursor:plan", "Mese", 50.0, datetime(2027, 1, 1, tzinfo=UTC), timedelta(days=31),
+                   work_days=5)
+    assert daily_quota(month, UTC) == pytest.approx(100.0 / 23, abs=1e-9)
+    today = datetime(2026, 12, 9, 15, 0, tzinfo=UTC)
+    state = {month.key: WindowState(resets_at=month.resets_at.isoformat(), day=today.date().isoformat(),
+                                    day_start=40.0, last_util=40.0, forecast_notified=True, pace_notified=True)}
+    alerts, _ = evaluate([replace(month, work_days=7)], Settings(work_days=5), state, today, UTC)
+    (day,) = [a for a in alerts if a.key.endswith(":day")]
+    assert day.text == ("Oggi hai usato 10,0 punti, la quota giornaliera è 4,3% (100% / 23 giorni di uso). "
+                        "Ora sei al 50%.")
 
 
 def test_work_days_setting_saved(tmp_path, monkeypatch):
@@ -192,6 +207,7 @@ def test_recent_long_window_tight():
     ws = WindowState(resets_at=RESET.isoformat(), samples=week_samples(19.0))
     wf = enrich(w, ws, 7, AT54, UTC)
     assert wf.recent_per_hour == pytest.approx(16.5 / 24.0, abs=1e-9)
+    assert wf.recent_hours == pytest.approx(24.0, abs=1e-9)   # dall'ultimo campione di 24 h fa
     assert forecast(wf, AT54, UTC).basis == RECENT
     assert forecast_text(wf, AT54, UTC) == \
         "Al ritmo delle ultime 24 h arrivi al reset di lun 00:00 con circa il 97%: al limite"
@@ -228,61 +244,161 @@ def test_recent_session():
 
 def test_not_enough_data_falls_back_to_average():
     t = to_ms(AT54)
-    few = [[t - 5 * H, 10.0], [t, 19.0]]                  # meno di 6 h per un periodo lungo
+    few = [[t - 19 * H, 10.0], [t, 19.0]]                 # meno di 20 h per un periodo lungo
     assert recent_per_hour(few, AT54, True) is None
     wf = enrich(week(19.0), WindowState(samples=few), 7, AT54, UTC)
-    assert wf.recent_per_hour is None
+    assert wf.recent_per_hour is None and wf.recent_hours is None
     assert forecast(wf, AT54, UTC).basis == AVERAGE
-    # meno di 15 min per una sessione
-    assert recent_per_hour([[t - 10 * 60_000, 10.0], [t, 20.0]], AT54, False) is None
-    assert recent_per_hour([[t - 15 * 60_000, 5.0], [t, 20.0]], AT54, False) == pytest.approx(60.0, abs=1e-9)
+    assert recent_per_hour([[t - 20 * H, 10.0], [t, 20.0]], AT54, True) == pytest.approx(0.5, abs=1e-9)
+    # meno di 20 min per una sessione
+    assert recent_per_hour([[t - 15 * 60_000, 10.0], [t, 20.0]], AT54, False) is None
+    assert recent_per_hour([[t - 20 * 60_000, 5.0], [t, 20.0]], AT54, False) == pytest.approx(45.0, abs=1e-9)
     # nessun campione, oppure uno solo
     assert recent_per_hour([], AT54, True) is None
     assert recent_per_hour([[t, 20.0]], AT54, True) is None
     # un calo non dà un ritmo negativo
-    assert recent_per_hour([[t - 7 * H, 30.0], [t, 20.0]], AT54, True) == 0.0
+    assert recent_per_hour([[t - 21 * H, 30.0], [t, 20.0]], AT54, True) == 0.0
 
 
 def test_recent_respects_work_days():
     rome = _rome()
     now = datetime(2026, 11, 23, 11, 0, tzinfo=UTC)   # lun 23/11 12:00 a Roma, +24 punti
+    # da ven 12:00: il ritmo copre tutto il buco (72 h), con 7 giorni 24 / 72
     s = [[to_ms(datetime(2026, 11, 20, 11, 0, tzinfo=UTC)), 10.0], [to_ms(now), 34.0]]
-    assert recent_per_hour(s, now, True, 7, rome) is None   # il primo campione è più vecchio di 24 h
+    assert recent_per_hour(s, now, True, 7, rome) == pytest.approx(1 / 3, abs=1e-9)
+    # con lun-ven: tempo di uso ven 12-24 e lun 0-12 = 24 h; aumento nei giorni di uso 24 × 24/72 = 8 punti
+    assert recent_per_hour(s, now, True, 5, rome) == pytest.approx(8 / 24, abs=1e-9)
+    # da dom 12:00: metà del tratto è lunedì, quindi 12 punti in 12 h di uso
     s2 = [[to_ms(datetime(2026, 11, 22, 11, 0, tzinfo=UTC)), 10.0], [to_ms(now), 34.0]]
-    assert recent_per_hour(s2, now, True, 5, rome) == pytest.approx(2.0, abs=1e-9)   # contano lun 00:00-12:00
+    assert recent_per_hour(s2, now, True, 5, rome) == pytest.approx(1.0, abs=1e-9)
+    # lun 03:00: meno di 6 h di uso dopo il fine settimana → niente ritmo recente
+    early = datetime(2026, 11, 23, 2, 0, tzinfo=UTC)
+    assert recent_per_hour([[to_ms(early - timedelta(hours=30)), 10.0], [to_ms(early), 12.0]], early, True, 5, rome) \
+        is None
 
 
 def test_add_sample_rules():
     t0 = START
     z = to_ms(t0)
-    # il primo campione resta; quelli entro 4 min dal penultimo sono provvisori e vengono sostituiti
+    # il primo campione resta; quelli entro 10 min dal penultimo sono provvisori e vengono sostituiti
     s = add_sample([], t0, 1.0, True)
-    s = add_sample(s, t0 + timedelta(seconds=60), 2.0, True)
-    assert [x[0] - z for x in s] == [0, 60_000]
-    s = add_sample(s, t0 + timedelta(seconds=120), 3.0, True)
-    assert s == [[z, 1.0], [z + 120_000, 3.0]]
-    s = add_sample(s, t0 + timedelta(seconds=300), 4.0, True)
-    s = add_sample(s, t0 + timedelta(seconds=360), 5.0, True)
-    assert [x[0] - z for x in s] == [0, 300_000, 360_000]
-    # con un controllo al minuto i campioni restano ad almeno 4 minuti (tranne l'ultimo)
+    s = add_sample(s, t0 + timedelta(minutes=4), 2.0, True)
+    assert [x[0] - z for x in s] == [0, 240_000]
+    s = add_sample(s, t0 + timedelta(minutes=8), 3.0, True)
+    assert s == [[z, 1.0], [z + 480_000, 3.0]]
+    s = add_sample(s, t0 + timedelta(minutes=10), 4.0, True)
+    s = add_sample(s, t0 + timedelta(minutes=15), 5.0, True)
+    assert [x[0] - z for x in s] == [0, 600_000, 900_000]
+    # con un controllo ogni 5 minuti (Windows) i campioni restano ad almeno 10 minuti (tranne l'ultimo)
     dense = []
-    for i in range(121):
+    for i in range(0, 121, 5):
         dense = add_sample(dense, t0 + timedelta(minutes=i), float(i), True)
-    assert all(b[0] - a[0] >= 240_000 for a, b in zip(dense[:-2], dense[1:-1]))
-    assert dense[-1] == [z + 7_200_000, 120.0]
-    # più vecchi di 26 h (o di 1 h per le sessioni) via
-    old = [[z, 1.0], [z + 3 * H, 2.0]]
-    assert len(add_sample(old, t0 + timedelta(hours=26), 3.0, True)) == 3
-    assert len(add_sample(old, t0 + timedelta(hours=26, seconds=1), 3.0, True)) == 2
-    assert len(add_sample(old, t0 + timedelta(hours=26, seconds=1), 3.0, False)) == 1
-    assert add_sample(old, t0 + timedelta(hours=27), 3.0, True)[:-1] == [[z + 3 * H, 2.0]]
-    assert old == [[z, 1.0], [z + 3 * H, 2.0]]   # la lista di partenza non cambia
+    assert all(b[0] - a[0] >= 600_000 for a, b in zip(dense[:-2], dense[1:-1]))
+    assert dense[-1] == [z + 7_200_000, 120.0] and len(dense) == 13
+    # più vecchi di 26 h (o di 1 h per le sessioni) via, tranne l'ultimo prima del limite
+    old = [[z, 1.0], [z + H, 1.5], [z + 3 * H, 2.0]]
+    assert add_sample(old, t0 + timedelta(hours=26), 3.0, True)[:3] == old
+    assert add_sample(old, t0 + timedelta(hours=26, seconds=1), 3.0, True)[:-1] == old
+    assert add_sample(old, t0 + timedelta(hours=27, seconds=1), 3.0, True)[:-1] == [[z + H, 1.5], [z + 3 * H, 2.0]]
+    assert add_sample(old, t0 + timedelta(hours=30), 3.0, False)[:-1] == [[z + 3 * H, 2.0]]
+    assert old == [[z, 1.0], [z + H, 1.5], [z + 3 * H, 2.0]]   # la lista di partenza non cambia
     # al massimo 400
     many = [[z + i * 60_000, float(i)] for i in range(500)]
     capped = add_sample(many, t0 + timedelta(hours=10), 600.0, True)
     assert len(capped) == 400 and capped[-1][1] == 600.0
     # un valore non finito non entra
     assert add_sample([[z, 1.0]], t0 + timedelta(minutes=5), math.nan, True) == [[z, 1.0]]
+
+
+def _simulate(reset, step, usage, checking, settings):
+    """Una settimana di controlli ogni `step`: usage(t) = punti aggiunti in quel passo, checking(t) = PC acceso.
+    Restituisce gli avvisi (chiave, ora, testo) e l'utilizzo finale."""
+    st, t, u, out = {}, reset - WEEK, 0.0, []
+    while t < reset:
+        u = min(100.0, u + usage(t))
+        if checking(t):
+            alerts, st = evaluate([week(round(u, 1), reset)], settings, st, t, UTC)
+            out += [(a.key.split(":")[-1], t, a.text) for a in alerts]
+        t += step
+    return out, u
+
+
+def test_gap_in_history_gives_no_false_alert():
+    # PC acceso solo lun-ven 8-19; uso lun-ven 9-18 a 1,8 punti l'ora; il reset è gio 17:00.
+    # Prima lo storico si fermava alle ultime 26 h: lunedì alle 14 il ritmo di poche ore di lavoro valeva per
+    # tutta la settimana e partiva un avviso «finisci prima del reset» falso (si arriva all'81%).
+    reset = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
+    alerts, final = _simulate(reset, timedelta(minutes=15),
+                              lambda t: 0.45 if t.weekday() < 5 and 9 <= t.hour < 18 else 0.0,
+                              lambda t: t.weekday() < 5 and 8 <= t.hour < 19,
+                              Settings(thresholds_long=[], daily_enabled=False))
+    assert final == pytest.approx(81.0, abs=1e-6)
+    assert [a for a in alerts if a[0] == "forecast"] == []
+    # il ritmo dopo il fine settimana copre tutto il buco e lo dice
+    mon = datetime(2026, 11, 23, 14, 0, tzinfo=UTC)
+    samples = []
+    t = datetime(2026, 11, 19, 17, 0, tzinfo=UTC)
+    u = 0.0
+    while t <= mon:
+        if t.weekday() < 5 and 9 <= t.hour < 18:
+            u += 0.45
+        if t.weekday() < 5 and 8 <= t.hour < 19:
+            samples = add_sample(samples, t, round(u, 1), True)
+        t += timedelta(minutes=15)
+    wf = enrich(week(round(u, 1), reset), WindowState(samples=samples), 7, mon, UTC)
+    assert wf.recent_hours == pytest.approx(67.25, abs=1e-9)   # da ven 18:45 a lun 14:00
+    assert forecast_text(wf, mon, UTC).startswith("Al ritmo degli ultimi 3 giorni arrivi al reset di gio 17:00")
+
+
+def test_sunday_use_does_not_count_with_work_days():
+    # lun-ven, PC sempre acceso: uso lun-ven 9-18 (1,2 punti l'ora) e un po' la domenica 10-14.
+    # Gli aumenti della domenica non vanno nel ritmo per ora di uso: lunedì mattina nessun avviso falso.
+    reset = datetime(2026, 11, 26, 17, 0, tzinfo=UTC)
+
+    def usage(t):
+        if t.weekday() < 5 and 9 <= t.hour < 18:
+            return 0.3
+        return 0.5 if t.weekday() == 6 and 10 <= t.hour < 14 else 0.0
+
+    alerts, final = _simulate(reset, timedelta(minutes=15), usage, lambda t: True,
+                              Settings(thresholds_long=[], daily_enabled=False, work_days=5))
+    assert final == pytest.approx(62.0, abs=1e-6)
+    assert [a for a in alerts if a[0] == "forecast"] == []
+
+
+def test_strong_start_then_slower_no_alert_thanks_to_recent_pace():
+    # 25% nelle prime 12 ore (avviso sul ritmo), poi rallenti: 30% 24 ore dopo.
+    # Il ritmo medio direbbe 140% al reset; quello delle ultime 24 h (+5 punti) 58%: nessun avviso.
+    # (Se la lettura del 30% arriva solo 12 ore dopo, le ore di dati sono meno di 20 e vale il ritmo medio:
+    # lo prova test_early_pace_does_not_block_forecast in test_previsione.py.)
+    start = datetime(2026, 11, 16, tzinfo=UTC)
+    reset = start + WEEK
+    s = Settings(thresholds_long=[], daily_enabled=False)
+    alerts, st = evaluate([week(25.0, reset)], s, {}, start + timedelta(hours=12), UTC)
+    assert [a.key for a in alerts] == ["claude:seven_day:pace"]
+    now = start + timedelta(hours=36)
+    alerts, st = evaluate([week(30.0, reset)], s, st, now, UTC)
+    assert alerts == []
+    assert forecast_alert(week(30.0, reset), now, UTC, 10) is not None   # senza storico avviserebbe
+    wf = enrich(week(30.0, reset), st["claude:seven_day"], 7, now, UTC)
+    assert forecast_text(wf, now, UTC) == \
+        "Al ritmo delle ultime 24 h arrivi al reset di lun 00:00 con circa il 58%: nessun problema"
+
+
+def test_no_recent_pace_without_length():
+    # Crediti del piano di Perplexity: reset ma durata ignota → nessuna previsione propria, anche con lo storico
+    w = Window("perplexity", "perplexity:recurring", "Crediti del piano", 40.0, START + timedelta(days=20), None)
+    samples = []
+    for m in range(0, 25 * 60 + 1, 15):
+        samples = add_sample(samples, START + timedelta(minutes=m), 30 + 10 * m / 1500, True)
+    now = START + timedelta(hours=25)
+    wf = enrich(w, WindowState(samples=samples), 7, now, UTC)
+    assert wf.recent_per_hour is None
+    assert forecast(replace(w, recent_per_hour=5.0), now, UTC) is None
+    assert forecast_text(wf, now, UTC) is None and forecast_alert(wf, now, UTC) is None
+    alerts, _ = evaluate([w], Settings(thresholds_long=[], daily_enabled=False),
+                         {w.key: WindowState(resets_at=w.resets_at.isoformat(), samples=samples)}, now, UTC)
+    assert alerts == []
 
 
 def test_new_window_starts_with_empty_history():

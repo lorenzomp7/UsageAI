@@ -33,7 +33,8 @@ fun drawPaceBar(canvas: Canvas, width: Float, height: Float, util: Double, marke
     }
 
     val m: Double = marker?.takeIf { it.isFinite() } ?: return
-    val stroke = 2f
+    // Tratto proporzionato all'altezza (circa 1 dp su una barra di 6 dp), mai sotto 1,5 px: non sbiadisce.
+    val stroke: Float = (height / 6f).coerceAtLeast(1.5f)
     // Il segno resta tutto dentro la barra anche a 0% e a 100%.
     val x: Float = (width * m.coerceIn(0.0, 100.0) / 100.0).toFloat().coerceIn(stroke / 2f, width - stroke / 2f)
     val dash = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -45,7 +46,7 @@ fun drawPaceBar(canvas: Canvas, width: Float, height: Float, util: Double, marke
     canvas.drawLine(x, 0f, x, height, dash)
 }
 
-/** La barra come Bitmap, per i RemoteViews del widget (limite scelto: 600×16 px). */
+/** La barra come Bitmap, per i RemoteViews del widget (alla dimensione vera della barra sullo schermo). */
 fun paceBarBitmap(widthPx: Int, heightPx: Int, util: Double, marker: Double?, onDark: Boolean = true): Bitmap {
     val bmp: Bitmap = Bitmap.createBitmap(widthPx.coerceAtLeast(1), heightPx.coerceAtLeast(1), Bitmap.Config.ARGB_8888)
     drawPaceBar(Canvas(bmp), bmp.width.toFloat(), bmp.height.toFloat(), util, marker, onDark)
@@ -60,7 +61,7 @@ class PaceBarView(context: Context) : View(context) {
     fun set(util: Double, marker: Double?) {
         this.util = util
         this.marker = marker
-        contentDescription = "${roundPct(util)}%" + (marker?.let { ", ritmo costante ${roundPct(it)}%" } ?: "")
+        contentDescription = BarParts.describe(util, marker)
         invalidate()
     }
 

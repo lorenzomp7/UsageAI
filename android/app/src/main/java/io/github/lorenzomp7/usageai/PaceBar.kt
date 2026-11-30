@@ -15,7 +15,24 @@ fun paceMarker(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault
 }
 
 /** Parti della barra (0-100): [fill] fino al segno (o fino all'utilizzo, se è prima), [over] dopo il segno. */
-data class BarParts(val fill: Double, val over: Double)
+data class BarParts(val fill: Double, val over: Double) {
+    companion object {
+        /**
+         * Testo per l'accessibilità della barra, senza ripetere la % già letta accanto:
+         * «ritmo costante 29%, in deficit di 21%», «…, in riserva di 5%», «…, in linea». Null senza segno.
+         */
+        fun describe(util: Double, marker: Double?): String? {
+            val m: Double = marker?.takeIf { it.isFinite() } ?: return null
+            val diff: Double = util - m
+            val pace: String = when {
+                diff > 2 -> "in deficit di ${roundPct(diff)}%"
+                diff < -2 -> "in riserva di ${roundPct(-diff)}%"
+                else -> "in linea"
+            }
+            return "ritmo costante ${roundPct(m)}%, $pace"
+        }
+    }
+}
 
 fun barParts(util: Double, marker: Double?): BarParts {
     val u: Double = if (util.isFinite()) util.coerceIn(0.0, 100.0) else 0.0

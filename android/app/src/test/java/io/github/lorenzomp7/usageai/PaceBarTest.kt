@@ -41,6 +41,13 @@ class PaceBarTest {
         assertNull(paceMarker(week(50.0).copy(note = "crediti"), now, ZoneOffset.UTC))
     }
 
+    @Test fun accessibilityTextDoesNotRepeatPercentage() {
+        assertEquals("ritmo costante 29%, in deficit di 21%", BarParts.describe(50.0, 200.0 / 7.0))
+        assertEquals("ritmo costante 50%, in riserva di 20%", BarParts.describe(30.0, 50.0))
+        assertEquals("ritmo costante 50%, in linea", BarParts.describe(51.0, 50.0))
+        assertNull(BarParts.describe(50.0, null))
+    }
+
     @Test fun colors() {
         assertEquals(0xFF2EA043.toInt(), barColor(59.9))
         assertEquals(0xFFE68C14.toInt(), barColor(60.0))

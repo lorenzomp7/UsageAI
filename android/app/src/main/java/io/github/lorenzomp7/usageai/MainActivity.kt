@@ -142,7 +142,7 @@ class MainActivity : Activity() {
                 WORK_DAY_OPTIONS.map { it.second })
         }.also { col.addView(it) }
         col.addView(text("Ritmo, previsione e quota giornaliera dei periodi lunghi contano solo questi giorni.", 12f, dim = 0.6f))
-        dailyBox = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)")
+        dailyBox = check("Quota giornaliera: 100% / giorni (di uso) del periodo (settimana = 14,29% al giorno, lun-ven = 20%)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
         col.addView(button("Salva impostazioni") { saveSettings() })
 
@@ -261,6 +261,7 @@ class MainActivity : Activity() {
     }
 
     private fun saveSettings() {
+        val oldWorkDays: Int = store.settings.workDays   // mod. 3
         try {
             val margin = marginField.text.toString().trim().toIntOrNull()
                 ?: throw IllegalArgumentException("Il margine deve essere un numero intero")
@@ -283,10 +284,9 @@ class MainActivity : Activity() {
             UsageWorker.applySetting(this)
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
             loadSettingsIntoFields()
-            // mod. 3: i giorni di uso valgono subito anche per il widget, senza aspettare il prossimo controllo
-            store.lastWindows = enrichWindows(store.lastWindows, store.state, store.settings.workDays, Instant.now())
-            UsageWidget.updateAll(this)
-            render()
+            // mod. 3: la schermata applica subito i giorni di uso; per il widget li riscrive un controllo nuovo
+            // (non questa schermata, per non scrivere lastWindows insieme al worker).
+            if (store.settings.workDays != oldWorkDays) { render(); refresh() }
         } catch (e: IllegalArgumentException) {
             Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
         }

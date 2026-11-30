@@ -65,6 +65,7 @@ data class UsageWindow(
     val vendorRunsOutAt: Instant? = null,
     val vendorText: String? = null,
     val recentPerHour: Double? = null,   // mod. 54: ritmo recente (punti all'ora), calcolato dall'app
+    val recentHours: Double? = null,     // mod. 54: ore vere coperte dal ritmo recente (per la frase)
     val workDays: Int = 7,               // mod. 3: giorni di uso a settimana (solo periodi lunghi)
 ) {
     val isInfo: Boolean get() = note != null
@@ -191,12 +192,16 @@ private const val MIN_DAYS_FOR_DAILY_QUOTA = 2.0
 
 /**
  * Percentuale utilizzabile al giorno: 100% / giorni del periodo (settimana = 14,29%).
- * Con meno di 7 giorni di uso (mod. 3) i giorni sono quelli di uso: settimana lun-ven = 20%.
+ * Con meno di 7 giorni di uso (mod. 3) i giorni sono quelli di uso contati sul calendario del periodo
+ * (tempo di uso / 1 giorno): settimana lun-ven = 20%, un mese con 22 giorni feriali = 4,55%.
  */
-fun dailyQuota(w: UsageWindow): Double? {
+fun dailyQuota(w: UsageWindow, zone: ZoneId = ZoneId.systemDefault()): Double? {
     val len = w.length ?: return null
     if (!w.isLong) return null
-    val days = len.toMillis() / 86_400_000.0 * w.workDays / 7.0
+    val reset: Instant? = w.resetsAt
+    val days: Double = if (w.workDays < 7 && reset != null) {
+        workMillis(reset.minus(len), reset, w.workDays, zone) / 86_400_000.0
+    } else len.toMillis() / 86_400_000.0 * w.workDays / 7.0
     return if (days >= MIN_DAYS_FOR_DAILY_QUOTA) 100.0 / days else null
 }
 
@@ -306,10 +311,10 @@ fun evaluate(
         if (paceAlert != null && forecastA == null) alerts += paceAlert
         if (forecastA != null) alerts += forecastA
 
-        val quota = dailyQuota(wf)
+        val quota = dailyQuota(wf, zone)
         val used = usedToday(w, ws)
         if (settings.dailyEnabled && quota != null && used != null && used > quota + 0.05 && !ws.dayNotified) {
-            val days = roundPct(w.length!!.toMillis() / 86_400_000.0 * wf.workDays / 7.0)
+            val days = roundPct(100.0 / quota)   // gli stessi giorni del calcolo della quota
             val daysText = if (wf.workDays < 7) "$days giorni di uso" else "$days giorni"
             alerts += Alert(
                 key = w.key + ":day",
@@ -394,6 +399,7 @@ fun windowsToJson(windows: List<UsageWindow>): String = buildJsonArray {
             put("vendor_runs_out_at", w.vendorRunsOutAt?.toString())
             put("vendor_text", w.vendorText)
             put("recent_per_hour", w.recentPerHour)
+            put("recent_hours", w.recentHours)
             put("work_days", w.workDays)
         })
     }
@@ -416,6 +422,7 @@ fun windowsFromJson(json: String?): List<UsageWindow> {
             vendorRunsOutAt = parseInstant(o.str("vendor_runs_out_at")),
             vendorText = o.str("vendor_text"),
             recentPerHour = (o["recent_per_hour"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() },
+            recentHours = (o["recent_hours"] as? JsonPrimitive)?.doubleOrNull?.takeIf { it.isFinite() && it > 0.0 },
             workDays = (o["work_days"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 4..7 } ?: 7,
         )
     }

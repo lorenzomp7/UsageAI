@@ -47,6 +47,7 @@ class Window:
     vendor_runs_out_at: datetime | None = None
     vendor_text: str | None = None
     recent_per_hour: float | None = None   # mod. 54: ritmo recente (punti all'ora), calcolato dall'app
+    recent_hours: float | None = None      # mod. 54: ore vere coperte dal ritmo recente (per la frase)
     work_days: int = 7                     # mod. 3: giorni di uso a settimana (solo periodi lunghi)
 
     @property
@@ -239,14 +240,19 @@ def format_reset(resets_at: datetime | None, now: datetime) -> str:
 MIN_DAYS_FOR_DAILY_QUOTA = 2
 
 
-def daily_quota(window: Window) -> float | None:
+def daily_quota(window: Window, tz=None) -> float | None:
     """Percentuale utilizzabile al giorno: 100% / giorni del periodo (settimana = 14,29%).
 
-    Con meno di 7 giorni di uso (mod. 3) i giorni sono quelli di uso: settimana lun-ven = 20%.
+    Con meno di 7 giorni di uso (mod. 3) i giorni sono quelli di uso contati sul calendario del periodo
+    (tempo di uso / 1 giorno): settimana lun-ven = 20%, un mese con 22 giorni feriali = 4,55%.
     """
     if not window.is_long or not window.length:
         return None
-    days = window.length / timedelta(days=1) * window.work_days / 7.0
+    if window.work_days < 7 and window.resets_at is not None:
+        start = window.resets_at - window.length
+        days = work_millis(start, window.resets_at, window.work_days, tz) / 86_400_000
+    else:
+        days = window.length / timedelta(days=1) * window.work_days / 7.0
     return 100.0 / days if days >= MIN_DAYS_FOR_DAILY_QUOTA else None
 
 
@@ -372,11 +378,11 @@ def evaluate(windows: list[Window], settings: Settings,
         if fa is not None:
             alerts.append(fa)
 
-        quota = daily_quota(wf)
+        quota = daily_quota(wf, tz)
         used = used_today(w, ws)
         if settings.daily_enabled and quota is not None and used is not None \
                 and used > quota + 0.05 and not ws.day_notified:
-            days = round_pct(w.length / timedelta(days=1) * wf.work_days / 7.0)
+            days = round_pct(100.0 / quota)   # gli stessi giorni del calcolo della quota
             days_text = f"{days} giorni di uso" if wf.work_days < 7 else f"{days} giorni"
             alerts.append(Alert(
                 key=w.key + ":day",

@@ -2,7 +2,8 @@
 
 Proiezione lineare dall'inizio della finestra: ritmo = % usata / tempo passato, quindi
 % al reset = utilizzo × durata / tempo passato. «Finisci prima del reset» solo se supera il 100%.
-Con lo storico (mod. 54) si usa prima il ritmo recente (ultime 24 h, sessioni ultimi 30 min), poi quello medio.
+Con lo storico (mod. 54) si usa prima il ritmo recente (ultime 24 h, sessioni ultimi 30 min), poi quello medio;
+il ritmo recente solo se la durata della finestra è nota.
 Con meno di 7 giorni di uso (mod. 3) i tempi dei periodi lunghi contano solo i giorni di uso.
 Stessa logica di android/.../Forecast.kt (calcoli in millisecondi, nello stesso ordine).
 """
@@ -76,8 +77,9 @@ def forecast(w: Window, now: datetime, tz=None) -> Forecast | None:
             return None
 
     # Ritmo recente (mod. 54): punti all'ora (di uso) delle ultime 24 h o degli ultimi 30 min.
+    # Solo con la durata nota: senza, la previsione propria non c'è (come prima della mod. 54).
     rate = w.recent_per_hour
-    if rate is not None and math.isfinite(rate) and rate >= 0:
+    if rate is not None and math.isfinite(rate) and rate >= 0 and w.length is not None:
         left_ms = float(work_millis(now, w.resets_at, wd, tz)) if wd < 7 else remaining_ms
         at_reset = util + rate * left_ms / 3_600_000.0
         runs = None
@@ -132,16 +134,24 @@ def _day_time(t: datetime, now: datetime, tz) -> str:
     return f"{_day(t, now, tz)} {_hhmm(t, tz)}"
 
 
+def _recent_basis(w: Window) -> str:
+    """«Al ritmo delle ultime 24 h», oppure il tempo vero coperto dal ritmo recente quando c'è stato un buco
+    nello storico: «delle ultime 30 h», «degli ultimi 3 giorni»; per le sessioni «degli ultimi 30 min»."""
+    h = w.recent_hours
+    if h is None:
+        return "Al ritmo delle ultime 24 h" if w.is_long else "Al ritmo degli ultimi 30 min"
+    if not w.is_long:
+        return f"Al ritmo degli ultimi {round_pct(h * 60.0)} min"
+    if h < 47.5:
+        return f"Al ritmo delle ultime {round_pct(h)} h"
+    return f"Al ritmo degli ultimi {round_pct(h / 24.0)} giorni"
+
+
 def _sentence(w: Window, f: Forecast, now: datetime, tz) -> str:
     """Frase della previsione f (propria o del servizio), senza la frase libera del servizio."""
     reset = _day_time(w.resets_at, now, tz)
-    # Su cosa si basa (mod. 54): il ritmo recente lo dice, quello medio resta «attuale».
-    if f.basis != RECENT:
-        basis = "Al ritmo attuale"
-    elif w.is_long:
-        basis = "Al ritmo delle ultime 24 h"
-    else:
-        basis = "Al ritmo degli ultimi 30 min"
+    # Su cosa si basa (mod. 54): il ritmo recente dice il tempo che copre davvero, quello medio resta «attuale».
+    basis = _recent_basis(w) if f.basis == RECENT else "Al ritmo attuale"
     if f.exhausted:
         s = f"Esaurita: torna disponibile al reset di {reset}"
     elif f.runs_out_at is not None:

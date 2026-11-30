@@ -203,8 +203,7 @@ def test_no_forecast_when_pace_already_warned_in_same_overrun():
 
 
 def test_early_pace_does_not_block_forecast():
-    # partenza forte: 25% in 12 ore (previsione non ancora calcolabile) → ritmo; poi ancora più veloce → previsione
-    # (con lo storico della mod. 54 conta il ritmo delle ultime 12 ore: +20 punti, quindi 285% al reset)
+    # partenza forte: 25% in 12 ore (previsione non ancora calcolabile) → ritmo; poi a ritmo doppio → previsione
     s = Settings(thresholds_long=[], daily_enabled=False)
     reset = NOW + timedelta(days=6, hours=12)
 
@@ -214,7 +213,7 @@ def test_early_pace_does_not_block_forecast():
 
     keys, st = check(25.0, NOW, {})
     assert keys == ["claude:seven_day:pace"] and st["claude:seven_day"].pace_early
-    keys, st = check(45.0, NOW + timedelta(hours=12), st)
+    keys, st = check(30.0, NOW + timedelta(hours=12), st)                   # ideale 14,3%: 210% al reset
     assert keys == ["claude:seven_day:forecast"]
     assert st["claude:seven_day"].pace_notified and not st["claude:seven_day"].pace_early
 

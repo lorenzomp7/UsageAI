@@ -47,6 +47,13 @@ class UsageWidget : AppWidgetProvider() {
             val state = store.state
 
             val views = RemoteViews(context.packageName, R.layout.widget_usage)
+            // mod. 40: la barra come Bitmap alla dimensione vera (larghezza del widget meno il padding, alta 6 dp),
+            // così il segno tratteggiato non sbiadisce sugli schermi a bassa densità.
+            val density: Float = context.resources.displayMetrics.density
+            val widthDp: Int = ids.maxOfOrNull { manager.getAppWidgetOptions(it).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH, 0) }
+                ?.takeIf { it > 0 } ?: 250
+            val barW: Int = ((widthDp - 24) * density).toInt().coerceIn(100, 1600)
+            val barH: Int = (6 * density).toInt().coerceAtLeast(4)
             ROWS.forEachIndexed { i, r ->
                 val w = shown.getOrNull(i)
                 if (w == null) {
@@ -57,8 +64,8 @@ class UsageWidget : AppWidgetProvider() {
                 views.setTextViewText(r[1], (if (w.provider in errors) "⚠ " else "") + w.fullLabel)
                 views.setTextViewText(r[2], "${w.utilization.roundToInt()}%")
                 val marker: Double? = paceMarker(w, now)
-                views.setImageViewBitmap(r[3], paceBarBitmap(600, 16, w.utilization, marker))   // mod. 40
-                views.setContentDescription(r[3], "${roundPct(w.utilization)}%" + (marker?.let { ", ritmo costante ${roundPct(it)}%" } ?: ""))
+                views.setImageViewBitmap(r[3], paceBarBitmap(barW, barH, w.utilization, marker))   // mod. 40
+                views.setContentDescription(r[3], BarParts.describe(w.utilization, marker))
                 views.setTextViewText(r[4], widgetSubtitle(w, state[w.key], now))
             }
             views.setViewVisibility(R.id.w_empty, if (shown.isEmpty()) View.VISIBLE else View.GONE)

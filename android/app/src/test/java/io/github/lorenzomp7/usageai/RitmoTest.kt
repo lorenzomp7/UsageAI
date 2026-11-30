@@ -136,8 +136,22 @@ class RitmoTest {
 
     @Test fun sevenDaysUnchanged() {
         val w = week(70.0)
-        assertEquals(expectedUtilization(w.copy(workDays = 7), half, utc), expectedUtilization(w, half))
+        assertEquals(50.0, expectedUtilization(w, half, utc)!!, 1e-12)   // 84 h su 168
+        assertEquals(25.0, expectedUtilization(w, start.plus(Duration.ofHours(42)), utc)!!, 1e-12)
         assertEquals(100.0 / 7, dailyQuota(w)!!, 1e-9)
+    }
+
+    @Test fun monthlyQuotaWithWorkDays() {
+        // dicembre 2026 (dal 01/12 al 01/01): 23 giorni lun-ven → 100% / 23 = 4,35%
+        val month = UsageWindow("cursor", "cursor:plan", "Mese", 50.0, Instant.parse("2027-01-01T00:00:00Z"),
+            Duration.ofDays(31), workDays = 5)
+        assertEquals(100.0 / 23, dailyQuota(month, utc)!!, 1e-9)
+        val today = Instant.parse("2026-12-09T15:00:00Z")
+        val state = mapOf(month.key to WindowState(resetsAt = month.resetsAt.toString(), day = "2026-12-09", dayStart = 40.0,
+            lastUtil = 40.0, forecastNotified = true, paceNotified = true))
+        val (alerts, _) = evaluate(listOf(month.copy(workDays = 7)), AlertSettings(workDays = 5), state, today, utc)
+        val day: Alert = alerts.single { it.key.endsWith(":day") }
+        assertEquals("Oggi hai usato 10,0 punti, la quota giornaliera è 4,3% (100% / 23 giorni di uso). Ora sei al 50%.", day.text)
     }
 
     // ---------- mod. 54: ritmo recente ----------
@@ -163,6 +177,7 @@ class RitmoTest {
         val ws = WindowState(resetsAt = reset.toString(), samples = weekSamples(19.0))
         val wf = enrichWindow(w, ws, 7, at54h, utc)
         assertEquals(16.5 / 24.0, wf.recentPerHour!!, 1e-9)
+        assertEquals(24.0, wf.recentHours!!, 1e-9)   // dall'ultimo campione di 24 h fa
         assertEquals(ForecastBasis.RECENT, forecast(wf, at54h, utc)!!.basis)
         assertEquals("Al ritmo delle ultime 24 h arrivi al reset di lun 00:00 con circa il 97%: al limite", forecastText(wf, at54h, utc))
     }
@@ -197,59 +212,162 @@ class RitmoTest {
     }
 
     @Test fun notEnoughDataFallsBackToAverage() {
-        // meno di 6 h di storico per un periodo lungo
-        val few: List<Sample> = listOf(Sample(at54h.toEpochMilli() - 5L * h, 10.0), Sample(at54h.toEpochMilli(), 19.0))
+        val t: Long = at54h.toEpochMilli()
+        // meno di 20 h per un periodo lungo
+        val few: List<Sample> = listOf(Sample(t - 19L * h, 10.0), Sample(t, 19.0))
         assertNull(recentPerHour(few, at54h, true))
         val wf = enrichWindow(week(19.0), WindowState(samples = few), 7, at54h, utc)
         assertNull(wf.recentPerHour)
+        assertNull(wf.recentHours)
         assertEquals(ForecastBasis.AVERAGE, forecast(wf, at54h, utc)!!.basis)
-        // meno di 15 min per una sessione
-        val t: Long = at54h.toEpochMilli()
-        assertNull(recentPerHour(listOf(Sample(t - 10L * 60_000L, 10.0), Sample(t, 20.0)), at54h, false))
-        assertEquals(60.0, recentPerHour(listOf(Sample(t - 15L * 60_000L, 5.0), Sample(t, 20.0)), at54h, false)!!, 1e-9)
+        assertEquals(0.5, recentPerHour(listOf(Sample(t - 20L * h, 10.0), Sample(t, 20.0)), at54h, true)!!, 1e-9)
+        // meno di 20 min per una sessione
+        assertNull(recentPerHour(listOf(Sample(t - 15L * 60_000L, 10.0), Sample(t, 20.0)), at54h, false))
+        assertEquals(45.0, recentPerHour(listOf(Sample(t - 20L * 60_000L, 5.0), Sample(t, 20.0)), at54h, false)!!, 1e-9)
         // nessun campione, oppure uno solo
         assertNull(recentPerHour(emptyList(), at54h, true))
         assertNull(recentPerHour(listOf(Sample(t, 20.0)), at54h, true))
         // un calo non dà un ritmo negativo
-        assertEquals(0.0, recentPerHour(listOf(Sample(t - 7L * h, 30.0), Sample(t, 20.0)), at54h, true)!!, 1e-12)
+        assertEquals(0.0, recentPerHour(listOf(Sample(t - 21L * h, 30.0), Sample(t, 20.0)), at54h, true)!!, 1e-12)
     }
 
     @Test fun recentRespectsWorkDays() {
-        // lun 23/11 12:00 a Roma, +24 punti
-        val now: Instant = Instant.parse("2026-11-23T11:00:00Z")
+        val now: Instant = Instant.parse("2026-11-23T11:00:00Z")   // lun 23/11 12:00 a Roma, +24 punti
+        // da ven 12:00: il ritmo copre tutto il buco (72 h), con 7 giorni 24 / 72
         val s: List<Sample> = listOf(Sample(Instant.parse("2026-11-20T11:00:00Z").toEpochMilli(), 10.0), Sample(now.toEpochMilli(), 34.0))
-        assertNull(recentPerHour(s, now, true, 7, rome))   // il primo campione è più vecchio di 24 h
+        assertEquals(1.0 / 3.0, recentPerHour(s, now, true, 7, rome)!!, 1e-9)
+        // con lun-ven: tempo di uso ven 12-24 e lun 0-12 = 24 h; aumento nei giorni di uso 24 × 24/72 = 8 punti
+        assertEquals(8.0 / 24.0, recentPerHour(s, now, true, 5, rome)!!, 1e-9)
+        // da dom 12:00: metà del tratto è lunedì, quindi 12 punti in 12 h di uso
         val s2: List<Sample> = listOf(Sample(Instant.parse("2026-11-22T11:00:00Z").toEpochMilli(), 10.0), Sample(now.toEpochMilli(), 34.0))
-        assertEquals(2.0, recentPerHour(s2, now, true, 5, rome)!!, 1e-9)   // da dom 12:00 contano solo lun 00:00-12:00
+        assertEquals(1.0, recentPerHour(s2, now, true, 5, rome)!!, 1e-9)
+        // lun 03:00: meno di 6 h di uso dopo il fine settimana → niente ritmo recente
+        val early: Instant = Instant.parse("2026-11-23T02:00:00Z")
+        assertNull(recentPerHour(listOf(Sample(early.toEpochMilli() - 30L * h, 10.0), Sample(early.toEpochMilli(), 12.0)), early, true, 5, rome))
     }
 
     @Test fun addSampleRules() {
         val t0: Instant = start
-        // il primo campione resta; quelli entro 4 min dal penultimo sono provvisori e vengono sostituiti
+        val z: Long = t0.toEpochMilli()
+        // il primo campione resta; quelli entro 10 min dal penultimo sono provvisori e vengono sostituiti
         var s: List<Sample> = addSample(emptyList(), t0, 1.0, true)
-        s = addSample(s, t0.plusSeconds(60), 2.0, true)
-        assertEquals(listOf(0L, 60_000L), s.map { it.t - t0.toEpochMilli() })
-        s = addSample(s, t0.plusSeconds(120), 3.0, true)
-        assertEquals(listOf(Sample(t0.toEpochMilli(), 1.0), Sample(t0.toEpochMilli() + 120_000L, 3.0)), s)
-        s = addSample(s, t0.plusSeconds(300), 4.0, true)
-        s = addSample(s, t0.plusSeconds(360), 5.0, true)
-        assertEquals(listOf(0L, 300_000L, 360_000L), s.map { it.t - t0.toEpochMilli() })
-        // con un controllo al minuto i campioni restano ad almeno 4 minuti (tranne l'ultimo)
+        s = addSample(s, t0.plusSeconds(240), 2.0, true)
+        assertEquals(listOf(0L, 240_000L), s.map { it.t - z })
+        s = addSample(s, t0.plusSeconds(480), 3.0, true)
+        assertEquals(listOf(Sample(z, 1.0), Sample(z + 480_000L, 3.0)), s)
+        s = addSample(s, t0.plusSeconds(600), 4.0, true)
+        s = addSample(s, t0.plusSeconds(900), 5.0, true)
+        assertEquals(listOf(0L, 600_000L, 900_000L), s.map { it.t - z })
+        // con un controllo ogni 5 minuti i campioni restano ad almeno 10 minuti (tranne l'ultimo)
         var dense: List<Sample> = emptyList()
-        for (i in 0..120) dense = addSample(dense, t0.plusSeconds(60L * i), i.toDouble(), true)
-        assertTrue(dense.zipWithNext().dropLast(1).all { (a, b) -> b.t - a.t >= 240_000L })
-        assertEquals(Sample(t0.toEpochMilli() + 7_200_000L, 120.0), dense.last())
-        // più vecchi di 26 h (o di 1 h per le sessioni) via
-        val old: List<Sample> = listOf(Sample(t0.toEpochMilli(), 1.0), Sample(t0.toEpochMilli() + 3L * h, 2.0))
-        assertEquals(3, addSample(old, t0.plus(Duration.ofHours(26)), 3.0, true).size)
-        assertEquals(2, addSample(old, t0.plus(Duration.ofHours(26)).plusSeconds(1), 3.0, true).size)
-        assertEquals(1, addSample(old, t0.plus(Duration.ofHours(26)).plusSeconds(1), 3.0, false).size)
-        assertEquals(listOf(Sample(t0.toEpochMilli() + 3L * h, 2.0)), addSample(old, t0.plus(Duration.ofHours(27)), 3.0, true).dropLast(1))
+        for (i in 0..120 step 5) dense = addSample(dense, t0.plusSeconds(60L * i), i.toDouble(), true)
+        assertTrue(dense.zipWithNext().dropLast(1).all { (a, b) -> b.t - a.t >= 600_000L })
+        assertEquals(Sample(z + 7_200_000L, 120.0), dense.last())
+        assertEquals(13, dense.size)
+        // più vecchi di 26 h (o di 1 h per le sessioni) via, tranne l'ultimo prima del limite
+        val old: List<Sample> = listOf(Sample(z, 1.0), Sample(z + h, 1.5), Sample(z + 3L * h, 2.0))
+        assertEquals(old, addSample(old, t0.plus(Duration.ofHours(26)), 3.0, true).take(3))
+        assertEquals(old, addSample(old, t0.plus(Duration.ofHours(26)).plusSeconds(1), 3.0, true).dropLast(1))
+        assertEquals(listOf(Sample(z + h, 1.5), Sample(z + 3L * h, 2.0)),
+            addSample(old, t0.plus(Duration.ofHours(27)).plusSeconds(1), 3.0, true).dropLast(1))
+        assertEquals(listOf(Sample(z + 3L * h, 2.0)), addSample(old, t0.plus(Duration.ofHours(30)), 3.0, false).dropLast(1))
         // al massimo 400
-        val many: List<Sample> = (0 until 500).map { Sample(t0.toEpochMilli() + it * 60_000L, it.toDouble()) }
+        val many: List<Sample> = (0 until 500).map { Sample(z + it * 60_000L, it.toDouble()) }
         val capped = addSample(many, t0.plus(Duration.ofHours(10)), 600.0, true)
         assertEquals(400, capped.size)
         assertEquals(600.0, capped.last().u, 0.0)
+        // un valore non finito non entra
+        assertEquals(listOf(Sample(z, 1.0)), addSample(listOf(Sample(z, 1.0)), t0.plusSeconds(300), Double.NaN, true))
+    }
+
+    /** Una settimana di controlli ogni 15 min: [usage] = punti aggiunti nel passo, [checking] = acceso. */
+    private fun simulate(reset: Instant, usage: (java.time.ZonedDateTime) -> Double, checking: (java.time.ZonedDateTime) -> Boolean,
+                         settings: AlertSettings): Pair<List<Alert>, Double> {
+        var st: Map<String, WindowState> = emptyMap()
+        var t: Instant = reset.minus(week7)
+        var u = 0.0
+        val out: MutableList<Alert> = mutableListOf()
+        while (t.isBefore(reset)) {
+            val z = t.atZone(utc)
+            u = minOf(100.0, u + usage(z))
+            if (checking(z)) {
+                val r = evaluate(listOf(week(Math.round(u * 10.0) / 10.0, reset)), settings, st, t, utc)
+                out += r.first
+                st = r.second
+            }
+            t = t.plus(Duration.ofMinutes(15))
+        }
+        return Pair(out, u)
+    }
+
+    private fun weekday(z: java.time.ZonedDateTime): Boolean = z.dayOfWeek.value <= 5
+
+    @Test fun gapInHistoryGivesNoFalseAlert() {
+        // PC acceso solo lun-ven 8-19; uso lun-ven 9-18 a 1,8 punti l'ora; il reset è gio 17:00.
+        // Prima lo storico si fermava alle ultime 26 h: lunedì alle 14 il ritmo di poche ore di lavoro valeva per
+        // tutta la settimana e partiva un avviso «finisci prima del reset» falso (si arriva all'81%).
+        val reset: Instant = Instant.parse("2026-11-26T17:00:00Z")
+        val (alerts, final) = simulate(reset, { z -> if (weekday(z) && z.hour in 9..17) 0.45 else 0.0 },
+            { z -> weekday(z) && z.hour in 8..18 }, AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false))
+        assertEquals(81.0, final, 1e-6)
+        assertTrue(alerts.none { it.key.endsWith(":forecast") })
+        // il ritmo dopo il fine settimana copre tutto il buco e lo dice
+        val mon: Instant = Instant.parse("2026-11-23T14:00:00Z")
+        var samples: List<Sample> = emptyList()
+        var t: Instant = Instant.parse("2026-11-19T17:00:00Z")
+        var u = 0.0
+        while (!t.isAfter(mon)) {
+            val z = t.atZone(utc)
+            if (weekday(z) && z.hour in 9..17) u += 0.45
+            if (weekday(z) && z.hour in 8..18) samples = addSample(samples, t, Math.round(u * 10.0) / 10.0, true)
+            t = t.plus(Duration.ofMinutes(15))
+        }
+        val wf = enrichWindow(week(Math.round(u * 10.0) / 10.0, reset), WindowState(samples = samples), 7, mon, utc)
+        assertEquals(67.25, wf.recentHours!!, 1e-9)   // da ven 18:45 a lun 14:00
+        assertTrue(forecastText(wf, mon, utc)!!.startsWith("Al ritmo degli ultimi 3 giorni arrivi al reset di gio 17:00"))
+    }
+
+    @Test fun sundayUseDoesNotCountWithWorkDays() {
+        // lun-ven, sempre acceso: uso lun-ven 9-18 (1,2 punti l'ora) e un po' la domenica 10-14.
+        // Gli aumenti della domenica non vanno nel ritmo per ora di uso: lunedì mattina nessun avviso falso.
+        val reset: Instant = Instant.parse("2026-11-26T17:00:00Z")
+        val (alerts, final) = simulate(reset,
+            { z -> if (weekday(z) && z.hour in 9..17) 0.3 else if (z.dayOfWeek.value == 7 && z.hour in 10..13) 0.5 else 0.0 },
+            { true }, AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false, workDays = 5))
+        assertEquals(62.0, final, 1e-6)
+        assertTrue(alerts.none { it.key.endsWith(":forecast") })
+    }
+
+    @Test fun strongStartThenSlowerNoAlertThanksToRecentPace() {
+        // 25% nelle prime 12 ore (avviso sul ritmo), poi rallenti: 30% 24 ore dopo.
+        // Il ritmo medio direbbe 140% al reset; quello delle ultime 24 h (+5 punti) 58%: nessun avviso.
+        // (Se il 30% arriva solo 12 ore dopo, i dati sono meno di 20 h e vale il ritmo medio:
+        // lo prova PrevisioneTest.earlyPaceDoesNotBlockForecast.)
+        val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
+        val (a1, st1) = evaluate(listOf(week(25.0)), s, emptyMap(), start.plus(Duration.ofHours(12)), utc)
+        assertEquals(listOf("claude:seven_day:pace"), a1.map { it.key })
+        val now: Instant = start.plus(Duration.ofHours(36))
+        val (a2, st2) = evaluate(listOf(week(30.0)), s, st1, now, utc)
+        assertTrue(a2.isEmpty())
+        assertNotNull(forecastAlert(week(30.0), now, utc, 10))   // senza storico avviserebbe
+        val wf = enrichWindow(week(30.0), st2["claude:seven_day"], 7, now, utc)
+        assertEquals("Al ritmo delle ultime 24 h arrivi al reset di lun 00:00 con circa il 58%: nessun problema", forecastText(wf, now, utc))
+    }
+
+    @Test fun noRecentPaceWithoutLength() {
+        // Crediti del piano di Perplexity: reset ma durata ignota → nessuna previsione propria, anche con lo storico
+        val w = UsageWindow("perplexity", "perplexity:recurring", "Crediti del piano", 40.0, start.plus(Duration.ofDays(20)), null)
+        var samples: List<Sample> = emptyList()
+        for (m in 0L..(25L * 60L) step 15L) samples = addSample(samples, start.plus(Duration.ofMinutes(m)), 30.0 + 10.0 * m / 1500.0, true)
+        val now: Instant = start.plus(Duration.ofHours(25))
+        val wf = enrichWindow(w, WindowState(samples = samples), 7, now, utc)
+        assertNull(wf.recentPerHour)
+        assertNull(forecast(w.copy(recentPerHour = 5.0), now, utc))
+        assertNull(forecastText(wf, now, utc))
+        assertNull(forecastAlert(wf, now, utc))
+        val (alerts, _) = evaluate(listOf(w), AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false),
+            mapOf(w.key to WindowState(resetsAt = w.resetsAt.toString(), samples = samples)), now, utc)
+        assertTrue(alerts.isEmpty())
     }
 
     @Test fun newWindowStartsWithEmptyHistory() {
@@ -268,9 +386,10 @@ class RitmoTest {
         assertEquals(listOf(Sample(5L, 6.5)), stateFromJson(bad)["claude:seven_day"]!!.samples)
         assertEquals(emptyList<Sample>(), stateFromJson("""{"claude:seven_day":{"samples":"no"}}""")["claude:seven_day"]!!.samples)
         // le finestre salvate per schermata e widget tengono ritmo recente e giorni di uso
-        val wf = week(40.0).copy(recentPerHour = 0.75, workDays = 5)
+        val wf = week(40.0).copy(recentPerHour = 0.75, recentHours = 67.25, workDays = 5)
         val back: UsageWindow = windowsFromJson(windowsToJson(listOf(wf))).single()
         assertEquals(0.75, back.recentPerHour!!, 0.0)
+        assertEquals(67.25, back.recentHours!!, 0.0)
         assertEquals(5, back.workDays)
         val odd = windowsToJson(listOf(wf)).replace("\"work_days\":5", "\"work_days\":9")
         assertEquals(7, windowsFromJson(odd).single().workDays)

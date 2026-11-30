@@ -81,7 +81,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
         row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
     note("Ritmo, previsione e quota giornaliera dei periodi lunghi contano solo questi giorni.")
-    daily_var = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)",
+    daily_var = check("Quota giornaliera: 100% / giorni (di uso) del periodo (settimana = 14,29% al giorno, "
+                      "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
     ttk.Separator(alerts).grid(row=r, column=0, columnspan=2, sticky="we", pady=10)

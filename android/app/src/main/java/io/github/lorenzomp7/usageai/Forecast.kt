@@ -11,7 +11,8 @@ import kotlin.math.roundToLong
  *
  * Proiezione lineare dall'inizio della finestra: ritmo = % usata / tempo passato, quindi
  * % al reset = utilizzo × durata / tempo passato. «Finisci prima del reset» solo se supera il 100%.
- * Con lo storico (mod. 54) si usa prima il ritmo recente (ultime 24 h, sessioni ultimi 30 min), poi quello medio.
+ * Con lo storico (mod. 54) si usa prima il ritmo recente (ultime 24 h, sessioni ultimi 30 min), poi quello medio;
+ * il ritmo recente solo se la durata della finestra è nota.
  * Con meno di 7 giorni di uso (mod. 3) i tempi dei periodi lunghi contano solo i giorni di uso.
  * Stessa logica di windows/usageai/forecast.py (calcoli in millisecondi, nello stesso ordine).
  */
@@ -115,7 +116,8 @@ fun forecast(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()
     }
 
     // Ritmo recente (mod. 54): punti all'ora (di uso) delle ultime 24 h o degli ultimi 30 min.
-    val rate: Double? = w.recentPerHour?.takeIf { it.isFinite() && it >= 0.0 }
+    // Solo con la durata nota: senza, la previsione propria non c'è (come prima della mod. 54).
+    val rate: Double? = w.recentPerHour?.takeIf { it.isFinite() && it >= 0.0 && len != null }
     if (rate != null) {
         val leftMs: Double = if (wd < 7) workMillis(now, reset, wd, zone).toDouble() else remainingMs
         val atReset: Double = util + rate * leftMs / 3_600_000.0
@@ -171,12 +173,8 @@ private fun sentence(w: UsageWindow, f: Forecast, now: Instant, zone: ZoneId): S
     val reset: Instant = w.resetsAt ?: return null
     val runsOut: Instant? = f.runsOutAt
     val atReset: Double? = f.atReset
-    // Su cosa si basa (mod. 54): il ritmo recente lo dice, quello medio resta «attuale».
-    val basis: String = when {
-        f.basis != ForecastBasis.RECENT -> "Al ritmo attuale"
-        w.isLong -> "Al ritmo delle ultime 24 h"
-        else -> "Al ritmo degli ultimi 30 min"
-    }
+    // Su cosa si basa (mod. 54): il ritmo recente dice il tempo che copre davvero, quello medio resta «attuale».
+    val basis: String = if (f.basis == ForecastBasis.RECENT) recentBasis(w) else "Al ritmo attuale"
     val s: String = when {
         f.exhausted -> "Esaurita: torna disponibile al reset di ${dayTime(reset, now, zone)}"
         runsOut != null -> "$basis finisci ${dayName(runsOut, now, zone)} verso le ${hhmm(runsOut, zone)}, " +
@@ -196,6 +194,19 @@ private fun sentence(w: UsageWindow, f: Forecast, now: Instant, zone: ZoneId): S
     if (f.source != ForecastSource.SERVICE) return s
     val name: String = PROVIDER_NAMES[w.provider] ?: w.provider
     return "Previsione di $name: " + s.substring(0, 1).lowercase() + s.substring(1)
+}
+
+/**
+ * «Al ritmo delle ultime 24 h», oppure il tempo vero coperto dal ritmo recente quando c'è stato un buco
+ * nello storico: «delle ultime 30 h», «degli ultimi 3 giorni»; per le sessioni «degli ultimi 30 min».
+ */
+private fun recentBasis(w: UsageWindow): String {
+    val h: Double = w.recentHours ?: return if (w.isLong) "Al ritmo delle ultime 24 h" else "Al ritmo degli ultimi 30 min"
+    return when {
+        !w.isLong -> "Al ritmo degli ultimi ${roundPct(h * 60.0)} min"
+        h < 47.5 -> "Al ritmo delle ultime ${roundPct(h)} h"
+        else -> "Al ritmo degli ultimi ${roundPct(h / 24.0)} giorni"
+    }
 }
 
 /** Frase intera per l'app. */

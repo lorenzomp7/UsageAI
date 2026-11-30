@@ -137,6 +137,9 @@ fun providerOf(alertKey: String): String = alertKey.substringBefore(':')
 /** Un gruppo di notifiche per servizio. */
 fun groupKeyOf(alertKey: String): String = "usageai." + providerOf(alertKey)
 
+/** Canale di un avviso: «unused» (senza suono) per la quota non usata, «alerts» per gli altri. */
+fun alertChannelOf(alertKey: String): String = if (alertKey.endsWith(":unused")) "unused" else "alerts"
+
 /** Canale della notifica riassuntiva del gruppo: «unused» (senza suono) se lo sono tutti i figli, se no «alerts». */
 fun groupChannelOf(childChannels: Collection<String>): String =
     if (childChannels.isNotEmpty() && childChannels.all { it == "unused" }) "unused" else "alerts"

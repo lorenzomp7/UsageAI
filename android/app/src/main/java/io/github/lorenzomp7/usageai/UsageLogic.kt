@@ -236,7 +236,9 @@ fun evaluate(
         // Avviso di reset avvenuto (mod. 4): una volta per reset, anche dopo un riavvio
         if (old != null) {
             if (newWindow) ws = ws.copy(resetAlerted = old.resetAlerted)
-            else if (settings.resetEnabled && dropBeforeReset(w, old, now)) ws = ws.copy(lastUtil = old.lastUtil)
+            // Calo sospetto: l'ultimo consumo vero resta, così anche le letture difettose di seguito si riconoscono
+            // (serve all'avviso di reset, mod. 4, e alla quota non usata, mod. 5).
+            else if ((settings.resetEnabled || settings.unusedEnabled) && dropBeforeReset(w, old, now)) ws = ws.copy(lastUtil = old.lastUtil)
             if (settings.resetEnabled) resetAlert(w, old, now)?.let { alerts += it; ws = ws.copy(resetAlerted = old.resetsAt) }
         }
 

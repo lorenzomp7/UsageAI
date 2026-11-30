@@ -374,7 +374,9 @@ def evaluate(windows: list[Window], settings: Settings,
         if old is not None:
             if new_window:
                 ws.reset_alerted = old.reset_alerted
-            elif settings.reset_alerts_enabled and drop_before_reset(w, old, now):
+            # Calo sospetto: l'ultimo consumo vero resta, così anche le letture difettose di seguito si riconoscono
+            # (serve all'avviso di reset, mod. 4, e alla quota non usata, mod. 5).
+            elif (settings.reset_alerts_enabled or settings.unused_alerts_enabled) and drop_before_reset(w, old, now):
                 ws.last_util = old.last_util
             if settings.reset_alerts_enabled:
                 ra = reset_alert(w, old, now)

@@ -121,10 +121,18 @@ def test_no_alert_on_a_suspicious_drop_before_the_reset():
         alerts, state = step(before, week(35, reset), NOW, only_unused(reset_alerts_enabled=reset_on))
         assert not [a for a in alerts if a.key.endswith(":unused")], reset_on
         assert state["claude:seven_day"].unused_notified is False
-    # Valori veri al controllo dopo (avviso di reset spento: l'ultimo consumo ora è 35): l'avviso arriva.
+    # Due letture difettose di seguito, con l'avviso di reset spento: l'ultimo consumo vero (90) resta.
     _, state = step(before, week(35, reset), NOW)
-    alerts, _ = step(state, week(36, reset), NOW + timedelta(minutes=15))
-    assert [a.key for a in alerts] == ["claude:seven_day:unused"]
+    assert state["claude:seven_day"].last_util == 90.0
+    alerts, state = step(state, week(36, reset), NOW + timedelta(minutes=15))
+    assert alerts == []
+    assert state["claude:seven_day"].last_util == 90.0
+    # Lettura di nuovo vera (92%): niente calo, l'ultimo consumo si aggiorna e la quota libera è poca.
+    alerts, state = step(state, week(92, reset), NOW + timedelta(minutes=30))
+    assert alerts == [] and state["claude:seven_day"].last_util == 92.0
+    # Un calo piccolo (meno di 30 punti) non è sospetto: con quota libera sufficiente l'avviso arriva.
+    small = {"claude:seven_day": WindowState(resets_at=reset.isoformat(), last_util=50.0)}
+    assert [a.key for a in step(small, week(35, reset), NOW)[0]] == ["claude:seven_day:unused"]
 
 
 def test_custom_thresholds():

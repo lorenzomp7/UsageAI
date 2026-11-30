@@ -112,10 +112,19 @@ class QuotaSilenzioTest {
             assertTrue("resetEnabled=$resetOn", r.first.none { it.key.endsWith(":unused") })
             assertFalse(r.second.getValue("claude:seven_day").unusedNotified)
         }
-        // Valori veri al controllo dopo (avviso di reset spento: l'ultimo consumo ora è 35): l'avviso arriva.
+        // Due letture difettose di seguito, con l'avviso di reset spento: l'ultimo consumo vero (90) resta.
         val r1 = step(before, week(35.0, reset), now)
+        assertEquals(90.0, r1.second.getValue("claude:seven_day").lastUtil!!, 0.0)
         val r2 = step(r1.second, week(36.0, reset), now.plus(m(15)))
-        assertEquals(listOf("claude:seven_day:unused"), r2.first.map { it.key })
+        assertTrue(r2.first.isEmpty())
+        assertEquals(90.0, r2.second.getValue("claude:seven_day").lastUtil!!, 0.0)
+        // Lettura di nuovo vera (92%): niente calo, l'ultimo consumo si aggiorna e la quota libera è poca.
+        val r3 = step(r2.second, week(92.0, reset), now.plus(m(30)))
+        assertTrue(r3.first.isEmpty())
+        assertEquals(92.0, r3.second.getValue("claude:seven_day").lastUtil!!, 0.0)
+        // Un calo piccolo (meno di 30 punti) non è sospetto: con quota libera sufficiente l'avviso arriva.
+        val small = mapOf("claude:seven_day" to WindowState(resetsAt = reset.toString(), lastUtil = 50.0))
+        assertEquals(listOf("claude:seven_day:unused"), step(small, week(35.0, reset), now).first.map { it.key })
     }
 
     @Test fun customThresholds() {

@@ -31,6 +31,11 @@ class NotificheTest {
         assertEquals("unused", groupChannelOf(listOf("unused", "unused")))
         assertEquals("alerts", groupChannelOf(listOf("unused", "alerts")))
         assertEquals("alerts", groupChannelOf(emptyList()))
+        // riassunto di fine silenzio: «unused» solo se tutte le voci sono di quota non usata
+        assertEquals("unused", alertChannelOf("claude:seven_day:unused"))
+        assertEquals("alerts", alertChannelOf("claude:seven_day:pace"))
+        assertEquals("unused", groupChannelOf(listOf("claude:five_hour:unused", "codex:primary:unused").map { alertChannelOf(it) }))
+        assertEquals("alerts", groupChannelOf(listOf("claude:five_hour:unused", "codex:primary").map { alertChannelOf(it) }))
     }
 
     @Test fun windowKeyIsTheLongestPrefix() {

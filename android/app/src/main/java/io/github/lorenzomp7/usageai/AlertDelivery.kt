@@ -68,7 +68,7 @@ object AlertDelivery {
             val id: Int = a.key.hashCode()
             val wk: String? = windowKeyOf(a.key, keys)
             val w: UsageWindow? = if (wk == null) null else windows.firstOrNull { it.key == wk }
-            val channel: String = if (a.key.endsWith(":unused")) CH_UNUSED else CH_ALERTS
+            val channel: String = alertChannelOf(a.key)
             val b = Notification.Builder(context, channel)
                 .setSmallIcon(R.drawable.ic_stat_usage)
                 .setContentTitle(a.title)
@@ -90,7 +90,8 @@ object AlertDelivery {
         for ((provider, mine) in posted) updateGroupSummary(context, nm, provider, added = mine)
 
         quietSummary(flushed)?.let { (title, text) ->
-            val n = Notification.Builder(context, CH_ALERTS)
+            // Senza suono se sono tutti avvisi di quota non usata.
+            val n = Notification.Builder(context, groupChannelOf(flushed.map { alertChannelOf(it.key) }))
                 .setSmallIcon(R.drawable.ic_stat_usage)
                 .setContentTitle(title)
                 .setContentText(text.substringBefore('\n'))

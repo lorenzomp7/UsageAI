@@ -687,25 +687,37 @@ def has_data(app) -> bool:
     return "claude" not in app.settings.disabled_providers and read_latest(storage.data_dir()) is not None
 
 
+SESSION_MAX_AGE_CHECKS = 3     # dopo un errore i dati del sessionKey valgono per 3 intervalli di controllo
+
+
+def forget_session(app) -> None:
+    """Dimentica gli ultimi dati del sessionKey (scaduto, cambiato o cancellato)."""
+    app.claude_session_windows = None
+    app.claude_session_time = None
+
+
 def _claude_view(app, now: datetime) -> list[Window]:
     """Le righe di Claude da mostrare, scegliendo la fonte.
 
     - ultimo controllo col sessionKey riuscito: sessionKey, unito al record della barra;
-    - sessionKey mancante o scaduto (AuthError): la barra, con la nota «solo mentre usi Claude Code»;
-    - altri errori (rete, risposta cambiata): gli ultimi dati del sessionKey se sono più recenti del
-      record della barra, altrimenti la barra.
+    - altri errori (rete, risposta cambiata): gli ultimi dati del sessionKey, se non più vecchi di 3
+      intervalli di controllo e senza le finestre già resettate, uniti al record della barra (vince il
+      dato più recente; nella stessa finestra la % più alta), così le righe del solo sessionKey restano;
+    - sessionKey mancante o scaduto (AuthError) o dati troppo vecchi: la barra, con la nota
+      «solo mentre usi Claude Code».
     """
     rec = read_latest(storage.data_dir())
     session = getattr(app, "claude_session_windows", None)
     session_time = getattr(app, "claude_session_time", None)
     if getattr(app, "claude_session_ok", False):
         return merge(session, rec, session_time, now)
+    max_age = timedelta(minutes=SESSION_MAX_AGE_CHECKS * app.settings.interval_min)
     transient = ("claude" in app.errors and "claude" not in getattr(app, "auth_warned", set())
-                 and session is not None and session_time is not None)
+                 and session is not None and session_time is not None and now - session_time <= max_age)
     if transient:
-        rec_time = parse_datetime(rec.get("ts")) if rec else None
-        if rec_time is None or rec_time <= session_time:
-            return merge(session, rec, session_time, now)
+        alive = [w for w in session if w.resets_at is None or w.resets_at > now]
+        if any(not w.is_info for w in alive):
+            return merge(alive, rec, session_time, now)
     return merge(None, rec, None, now)
 
 
@@ -716,9 +728,11 @@ def merge_into_app(app, fresh: list[Window], now: datetime) -> list[Window]:
         return fresh
     session_ok = "claude" in app.windows and "claude" not in app.errors
     app.claude_session_ok = session_ok
-    if session_ok:                  # gli ultimi dati buoni del sessionKey restano anche dopo un errore
+    if session_ok:                  # gli ultimi dati buoni del sessionKey restano dopo un errore di rete
         app.claude_session_windows = [w for w in fresh if w.provider == "claude"]
         app.claude_session_time = now
+    elif "claude" in getattr(app, "auth_warned", set()) or "claude" not in app.errors:
+        forget_session(app)         # sessionKey scaduto o tolto
     merged = _claude_view(app, now)
     if merged:
         app.windows["claude"] = merged

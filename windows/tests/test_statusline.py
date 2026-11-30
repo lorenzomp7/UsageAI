@@ -1,5 +1,6 @@
 """Mod. 9: limiti di Claude dalla barra di stato di Claude Code (deterministici con now e tmp_path)."""
 import json
+from dataclasses import replace
 import os
 import shutil
 import subprocess
@@ -526,42 +527,63 @@ def test_merge_into_app_and_apply_live(tmp_path, monkeypatch):
 
 
 def test_source_after_errors(tmp_path, monkeypatch):
-    """Errore di rete: si tengono gli ultimi dati del sessionKey se più recenti della barra.
-    sessionKey scaduto (AuthError): la barra, anche se più vecchia."""
+    """Errore di rete: ultimi dati del sessionKey uniti alla barra (le righe del solo sessionKey restano),
+    per al massimo 3 intervalli di controllo. sessionKey scaduto (AuthError): la barra, anche se più vecchia."""
     monkeypatch.setenv("APPDATA", str(tmp_path))
     from usageai import storage
     folder = storage.data_dir()
     old_rec = sl.record_from_input(claude_input(five=5), NOW - timedelta(hours=3))
     sl.append_record(folder, old_rec)
-    app = FakeApp()
-    app.auth_warned = set()
-    app.windows["claude"] = session_windows(five=40.0)
-    sl.merge_into_app(app, session_windows(five=40.0), NOW)          # controllo riuscito
+
+    def fresh_app():
+        app = FakeApp()                 # intervallo di controllo 5 minuti: età massima 15 minuti
+        app.auth_warned = set()
+        app.windows["claude"] = session_windows(five=40.0)
+        sl.merge_into_app(app, session_windows(five=40.0), NOW)      # controllo riuscito
+        return app
+
+    def by_key(app):
+        return {w.key: w.utilization for w in app.windows["claude"]}
+
+    app = fresh_app()
     # rete giù: dati del sessionKey (di adesso) più recenti del record di 3 ore fa
     app.errors["claude"] = "Rete non raggiungibile"
     out = sl.merge_into_app(app, [], NOW + timedelta(minutes=5))
     assert not app.claude_session_ok
-    assert {w.key: w.utilization for w in app.windows["claude"]}["claude:five_hour"] == 40.0
-    assert not any(w.key == "claude:statusline" for w in app.windows["claude"])
+    assert by_key(app)["claude:five_hour"] == 40.0 and "claude:seven_day_fable" in by_key(app)
+    assert "claude:statusline" not in by_key(app)
     assert [w.utilization for w in out if w.key == "claude:five_hour"] == [40.0]
-    # arriva un record della barra più recente: vince la barra
+    # arriva un record della barra più recente: vince per 5 ore e settimana, le altre righe restano
     sl.append_record(folder, sl.record_from_input(claude_input(five=55), NOW + timedelta(minutes=8)))
     sl.merge_into_app(app, [], NOW + timedelta(minutes=10))
-    assert {w.key: w.utilization for w in app.windows["claude"]}["claude:five_hour"] == 55
-    assert any(w.key == "claude:statusline" for w in app.windows["claude"])
-    # sessionKey scaduto: la barra anche se più vecchia dei dati del sessionKey
-    app2 = FakeApp()
-    app2.auth_warned = set()
-    folder2 = tmp_path / "b"
-    monkeypatch.setenv("APPDATA", str(folder2))
+    assert by_key(app)["claude:five_hour"] == 55
+    assert "claude:seven_day_fable" in by_key(app) and "claude:resets" in by_key(app)
+    # dati del sessionKey troppo vecchi (oltre 3 intervalli): solo la barra, con la nota
+    sl.merge_into_app(app, [], NOW + timedelta(minutes=20))
+    assert by_key(app)["claude:five_hour"] == 55 and "claude:statusline" in by_key(app)
+    assert "claude:seven_day_fable" not in by_key(app)
+
+    # finestre del sessionKey già resettate: si scartano
+    monkeypatch.setenv("APPDATA", str(tmp_path / "c"))
+    app3 = FakeApp()
+    app3.auth_warned = set()
+    soon = [replace(w, resets_at=NOW + timedelta(minutes=8)) if w.key == "claude:five_hour" else w
+            for w in session_windows(five=40.0)]
+    app3.windows["claude"] = soon
+    sl.merge_into_app(app3, soon, NOW)
+    app3.errors["claude"] = "Rete non raggiungibile"
+    sl.merge_into_app(app3, [], NOW + timedelta(minutes=10))
+    assert "claude:five_hour" not in by_key(app3) and by_key(app3)["claude:seven_day"] == 20.0
+
+    # sessionKey scaduto: la barra anche se più vecchia, e i dati del sessionKey si dimenticano
+    monkeypatch.setenv("APPDATA", str(tmp_path / "b"))
     sl.append_record(storage.data_dir(), old_rec)
-    app2.windows["claude"] = session_windows(five=40.0)
-    sl.merge_into_app(app2, session_windows(five=40.0), NOW)
+    app2 = fresh_app()
     app2.errors["claude"] = "scaduta"
     app2.auth_warned = {"claude"}
     sl.merge_into_app(app2, [], NOW + timedelta(minutes=5))
-    assert {w.key: w.utilization for w in app2.windows["claude"]}["claude:five_hour"] == 5
-    assert any(w.key == "claude:statusline" for w in app2.windows["claude"])
+    assert by_key(app2)["claude:five_hour"] == 5 and "claude:statusline" in by_key(app2)
+    assert app2.claude_session_windows is None and app2.claude_session_time is None
 
 
 def test_watch_reacts_to_new_records(tmp_path, monkeypatch):

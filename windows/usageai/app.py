@@ -245,6 +245,8 @@ class UsageApp:
                     storage.set_credential(pid, value)   # None = rimuovi
                     self.caches.pop(pid, None)
                     self.auth_warned.discard(pid)
+                    if pid == "claude":
+                        statusline.forget_session(self)   # mod. 9: i dati del sessionKey vecchio non valgono più
                 try:
                     storage.set_autostart(autostart)
                 except OSError:

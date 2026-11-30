@@ -8,8 +8,9 @@ on:
     paths: ["windows/**", "fixtures/**", "tools/**"]
   workflow_dispatch:
 
+# Sola lettura: solo il job che pubblica può scrivere nella release.
 permissions:
-  contents: write
+  contents: read
 
 # Un solo build per volta. Fuori da main un push nuovo annulla quello vecchio ancora in corso; su main
 # invece il build in corso finisce sempre (il nuovo aspetta), così la pubblicazione non si ferma a metà.
@@ -184,9 +185,26 @@ jobs:
             windows/dist/UsageAI.exe
             windows/update-windows.json
 
-      - name: Pubblica nella release «ultima-build»
-        if: github.ref == 'refs/heads/main'
+  # Pubblica nella release: solo su main, unico job con il permesso di scrittura.
+  pubblica:
+    needs: build
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        working-directory: windows
         shell: bash
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: UsageAI-windows
+          path: windows
+
+      - name: Pubblica nella release «ultima-build»
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -198,7 +216,7 @@ jobs:
           gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
           if grep -qx 'update-windows.json' asset.txt; then
             gh release download ultima-build --pattern update-windows.json --output pubblicato.json
-            python - <<'EOF'
+            python3 - <<'EOF'
           import json, sys
           old = json.load(open("pubblicato.json", encoding="utf-8")).get("build", 0)
           new = json.load(open("update-windows.json", encoding="utf-8"))["build"]
@@ -216,7 +234,7 @@ jobs:
           gh release upload ultima-build dist/UsageAI.exe --clobber     # link fisso per lo scaricamento a mano
           # Tiene l'exe appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
           gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
-          python - <<'EOF' | tr -d '\r' > vecchi.txt
+          python3 - <<'EOF' | tr -d '\r' > vecchi.txt
           import os, re
           cur = int(os.environ["GITHUB_RUN_NUMBER"])
           nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.exe", n.strip())))
@@ -225,6 +243,6 @@ jobs:
               print(f"UsageAI-{n}.exe")
           EOF
           while read -r a; do
-            a=${a%$'\r'}     # Python su Windows scrive CRLF
+            a=${a%$'\r'}
             if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
           done < vecchi.txt

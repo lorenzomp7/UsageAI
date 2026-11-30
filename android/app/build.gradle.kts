@@ -5,7 +5,7 @@ plugins {
 
 android {
     namespace = "io.github.lorenzomp7.usageai"
-    compileSdk = 35
+    compileSdk = 36
 
     defaultConfig {
         applicationId = "io.github.lorenzomp7.usageai"

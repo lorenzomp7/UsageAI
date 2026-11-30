@@ -224,6 +224,7 @@ class MainActivity : Activity() {
                 "Gli indirizzi usati per leggere il consumo non sono documentati dai produttori e potrebbero cambiare.",
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
+        col.addView(button("Barra di stato, notifica fissa e Tasker…") { startActivity(Intent(this, BarraStatoActivity::class.java)) })   // mod. 25, 28, 39
 
         col.addView(section("Aggiornamenti"))   // mod. 35
         updateText = text("", 13f, dim = 0.7f)
@@ -416,6 +417,8 @@ class MainActivity : Activity() {
             SaldiPrefs.setExpiryAlertOn(this, expiryBox.isChecked)   // mod. 52
             UsageWorker.applySetting(this)
             ResetAlarm.update(this)
+            // mod. 25 e 39: notifiche spente → notifica fissa e icone spariscono subito (riaccese: tornano subito)
+            io.github.lorenzomp7.usageai.LiveSurfaces.afterCheck(this, store.lastWindows, java.time.Instant.now())
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
             loadSettingsIntoFields()
             // mod. 3: la schermata applica subito i giorni di uso; per il widget li riscrive un controllo nuovo

@@ -47,6 +47,11 @@ object DiagLog {
         runCatching { add(context, diagNetLine(Instant.now(), url, message)) }
     }
 
+    /** Errore interno dell'app (es. una superficie di LiveSurfaces): [line] è già senza dati personali. */
+    fun internal(context: Context, line: String) {
+        runCatching { add(context, line) }
+    }
+
     @Synchronized
     fun text(context: Context): String = read(context).joinToString("\n")
 

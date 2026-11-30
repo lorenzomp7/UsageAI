@@ -81,6 +81,7 @@ object UsageChecker {
         ResetAlarm.update(context, now)   // mod. 57
         AlertDelivery.deliver(context, alerts + SaldiAvvisi.check(context, store.lastWindows, now), store.lastWindows, now)   // mod. 5, 26, 38; mod. 52
         UsageWidget.updateAll(context)
+        LiveSurfaces.afterCheck(context, store.lastWindows, now)   // mod. 25, 28, 39
     }
 }
 

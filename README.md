@@ -30,6 +30,7 @@ Ci sono due app che fanno la stessa cosa:
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |
 | Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
+| Barra di stato e automazioni | Notifica fissa con barra (Live Update su Android 16), % accanto all'orologio per 1-3 servizi, Tasker e Automate | – |
 
 ## Avvisi
 
@@ -39,6 +40,9 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 |---|---|---|
 | Notifiche attive | acceso | Tutte le notifiche (i dati continuano ad aggiornarsi). Su Windows anche dal menu dell'icona |
 | Controllo automatico (solo Android) | acceso | Il controllo ogni 15 minuti in background; resta «Aggiorna ora» |
+| Notifica fissa (solo Android) | spento | La notifica in corso con la barra quando una sessione supera la soglia (80% di default) |
+| Percentuali nella barra di stato (solo Android) | spento | Le piccole icone con la % accanto all'orologio, per 1-3 servizi |
+| Tasker e Automate (solo Android) | spento | I valori mandati a Tasker e Automate a ogni controllo e la condizione «servizio oltre X%» |
 | Soglie sessioni brevi | acceso | Gli avvisi sulle sessioni da 5 ore |
 | Soglie periodi lunghi | acceso | Gli avvisi su settimana e mese |
 | Ritmo | acceso | L'avviso «stai andando troppo veloce» |
@@ -100,6 +104,53 @@ dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salva
 
   Nel 4×1 i disegni stanno in fila; se lo allarghi in altezza (4×2) quattro servizi vanno su due righe. Accanto o sotto ogni disegno ci sono il servizio e quando arriva il reset («tra 3h20», «ven 09:00»). Un tocco sul widget o sul pulsante in alto a destra aggiorna, con una vibrazione breve che segue le impostazioni di vibrazione delle notifiche e «Non disturbare» (se lì è spenta, niente vibrazione: l'aggiornamento parte lo stesso). «⚠» davanti al nome indica un servizio il cui ultimo controllo non è andato a buon fine. Il testo non scende sotto circa 10 sp: se il widget è stretto sparisce prima la riga del reset, poi il nome si accorcia e, al limite, si vedono meno servizi. Ogni widget ha aspetto e servizi propri, quindi puoi metterne più di uno; per cambiarlo: pressione lunga → Modifica.
 - **Widget «UsageAI · elenco» (4×3, ridimensionabile)**: tutte le finestre di tutti i servizi, dalla più critica, con %, barra, motivo («esaurita») e reset; l'elenco scorre, quindi con molti servizi non si perde nulla. In alto l'ora dell'ultimo controllo (e quanti servizi sono in errore) e il pulsante aggiorna; prima del primo controllo un tocco sull'elenco vuoto apre l'app. Un tocco su una riga apre la pagina di consumo di quel servizio. Se lo riduci sotto i 115 dp di altezza (una riga di icone, o poco più) mostra solo la finestra più critica, sempre con il pulsante aggiorna.
+
+## Barra di stato, notifica fissa e Tasker (solo Android)
+
+Si attivano dalla schermata principale con «Barra di stato, notifica fissa e Tasker…»; sono tutte spente di default e
+si salvano con «Salva».
+
+- **Notifica fissa**: quando una sessione breve (es. le 5 ore) arriva alla soglia (80% di default) compare una notifica
+  in corso con la barra, per esempio «Claude 5 h 82% · reset tra 1 h 05». Si aggiorna a ogni controllo senza suonare
+  e sparisce da sola sotto la soglia o al reset, anche senza un controllo. Se più sessioni sono sopra la soglia,
+  mostra la più critica. Da Android 14 si può scorrere via: ricompare al controllo dopo.
+- **Android 16**: la stessa notifica chiede di essere «promossa» (aggiornamento in tempo reale): compare in cima e
+  sulla schermata di blocco, con la % nel chip della barra di stato. Il permesso (`POST_PROMOTED_NOTIFICATIONS`) non
+  va chiesto, ma l'utente può togliere la promozione dalle impostazioni: in quel caso nella schermata compare il
+  pulsante «Consenti gli aggiornamenti in tempo reale». Senza promozione, e prima di Android 16, resta la notifica
+  normale con la barra.
+- **Percentuali nella barra di stato**: per 1-3 servizi scelti, una notifica silenziosa per servizio con una piccola
+  icona disegnata al volo con la % della sua finestra più critica (es. «72»; da 100 in su «100», «120»), aggiornata
+  a ogni controllo. Ogni icona sparisce da sola al reset della finestra mostrata o, se nessun controllo la aggiorna
+  entro 30 minuti (due intervalli), perché i dati sono vecchi; ricompare al controllo dopo. Con gli stessi dati non
+  viene ridisegnata. Il canale «Percentuali nella barra di stato» è a importanza bassa e non minima: con la minima
+  Android non mostra l'icona nella barra di stato. L'ordine delle icone lo decide Android e, se manca spazio, ne
+  mostra meno. Spegnendo le notifiche dalla schermata principale («Salva») notifica fissa e icone spariscono subito.
+- **Tasker e Automate**: a ogni controllo, per ogni finestra con percentuale, un broadcast con azione
+  `io.github.lorenzomp7.usageai.UPDATE` mandato **solo** ai pacchetti di Tasker (`net.dinglisch.android.taskerm` e
+  `net.dinglisch.android.tasker`) e Automate (`com.llamalab.automate`), mai alle altre app e mai con credenziali. Extra, tutti come testo:
+
+  | Extra | Esempio |
+  |---|---|
+  | `service` | `claude` |
+  | `service_name` | `Claude` |
+  | `window` | `claude:five_hour` |
+  | `window_label` | `Sessione 5 ore` |
+  | `percent` | `82` (intero, per difetto sotto 100) |
+  | `resets_at` | `2026-11-30T15:00:00Z` (ISO 8601 in UTC, vuoto se manca) |
+  | `resets_in_min` | `65` (minuti per eccesso, 0 se il reset è passato, vuoto se manca) |
+
+  In Tasker: profilo → Evento → Sistema → Intent ricevuto, azione `io.github.lorenzomp7.usageai.UPDATE`; nel task i
+  valori sono `%service`, `%percent`, `%resets_in_min`… In Automate: blocco «Broadcast receive» con la stessa azione.
+- **Condizione per Tasker**: fra i plugin di stato di Tasker c'è «UsageAI · servizio oltre X%». Si sceglie il servizio,
+  la finestra (o «la più critica del servizio») e la soglia. Esempio «Claude 5 ore oltre 80%»: profilo → Stato →
+  Plugin → UsageAI · servizio oltre X% → Claude, Sessione 5 ore, 80 → task che spegne l'automazione. La condizione è
+  vera quando la finestra è alla soglia o oltre, falsa sotto la soglia o dopo il reset, sconosciuta se mancano i dati
+  o se l'integrazione è spenta. A ogni controllo UsageAI chiede a Tasker di rivalutarla subito. Chiunque può chiedere
+  la condizione a UsageAI, ma la risposta dice solo «sopra o sotto la soglia» e solo con l'integrazione accesa; arriva
+  solo con un broadcast ordinato (come lo manda Tasker). La stessa condizione si valuta al massimo una volta al
+  secondo (le richieste ripetute ricevono la stessa risposta) e ogni servizio al massimo 8 volte al secondo: oltre,
+  la risposta è «sconosciuta».
 
 ## Scaricare le app
 

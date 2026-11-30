@@ -11,6 +11,14 @@
     <!-- mod. 62: vibrazione breve al tocco sul pulsante aggiorna del widget «più servizi» -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- mod. 25: notifica fissa «promossa» in cima e sulla schermata di blocco (Live Update, Android 16) -->
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <!-- mod. 28: da Android 11 un broadcast arriva solo alle app visibili: Tasker e Automate, nessun'altra -->
+    <queries>
+        <package android:name="net.dinglisch.android.taskerm" />
+        <package android:name="net.dinglisch.android.tasker" />
+        <package android:name="com.llamalab.automate" />
+    </queries>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
@@ -160,5 +168,31 @@
         <receiver
             android:name=".NotificationActionReceiver"
             android:exported="false" />
+
+        <!-- mod. 25, 28 e 39: barra di stato, notifica fissa e Tasker -->
+        <activity
+            android:name=".BarraStatoActivity"
+            android:exported="false"
+            android:label="@string/barra_title" />
+
+        <!-- mod. 28: condizione-plugin di Tasker (Locale API): schermata di modifica e risposta «oltre X%» -->
+        <activity
+            android:name=".TaskerConditionActivity"
+            android:configChanges="orientation|screenSize|keyboardHidden"
+            android:exported="true"
+            android:icon="@mipmap/ic_launcher"
+            android:label="@string/tasker_condition_name">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.EDIT_CONDITION" />
+            </intent-filter>
+        </activity>
+
+        <receiver
+            android:name=".TaskerQueryReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.twofortyfouram.locale.intent.action.QUERY_CONDITION" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

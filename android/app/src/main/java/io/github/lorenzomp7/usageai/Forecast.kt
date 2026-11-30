@@ -11,16 +11,22 @@ import kotlin.math.roundToLong
  *
  * Proiezione lineare dall'inizio della finestra: ritmo = % usata / tempo passato, quindi
  * % al reset = utilizzo × durata / tempo passato. «Finisci prima del reset» solo se supera il 100%.
+ * Con lo storico (mod. 54) si usa prima il ritmo recente (ultime 24 h, sessioni ultimi 30 min), poi quello medio.
+ * Con meno di 7 giorni di uso (mod. 3) i tempi dei periodi lunghi contano solo i giorni di uso.
  * Stessa logica di windows/usageai/forecast.py (calcoli in millisecondi, nello stesso ordine).
  */
 
 enum class ForecastSource { OWN, SERVICE }
+
+/** Su quale ritmo si basa la previsione propria (mod. 54). */
+enum class ForecastBasis { AVERAGE, RECENT }
 
 data class Forecast(
     val atReset: Double?,          // % prevista al reset; null se il servizio dà solo l'ora di esaurimento
     val runsOutAt: Instant?,       // non null = finisce prima del reset (esaurita: = now)
     val exhausted: Boolean = false,
     val source: ForecastSource = ForecastSource.OWN,
+    val basis: ForecastBasis = ForecastBasis.AVERAGE,
 )
 
 /** Sotto questa percentuale l'avviso «finisci prima del reset» non scatta. */
@@ -43,7 +49,7 @@ private val FORECAST_DAYS = listOf("lun", "mar", "mer", "gio", "ven", "sab", "do
 fun roundPct(v: Double): Int = floor(v + 0.5).toInt()
 
 /** Vero se il numero, letto in italiano, comincia per vocale: uno, otto, undici, ottanta…, ottocento… */
-private fun readsWithVowel(n: Int): Boolean = when {
+internal fun readsWithVowel(n: Int): Boolean = when {
     n >= 1000 -> n / 1000 != 1 && readsWithVowel(n / 1000)   // mille: consonante; ottomila: vocale
     n >= 100 -> n / 100 == 8                                  // cento, duecento…: consonante; ottocento: vocale
     else -> n == 1 || n == 8 || n == 11 || n in 80..89
@@ -65,7 +71,7 @@ fun pctAl(n: Int): String = when {
 
 // ---------- calcolo ----------
 
-fun forecast(w: UsageWindow, now: Instant): Forecast? {
+fun forecast(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Forecast? {
     if (w.isInfo) return null
     val reset: Instant = w.resetsAt ?: return null
     if (!reset.isAfter(now)) return null
@@ -89,16 +95,42 @@ fun forecast(w: UsageWindow, now: Instant): Forecast? {
         return Forecast(atReset = p, runsOutAt = runsOut, source = ForecastSource.SERVICE)
     }
 
-    val len: Duration = w.length ?: return null
-    val lengthMs: Double = len.toMillis().toDouble()
-    if (lengthMs <= 0.0) return null
-    val elapsedMs: Double = lengthMs - remainingMs
-    val minimum: Double = if (w.isLong) lengthMs / 10.0 else FORECAST_MIN_SHORT_MS
-    if (elapsedMs < minimum) return null
+    // Giorni di uso (mod. 3): solo per i periodi lunghi; con 7 i tempi sono quelli veri.
+    val wd: Int = if (w.isLong && w.workDays < 7) w.workDays else 7
+    val len: Duration? = w.length
+    var lengthMs = 0.0
+    var elapsedMs = 0.0
+    if (len != null) {
+        if (wd < 7) {
+            val start: Instant = reset.minus(len)
+            lengthMs = workMillis(start, reset, wd, zone).toDouble()
+            elapsedMs = workMillis(start, now, wd, zone).toDouble()
+        } else {
+            lengthMs = len.toMillis().toDouble()
+            elapsedMs = lengthMs - remainingMs
+        }
+        if (lengthMs <= 0.0) return null
+        val minimum: Double = if (w.isLong) lengthMs / 10.0 else FORECAST_MIN_SHORT_MS
+        if (elapsedMs < minimum) return null
+    }
+
+    // Ritmo recente (mod. 54): punti all'ora (di uso) delle ultime 24 h o degli ultimi 30 min.
+    val rate: Double? = w.recentPerHour?.takeIf { it.isFinite() && it >= 0.0 }
+    if (rate != null) {
+        val leftMs: Double = if (wd < 7) workMillis(now, reset, wd, zone).toDouble() else remainingMs
+        val atReset: Double = util + rate * leftMs / 3_600_000.0
+        val runsOut: Instant? = if (atReset > 100.0 && rate > 0.0) {
+            val ms: Double = (100.0 - util) / rate * 3_600_000.0
+            if (ms.isFinite()) plusWorkMillis(now, ms.roundToLong(), wd, zone) else null
+        } else null
+        return Forecast(atReset = atReset, runsOutAt = runsOut, basis = ForecastBasis.RECENT)
+    }
+
+    if (len == null) return null
     val atReset: Double = util * lengthMs / elapsedMs
     val runsOut: Instant? = if (atReset > 100.0 && util > 0.0) {
         val ms: Double = (100.0 - util) * elapsedMs / util
-        if (ms.isFinite()) now.plusMillis(ms.roundToLong()) else null
+        if (ms.isFinite()) plusWorkMillis(now, ms.roundToLong(), wd, zone) else null
     } else null
     return Forecast(atReset = atReset, runsOutAt = runsOut)
 }
@@ -139,13 +171,19 @@ private fun sentence(w: UsageWindow, f: Forecast, now: Instant, zone: ZoneId): S
     val reset: Instant = w.resetsAt ?: return null
     val runsOut: Instant? = f.runsOutAt
     val atReset: Double? = f.atReset
+    // Su cosa si basa (mod. 54): il ritmo recente lo dice, quello medio resta «attuale».
+    val basis: String = when {
+        f.basis != ForecastBasis.RECENT -> "Al ritmo attuale"
+        w.isLong -> "Al ritmo delle ultime 24 h"
+        else -> "Al ritmo degli ultimi 30 min"
+    }
     val s: String = when {
         f.exhausted -> "Esaurita: torna disponibile al reset di ${dayTime(reset, now, zone)}"
-        runsOut != null -> "Al ritmo attuale finisci ${dayName(runsOut, now, zone)} verso le ${hhmm(runsOut, zone)}, " +
+        runsOut != null -> "$basis finisci ${dayName(runsOut, now, zone)} verso le ${hhmm(runsOut, zone)}, " +
             "prima del reset di ${dayTime(reset, now, zone)}"
         atReset != null -> {
             val n: Int = roundPct(atReset)
-            "Al ritmo attuale arrivi al reset di ${dayTime(reset, now, zone)} con circa ${pctArticolo(n)}: " +
+            "$basis arrivi al reset di ${dayTime(reset, now, zone)} con circa ${pctArticolo(n)}: " +
                 (if (n > FORECAST_TIGHT_PCT) "al limite" else "nessun problema")
         }
         else -> {
@@ -162,7 +200,7 @@ private fun sentence(w: UsageWindow, f: Forecast, now: Instant, zone: ZoneId): S
 
 /** Frase intera per l'app. */
 fun forecastText(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? {
-    val f: Forecast? = forecast(w, now)
+    val f: Forecast? = forecast(w, now, zone)
     val vendorText: String? = w.vendorText
     if ((f == null || f.source == ForecastSource.OWN) && vendorText != null) {
         return "Previsione di ${PROVIDER_NAMES[w.provider] ?: w.provider}: $vendorText"
@@ -173,7 +211,7 @@ fun forecastText(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefau
 
 /** Versione breve (sottotitolo del widget). */
 fun forecastShort(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String? {
-    val f: Forecast = forecast(w, now) ?: return null
+    val f: Forecast = forecast(w, now, zone) ?: return null
     val runsOut: Instant? = f.runsOutAt
     val atReset: Double? = f.atReset
     return when {
@@ -190,7 +228,7 @@ fun forecastShort(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefa
  * «oggi…», poi la previsione, poi il reset; per le sessioni il reset.
  */
 fun widgetSubtitle(w: UsageWindow, ws: WindowState?, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String {
-    val f: Forecast? = forecast(w, now)
+    val f: Forecast? = forecast(w, now, zone)
     if (w.utilization >= 100.0 || f?.runsOutAt != null) {
         return forecastShort(w, now, zone) ?: if (w.utilization >= 100.0) "Esaurita" else formatReset(w.resetsAt, now, zone)
     }
@@ -211,15 +249,18 @@ fun forecastAlert(
     zone: ZoneId = ZoneId.systemDefault(),
     margin: Int = AlertSettings().paceMargin,
 ): Alert? {
-    val f: Forecast = forecast(w, now) ?: return null
+    val f: Forecast = forecast(w, now, zone) ?: return null
     if (f.exhausted || f.runsOutAt == null || w.utilization < FORECAST_ALERT_MIN_UTILIZATION) return null
     val projected: Double = projectedAtReset(w, f, now) ?: return null
     if (projected <= 100.0 + margin) return null
     val text: String = sentence(w, f, now, zone) ?: return null
     val body: String = if (text.endsWith(".")) text else "$text."
+    // Mod. 38: se finisci entro un'ora l'avviso passa anche nelle ore di silenzio.
+    val runsOut: Instant = f.runsOutAt
     return Alert(
         key = w.key + ":forecast",
         title = "${w.fullLabel}: finisci prima del reset",
         text = "$body Ora sei ${pctAl(roundPct(w.utilization))}.",
+        critical = Duration.between(now, runsOut).toMillis() < 3_600_000L,
     )
 }

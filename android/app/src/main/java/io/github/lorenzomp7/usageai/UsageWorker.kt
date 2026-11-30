@@ -56,7 +56,9 @@ object UsageChecker {
         val (alerts, newState) = evaluate(fresh, store.settings, store.state, now)
         store.state = newState
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
-        store.lastWindows = (fresh + kept).filter { it.provider in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } }
+        // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente
+        store.lastWindows = enrichWindows((fresh + kept).filter { it.provider in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } },
+            newState, store.settings.workDays, now)
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()

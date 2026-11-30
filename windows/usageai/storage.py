@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 from dataclasses import asdict
@@ -60,6 +61,9 @@ def load_settings() -> Settings:
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})
+    wd = raw.get("work_days")   # mod. 3
+    if isinstance(wd, int) and not isinstance(wd, bool) and 4 <= wd <= 7:
+        s.work_days = wd
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:
@@ -69,6 +73,19 @@ def load_settings() -> Settings:
 
 def save_settings(s: Settings) -> None:
     _write_json(data_dir() / "config.json", asdict(s))
+
+
+def _samples(v) -> list:
+    """Campioni salvati (mod. 54): solo coppie [intero, numero finito], al massimo gli ultimi 400."""
+    if not isinstance(v, list):
+        return []
+    out = []
+    for x in v:
+        if (isinstance(x, list) and len(x) == 2
+                and isinstance(x[0], int) and not isinstance(x[0], bool)
+                and isinstance(x[1], (int, float)) and not isinstance(x[1], bool) and math.isfinite(x[1])):
+            out.append([x[0], float(x[1])])
+    return out[-400:]
 
 
 def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
@@ -95,6 +112,7 @@ def load_state() -> tuple[dict[str, WindowState], dict[str, dict]]:
             last_util=opt_float(v.get("last_util")),
             forecast_notified=forecast_notified,
             pace_early=v.get("pace_early") is True,
+            samples=_samples(v.get("samples")),   # mod. 54
             reset_alerted=v.get("reset_alerted") if isinstance(v.get("reset_alerted"), str) else None,
         )
     caches = raw.get("caches") if isinstance(raw.get("caches"), dict) else {}

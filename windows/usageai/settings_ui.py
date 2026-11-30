@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 
 from .core import Settings, parse_thresholds
+from .workdays import WORK_DAY_OPTIONS
 
 
 def open_settings(settings: Settings, providers, configured: dict, auto: dict, autostart: bool,
@@ -70,6 +71,16 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     margin = entry("…oltre quanti punti di anticipo (vale anche per la Previsione)", str(settings.pace_margin))
     forecast_var = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (periodi lunghi)",
                          settings.forecast_enabled)
+    # mod. 3: giorni di uso a settimana
+    ttk.Label(alerts, text="Giorni di uso a settimana").grid(row=r, column=0, sticky="w", pady=(8, 0))
+    wd_labels = [label for _, label in WORK_DAY_OPTIONS]
+    wd_values = [n for n, _ in WORK_DAY_OPTIONS]
+    work_days_var = tk.StringVar(value=wd_labels[wd_values.index(settings.work_days)]
+                                 if settings.work_days in wd_values else wd_labels[0])
+    ttk.Combobox(alerts, textvariable=work_days_var, values=wd_labels, state="readonly", width=18).grid(
+        row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
+    r += 1
+    note("Ritmo, previsione e quota giornaliera dei periodi lunghi contano solo questi giorni.")
     daily_var = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
@@ -132,6 +143,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 pace_enabled=pace_var.get(),
                 pace_margin=int(margin.get()),
                 forecast_enabled=forecast_var.get(),
+                work_days=wd_values[wd_labels.index(work_days_var.get())] if work_days_var.get() in wd_labels else 7,
                 daily_enabled=daily_var.get(),
                 auth_alerts_enabled=auth_var.get(),
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),

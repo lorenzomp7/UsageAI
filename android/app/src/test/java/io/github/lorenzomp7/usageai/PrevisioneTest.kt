@@ -287,14 +287,15 @@ class PrevisioneTest {
     }
 
     @Test fun earlyPaceDoesNotBlockForecast() {
-        // partenza forte: 25% in 12 ore (previsione non ancora calcolabile) → ritmo; poi a ritmo doppio → previsione
+        // partenza forte: 25% in 12 ore (previsione non ancora calcolabile) → ritmo; poi ancora più veloce → previsione
+        // (con lo storico della mod. 54 conta il ritmo delle ultime 12 ore: +20 punti, quindi 285% al reset)
         val s = AlertSettings(thresholdsLong = emptyList(), dailyEnabled = false)
         val reset = now.plus(Duration.ofDays(6)).plus(Duration.ofHours(12))
         val (a1, st1) = evaluate(listOf(week(25.0, reset)), s, emptyMap(), now, utc)
         assertEquals(listOf("claude:seven_day:pace"), a1.map { it.key })
         assertTrue(st1.getValue("claude:seven_day").paceEarly)
         assertTrue(stateFromJson(stateToJson(st1)).getValue("claude:seven_day").paceEarly)   // salvato e riletto
-        val (a2, st2) = evaluate(listOf(week(30.0, reset)), s, st1, now.plus(Duration.ofHours(12)), utc)   // 210% al reset
+        val (a2, st2) = evaluate(listOf(week(45.0, reset)), s, st1, now.plus(Duration.ofHours(12)), utc)
         assertEquals(listOf("claude:seven_day:forecast"), a2.map { it.key })
         assertTrue(st2.getValue("claude:seven_day").paceNotified)
         assertFalse(st2.getValue("claude:seven_day").paceEarly)

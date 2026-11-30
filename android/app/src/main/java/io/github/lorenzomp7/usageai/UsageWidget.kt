@@ -56,7 +56,9 @@ class UsageWidget : AppWidgetProvider() {
                 views.setViewVisibility(r[0], View.VISIBLE)
                 views.setTextViewText(r[1], (if (w.provider in errors) "⚠ " else "") + w.fullLabel)
                 views.setTextViewText(r[2], "${w.utilization.roundToInt()}%")
-                views.setProgressBar(r[3], 100, w.utilization.roundToInt().coerceIn(0, 100), false)
+                val marker: Double? = paceMarker(w, now)
+                views.setImageViewBitmap(r[3], paceBarBitmap(600, 16, w.utilization, marker))   // mod. 40
+                views.setContentDescription(r[3], "${roundPct(w.utilization)}%" + (marker?.let { ", ritmo costante ${roundPct(it)}%" } ?: ""))
                 views.setTextViewText(r[4], widgetSubtitle(w, state[w.key], now))
             }
             views.setViewVisibility(R.id.w_empty, if (shown.isEmpty()) View.VISIBLE else View.GONE)

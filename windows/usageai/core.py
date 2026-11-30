@@ -8,6 +8,8 @@ import math
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
+from .workdays import work_millis
+
 # Finestre fino a 12 ore sono "brevi" (sessioni), le altre "lunghe" (settimana, mese).
 SHORT_WINDOW_MAX = timedelta(hours=12)
 # Se l'orario di reset si sposta di più di così, è iniziata una finestra nuova.
@@ -44,6 +46,8 @@ class Window:
     vendor_at_reset: float | None = None
     vendor_runs_out_at: datetime | None = None
     vendor_text: str | None = None
+    recent_per_hour: float | None = None   # mod. 54: ritmo recente (punti all'ora), calcolato dall'app
+    work_days: int = 7                     # mod. 3: giorni di uso a settimana (solo periodi lunghi)
 
     @property
     def is_info(self) -> bool:
@@ -68,6 +72,7 @@ class Settings:
     thresholds_long: list[int] = field(default_factory=lambda: [50, 75, 90])
     pace_enabled: bool = True
     pace_margin: int = 10      # punti percentuali oltre il ritmo "giusto"
+    work_days: int = 7   # mod. 3: 7, 6 (lun-sab), 5 (lun-ven), 4 (lun-gio)
     daily_enabled: bool = True  # quota giornaliera: 100% / giorni del periodo
     forecast_enabled: bool = True        # mod. 1: avviso «finisci prima del reset»
     reset_alerts_enabled: bool = False   # mod. 4: avviso di reset avvenuto (spento di default)
@@ -89,6 +94,7 @@ class WindowState:
     last_util: float | None = None
     forecast_notified: bool = False      # mod. 1: avviso di previsione già dato in questa finestra
     pace_early: bool = False             # mod. 1: il ritmo ha avvisato quando la previsione non era calcolabile
+    samples: list = field(default_factory=list)   # mod. 54: [[t_ms, %], ...]
     reset_alerted: str | None = None     # mod. 4: resets_at della finestra il cui reset è già stato avvisato
 
 
@@ -173,25 +179,37 @@ def month_before(end: datetime) -> datetime:
     return end
 
 
-def expected_utilization(window: Window, now: datetime) -> float | None:
-    """Percentuale che avresti consumato andando a ritmo costante fino al reset."""
+def expected_utilization(window: Window, now: datetime, tz=None) -> float | None:
+    """Percentuale che avresti consumato andando a ritmo costante fino al reset.
+
+    Con meno di 7 giorni di uso (periodi lunghi) conta solo il tempo dei giorni di uso: tempo di uso passato /
+    tempo di uso del periodo (mod. 3). tz None = fuso del PC.
+    """
     if window.resets_at is None or not window.length:
         return None
+    if window.is_long and window.work_days < 7:
+        start = window.resets_at - window.length
+        total = work_millis(start, window.resets_at, window.work_days, tz)
+        if total <= 0:
+            return None
+        done = work_millis(start, now, window.work_days, tz)
+        return min(1.0, max(0.0, done / total)) * 100.0
     remaining = window.resets_at - now
     elapsed = 1.0 - remaining / window.length
     return min(1.0, max(0.0, elapsed)) * 100.0
 
 
-def pace_text(window: Window, now: datetime) -> str | None:
-    exp = expected_utilization(window, now)
+def pace_text(window: Window, now: datetime, tz=None) -> str | None:
+    """Riserva o deficit sul ritmo costante (mod. 2): «in deficit di 20% (ideale 50%)»."""
+    exp = expected_utilization(window, now, tz)
     if exp is None:
         return None
     diff = window.utilization - exp
     if diff > 2:
-        return f"in anticipo di {round_pct(diff)} punti sul ritmo (ideale {round_pct(exp)}%)"
+        return f"in deficit di {round_pct(diff)}% (ideale {round_pct(exp)}%)"
     if diff < -2:
-        return f"margine di {round_pct(-diff)} punti sul ritmo (ideale {round_pct(exp)}%)"
-    return f"in linea con il ritmo (ideale {round_pct(exp)}%)"
+        return f"in riserva di {round_pct(-diff)}% (ideale {round_pct(exp)}%)"
+    return f"in linea (ideale {round_pct(exp)}%)"
 
 
 def _same_window(old_iso: str | None, new: datetime | None) -> bool:
@@ -222,10 +240,13 @@ MIN_DAYS_FOR_DAILY_QUOTA = 2
 
 
 def daily_quota(window: Window) -> float | None:
-    """Percentuale utilizzabile al giorno: 100% / giorni del periodo (settimana = 14,29%)."""
+    """Percentuale utilizzabile al giorno: 100% / giorni del periodo (settimana = 14,29%).
+
+    Con meno di 7 giorni di uso (mod. 3) i giorni sono quelli di uso: settimana lun-ven = 20%.
+    """
     if not window.is_long or not window.length:
         return None
-    days = window.length / timedelta(days=1)
+    days = window.length / timedelta(days=1) * window.work_days / 7.0
     return 100.0 / days if days >= MIN_DAYS_FOR_DAILY_QUOTA else None
 
 
@@ -292,6 +313,9 @@ def evaluate(windows: list[Window], settings: Settings,
             ws = WindowState(resets_at=w.resets_at.isoformat() if w.resets_at else None)
         else:
             ws = replace(old, notified=list(old.notified))
+        from .history import add_sample, enrich   # qui dentro: history.py importa da core
+        ws.samples = add_sample(ws.samples, now, w.utilization, w.is_long)   # mod. 54
+        wf = enrich(w, ws, settings.work_days, now, tz)                       # mod. 3 e 54
         _update_day(ws, old, new_window, w, today)
 
         if w.is_long:
@@ -314,7 +338,7 @@ def evaluate(windows: list[Window], settings: Settings,
         pace_already_notified = settings.pace_enabled and ws.pace_notified and not ws.pace_early
         pace_alert = None
         if w.is_long and settings.pace_enabled:
-            exp = expected_utilization(w, now)
+            exp = expected_utilization(wf, now, tz)
             if exp is not None:
                 ahead = w.utilization - exp
                 if (ahead > settings.pace_margin and w.utilization >= PACE_MIN_UTILIZATION
@@ -327,7 +351,7 @@ def evaluate(windows: list[Window], settings: Settings,
                     )
                     ws.pace_notified = True
                     from .forecast import forecast   # qui dentro: forecast.py importa da core
-                    ws.pace_early = forecast(w, now) is None
+                    ws.pace_early = forecast(wf, now, tz) is None
                 elif ahead <= 0:
                     ws.pace_notified = False   # tornato in linea: l'avviso si riarma
                     ws.pace_early = False
@@ -337,7 +361,7 @@ def evaluate(windows: list[Window], settings: Settings,
         fa = None
         if settings.forecast_enabled and w.is_long and not ws.forecast_notified and not pace_already_notified:
             from .forecast import forecast_alert   # qui dentro: forecast.py importa da core
-            fa = forecast_alert(w, now, tz, settings.pace_margin)
+            fa = forecast_alert(wf, now, tz, settings.pace_margin)
             if fa is not None:
                 ws.forecast_notified = True
                 ws.pace_notified = True
@@ -348,15 +372,17 @@ def evaluate(windows: list[Window], settings: Settings,
         if fa is not None:
             alerts.append(fa)
 
-        quota = daily_quota(w)
+        quota = daily_quota(wf)
         used = used_today(w, ws)
         if settings.daily_enabled and quota is not None and used is not None \
                 and used > quota + 0.05 and not ws.day_notified:
+            days = round_pct(w.length / timedelta(days=1) * wf.work_days / 7.0)
+            days_text = f"{days} giorni di uso" if wf.work_days < 7 else f"{days} giorni"
             alerts.append(Alert(
                 key=w.key + ":day",
                 title=f"{w.full_label}: superata la quota di oggi",
                 text=(f"Oggi hai usato {fmt_pct(used)} punti, la quota giornaliera è {fmt_pct(quota)}% "
-                      f"(100% / {round_pct(w.length / timedelta(days=1))} giorni). Ora sei {pct_al(round_pct(w.utilization))}."),
+                      f"(100% / {days_text}). Ora sei {pct_al(round_pct(w.utilization))}."),
             ))
             ws.day_notified = True
 

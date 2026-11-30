@@ -15,7 +15,6 @@ import android.widget.Button
 import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -38,6 +37,7 @@ class MainActivity : Activity() {
     private lateinit var tLongField: EditText
     private lateinit var paceBox: CheckBox
     private lateinit var forecastBox: CheckBox
+    private lateinit var workDaysSpinner: android.widget.Spinner   // mod. 3
     private lateinit var marginField: EditText
     private lateinit var dailyBox: CheckBox
     private lateinit var notifBox: CheckBox
@@ -135,6 +135,13 @@ class MainActivity : Activity() {
         col.addView(indent(text("…oltre quanti punti di anticipo (vale anche per la Previsione)", 14f)))
         marginField = field("10").also { col.addView(indent(it)) }
         forecastBox = check("Previsione: avviso quando al ritmo attuale finisci prima del reset (periodi lunghi)")
+        // mod. 3: giorni di uso a settimana
+        col.addView(text("Giorni di uso a settimana", 14f).apply { setPadding(0, dp(8), 0, 0) })
+        workDaysSpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                WORK_DAY_OPTIONS.map { it.second })
+        }.also { col.addView(it) }
+        col.addView(text("Ritmo, previsione e quota giornaliera dei periodi lunghi contano solo questi giorni.", 12f, dim = 0.6f))
         dailyBox = check("Quota giornaliera: 100% / giorni del periodo (settimana = 14,29% al giorno)")
         authBox = check("Avviso quando l'accesso a un servizio scade")
         col.addView(button("Salva impostazioni") { saveSettings() })
@@ -149,9 +156,10 @@ class MainActivity : Activity() {
 
     private fun render() {
         val now = Instant.now()
-        val windows = store.lastWindows
-        val errors = store.errors
         val state = store.state
+        // mod. 3 e 54: un'impostazione appena cambiata vale subito
+        val windows = enrichWindows(store.lastWindows, state, store.settings.workDays, now)
+        val errors = store.errors
         servicesBox.removeAllViews()
 
         for (s in SERVICES) {
@@ -191,14 +199,15 @@ class MainActivity : Activity() {
                 })
                 head.addView(text("${w.utilization.roundToInt()}%", 20f, bold = true))
                 row.addView(head)
-                row.addView(ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
-                    max = 100
-                    progress = w.utilization.roundToInt().coerceIn(0, 100)
+                // mod. 40: barra con il segno tratteggiato del ritmo costante
+                row.addView(PaceBarView(this).apply {
+                    set(w.utilization, paceMarker(w, now))
+                    setPadding(0, dp(4), 0, dp(4))
                 })
                 row.addView(text(formatReset(w.resetsAt, now), 13f, dim = 0.7f))
-                val ft = forecastText(w, now)
-                if (ft != null) row.addView(text(ft, 13f, dim = 0.7f))
-                else if (w.isLong) paceText(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
+                forecastText(w, now)?.let { row.addView(text(it, 13f, dim = 0.7f)) }
+                // mod. 2: riserva o deficit e budget, sempre per i periodi lunghi
+                if (w.isLong) paceLine(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
                 todayText(w, state[w.key])?.let { row.addView(text("Oggi: ${it.removePrefix("oggi ")}", 13f, dim = 0.7f)) }
                 servicesBox.addView(row)
             }
@@ -246,6 +255,7 @@ class MainActivity : Activity() {
         tLongField.setText(s.thresholdsLong.joinToString(", "))
         paceBox.isChecked = s.paceEnabled
         forecastBox.isChecked = s.forecastEnabled
+        workDaysSpinner.setSelection(WORK_DAY_OPTIONS.indexOfFirst { it.first == s.workDays }.coerceAtLeast(0))
         marginField.setText(s.paceMargin.toString())
         dailyBox.isChecked = s.dailyEnabled
     }
@@ -263,6 +273,7 @@ class MainActivity : Activity() {
                 thresholdsLong = parseThresholds(tLongField.text.toString()),
                 paceEnabled = paceBox.isChecked,
                 forecastEnabled = forecastBox.isChecked,
+                workDays = WORK_DAY_OPTIONS[workDaysSpinner.selectedItemPosition.coerceIn(0, WORK_DAY_OPTIONS.size - 1)].first,
                 paceMargin = margin,
                 dailyEnabled = dailyBox.isChecked,
             )
@@ -272,6 +283,10 @@ class MainActivity : Activity() {
             UsageWorker.applySetting(this)
             Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
             loadSettingsIntoFields()
+            // mod. 3: i giorni di uso valgono subito anche per il widget, senza aspettare il prossimo controllo
+            store.lastWindows = enrichWindows(store.lastWindows, store.state, store.settings.workDays, Instant.now())
+            UsageWidget.updateAll(this)
+            render()
         } catch (e: IllegalArgumentException) {
             Toast.makeText(this, e.message, Toast.LENGTH_LONG).show()
         }

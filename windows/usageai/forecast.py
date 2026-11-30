@@ -2,6 +2,8 @@
 
 Proiezione lineare dall'inizio della finestra: ritmo = % usata / tempo passato, quindi
 % al reset = utilizzo × durata / tempo passato. «Finisci prima del reset» solo se supera il 100%.
+Con lo storico (mod. 54) si usa prima il ritmo recente (ultime 24 h, sessioni ultimi 30 min), poi quello medio.
+Con meno di 7 giorni di uso (mod. 3) i tempi dei periodi lunghi contano solo i giorni di uso.
 Stessa logica di android/.../Forecast.kt (calcoli in millisecondi, nello stesso ordine).
 """
 from __future__ import annotations
@@ -11,8 +13,10 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 
 from .core import PROVIDER_NAMES, Alert, Settings, Window, pct_al, pct_articolo, round_pct  # noqa: F401 (anche per chi importa da qui)
+from .workdays import plus_work_millis, work_millis
 
 OWN, SERVICE = "own", "service"
+AVERAGE, RECENT = "average", "recent"   # mod. 54: su quale ritmo si basa la previsione propria
 # Sotto questa percentuale l'avviso «finisci prima del reset» non scatta.
 FORECAST_ALERT_MIN_UTILIZATION = 20.0
 # Niente previsione all'inizio della finestra: primo 10% per le lunghe, 15 minuti per le sessioni.
@@ -31,9 +35,11 @@ class Forecast:
     runs_out_at: datetime | None    # non None = finisce prima del reset (esaurita: = now)
     exhausted: bool = False
     source: str = OWN               # "own" = calcolo dell'app, "service" = previsione del servizio
+    basis: str = AVERAGE            # mod. 54: "average" = ritmo medio, "recent" = ritmo recente
 
 
-def forecast(w: Window, now: datetime) -> Forecast | None:
+def forecast(w: Window, now: datetime, tz=None) -> Forecast | None:
+    """Previsione della finestra w, o None. tz (None = fuso del PC) serve solo con meno di 7 giorni di uso."""
     if w.is_info or w.resets_at is None or not w.resets_at > now:
         return None
     util = w.utilization
@@ -52,21 +58,43 @@ def forecast(w: Window, now: datetime) -> Forecast | None:
         if p > 100 and p > util and math.isfinite(ms):
             runs = now + timedelta(milliseconds=math.floor(ms + 0.5))   # come roundToLong in Forecast.kt
         return Forecast(p, runs, source=SERVICE)
-    if not w.length:
-        return None
-    length_ms = w.length / _MS
-    if length_ms <= 0:
-        return None
-    elapsed_ms = length_ms - remaining_ms
-    minimum = length_ms / 10.0 if w.is_long else _MIN_SHORT_MS
-    if elapsed_ms < minimum:
+    # Giorni di uso (mod. 3): solo per i periodi lunghi; con 7 i tempi sono quelli veri.
+    wd = w.work_days if w.is_long and w.work_days < 7 else 7
+    length_ms = elapsed_ms = 0.0
+    if w.length is not None:
+        if wd < 7:
+            start = w.resets_at - w.length
+            length_ms = float(work_millis(start, w.resets_at, wd, tz))
+            elapsed_ms = float(work_millis(start, now, wd, tz))
+        else:
+            length_ms = w.length / _MS
+            elapsed_ms = length_ms - remaining_ms
+        if length_ms <= 0:
+            return None
+        minimum = length_ms / 10.0 if w.is_long else _MIN_SHORT_MS
+        if elapsed_ms < minimum:
+            return None
+
+    # Ritmo recente (mod. 54): punti all'ora (di uso) delle ultime 24 h o degli ultimi 30 min.
+    rate = w.recent_per_hour
+    if rate is not None and math.isfinite(rate) and rate >= 0:
+        left_ms = float(work_millis(now, w.resets_at, wd, tz)) if wd < 7 else remaining_ms
+        at_reset = util + rate * left_ms / 3_600_000.0
+        runs = None
+        if at_reset > 100 and rate > 0:
+            ms = (100.0 - util) / rate * 3_600_000.0
+            if math.isfinite(ms):
+                runs = plus_work_millis(now, math.floor(ms + 0.5), wd, tz)   # come roundToLong in Forecast.kt
+        return Forecast(at_reset, runs, basis=RECENT)
+
+    if w.length is None:
         return None
     at_reset = util * length_ms / elapsed_ms
     runs = None
     if at_reset > 100 and util > 0:
         ms = (100.0 - util) * elapsed_ms / util
         if math.isfinite(ms):
-            runs = now + timedelta(milliseconds=math.floor(ms + 0.5))   # come roundToLong in Forecast.kt
+            runs = plus_work_millis(now, math.floor(ms + 0.5), wd, tz)   # come roundToLong in Forecast.kt
     return Forecast(at_reset, runs)
 
 
@@ -107,15 +135,22 @@ def _day_time(t: datetime, now: datetime, tz) -> str:
 def _sentence(w: Window, f: Forecast, now: datetime, tz) -> str:
     """Frase della previsione f (propria o del servizio), senza la frase libera del servizio."""
     reset = _day_time(w.resets_at, now, tz)
+    # Su cosa si basa (mod. 54): il ritmo recente lo dice, quello medio resta «attuale».
+    if f.basis != RECENT:
+        basis = "Al ritmo attuale"
+    elif w.is_long:
+        basis = "Al ritmo delle ultime 24 h"
+    else:
+        basis = "Al ritmo degli ultimi 30 min"
     if f.exhausted:
         s = f"Esaurita: torna disponibile al reset di {reset}"
     elif f.runs_out_at is not None:
-        s = (f"Al ritmo attuale finisci {_day(f.runs_out_at, now, tz)} verso le {_hhmm(f.runs_out_at, tz)}, "
+        s = (f"{basis} finisci {_day(f.runs_out_at, now, tz)} verso le {_hhmm(f.runs_out_at, tz)}, "
              f"prima del reset di {reset}")
     elif f.at_reset is not None:
         n = round_pct(f.at_reset)
         tail = "al limite" if n > _TIGHT_PCT else "nessun problema"
-        s = f"Al ritmo attuale arrivi al reset di {reset} con circa {pct_articolo(n)}: {tail}"
+        s = f"{basis} arrivi al reset di {reset} con circa {pct_articolo(n)}: {tail}"
     else:
         # Il servizio dà solo un'ora dopo il reset: niente %, ma se ci arrivi quasi al 100% è «al limite».
         eq = _projected_at_reset(w, f, now)
@@ -128,7 +163,7 @@ def _sentence(w: Window, f: Forecast, now: datetime, tz) -> str:
 
 def forecast_text(w: Window, now: datetime, tz=None) -> str | None:
     """Frase intera per l'app e il menu. tz None = fuso del PC."""
-    f = forecast(w, now)
+    f = forecast(w, now, tz)
     if (f is None or f.source == OWN) and w.vendor_text:
         return f"Previsione di {PROVIDER_NAMES.get(w.provider, w.provider)}: {w.vendor_text}"
     if f is None:
@@ -138,7 +173,7 @@ def forecast_text(w: Window, now: datetime, tz=None) -> str | None:
 
 def forecast_short(w: Window, now: datetime, tz=None) -> str | None:
     """Versione breve (sottotitolo del widget)."""
-    f = forecast(w, now)
+    f = forecast(w, now, tz)
     if f is None:
         return None
     if f.exhausted:
@@ -159,7 +194,7 @@ def forecast_alert(w: Window, now: datetime, tz=None, margin: int | None = None)
     """
     if margin is None:
         margin = Settings().pace_margin
-    f = forecast(w, now)
+    f = forecast(w, now, tz)
     if f is None or f.exhausted or f.runs_out_at is None or w.utilization < FORECAST_ALERT_MIN_UTILIZATION:
         return None
     projected = _projected_at_reset(w, f, now)
@@ -171,4 +206,6 @@ def forecast_alert(w: Window, now: datetime, tz=None, margin: int | None = None)
         key=w.key + ":forecast",
         title=f"{w.full_label}: finisci prima del reset",
         text=f"{body} Ora sei {pct_al(round_pct(w.utilization))}.",
+        # Mod. 38: se finisci entro un'ora l'avviso passa anche nelle ore di silenzio.
+        critical=(f.runs_out_at - now) < timedelta(hours=1),
     )

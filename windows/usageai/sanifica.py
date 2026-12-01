@@ -13,6 +13,9 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("claude", "organizations", re.compile(r"claude\.ai/api/organizations/?(\?|$)")),
     ("codex", "wham-usage", re.compile(r"chatgpt\.com/backend-api/wham/usage")),
     ("codex", "wham-reset-credits", re.compile(r"chatgpt\.com/backend-api/wham/rate-limit-reset-credits")),
+    # mod. 45 parte A: pagina Analytics di Codex (indirizzi dalla descrizione di SessionSense, campi non verificati)
+    ("codex", "analytics-token-breakdown", re.compile(r"chatgpt\.com/backend-api/wham/analytics/daily-token-usage-breakdown")),
+    ("codex", "analytics-usage-counts", re.compile(r"chatgpt\.com/backend-api/wham/analytics/daily-workspace-usage-counts")),
     ("copilot", "copilot-internal-user", re.compile(r"api\.github\.com/copilot_internal/user")),
     ("perplexity", "billing-credits", re.compile(r"perplexity\.ai/rest/billing/credits(\?|$)")),
     ("perplexity", "billing-credits-balance", re.compile(r"perplexity\.ai/rest/billing/credits/balance")),

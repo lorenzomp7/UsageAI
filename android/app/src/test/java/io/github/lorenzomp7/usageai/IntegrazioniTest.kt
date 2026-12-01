@@ -163,7 +163,7 @@ class IntegrazioniTest {
     @Test fun recordedFixturesAreReadable() {
         val root = listOf(File("../../fixtures"), File("../fixtures")).firstOrNull { it.isDirectory } ?: return
         root.walkTopDown().filter { it.isFile && it.parentFile.name == "registrate" && it.name.endsWith(".json") }
-            .filter { !it.name.endsWith(".grpc.json") && "reset-credits" !in it.name }
+            .filter { !it.name.endsWith(".grpc.json") && "reset-credits" !in it.name && "-analytics-" !in it.name }   // mod. 45
             .forEach { f ->
                 val text = f.readText()
                 val ws = when (f.parentFile.parentFile.name) {

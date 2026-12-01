@@ -568,3 +568,18 @@ def test_forecast_range_in_menu(tmp_path, monkeypatch):
     assert KEY in a.intervalli
     monkeypatch.setattr(app_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: now)}))
     assert any(line.startswith("      Intervallo probabile al reset: tra ") for line in a.menu_lines())
+
+
+# ---------- mod. 45 parte A: Codex Analytics ----------
+
+from usageai import sanifica  # noqa: E402
+
+
+def test_sanitizer_knows_codex_analytics():
+    base = "https://chatgpt.com/backend-api/wham/analytics/"
+    assert sanifica.servizio_di(base + "daily-token-usage-breakdown?start=2026-11-01") == \
+        ("codex", "analytics-token-breakdown")
+    assert sanifica.servizio_di(base + "daily-workspace-usage-counts") == ("codex", "analytics-usage-counts")
+    assert sanifica.servizio_di("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits") == \
+        ("codex", "wham-reset-credits")
+    assert sanifica.servizio_di("https://chatgpt.com/backend-api/wham/usage") == ("codex", "wham-usage")

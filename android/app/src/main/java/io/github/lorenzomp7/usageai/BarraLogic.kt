@@ -240,3 +240,29 @@ fun surfaceErrorLine(at: Instant, surface: String, errorClass: String?, zone: Zo
     val time: String = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss").format(at.atZone(zone))
     return listOf(time, "usageai", "errore interno", "HTTP –", surface, cls).joinToString(" · ")
 }
+
+// ---------- mod. 64: barra a segmenti colorati (Android 16) ----------
+
+private const val LIVE_GREEN = 0xFF43A047.toInt()
+private const val LIVE_ORANGE = 0xFFE68C14.toInt()
+private const val LIVE_RED = 0xFFE53935.toInt()
+
+/**
+ * Segmenti della barra della notifica fissa, come (lunghezza, colore) che sommano sempre 100: verde fino a
+ * min(soglia, 90), arancione dalla soglia a 90 solo se la soglia è sotto 90, rosso da 90 a 100. I segmenti
+ * vuoti si tolgono. La soglia si limita a 1..100 (come BarraPrefs.livePct).
+ * Esempi: 80 → verde 80, arancione 10, rosso 10; 95 → verde 90, rosso 10; 1 → verde 1, arancione 89, rosso 10.
+ */
+fun liveSegments(threshold: Int): List<Pair<Int, Int>> {
+    val t: Int = threshold.coerceIn(1, 100)
+    val green: Int = minOf(t, 90)
+    val orange: Int = 90 - green
+    return listOf(Pair(green, LIVE_GREEN), Pair(orange, LIVE_ORANGE), Pair(10, LIVE_RED)).filter { it.first > 0 }
+}
+
+/**
+ * Firma della notifica fissa: titolo, testo e avanzamento. Se non cambia (e la notifica è ancora attiva) la
+ * notifica non si ripubblica.
+ */
+fun liveSignature(w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): String =
+    "${liveTitle(w, now)}\u0000${liveText(w, now, zone)}\u0000${liveProgress(w.utilization)}"

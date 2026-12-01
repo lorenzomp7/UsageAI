@@ -38,4 +38,37 @@ class ContiSuperficiTest {
         // Senza doppioni: due finestre di Claude in cima danno un solo Claude.
         assertEquals(listOf("claude", "codex"), shortcutProviders(listOf(ws[1], ws[0], ws[2]), now))
     }
+    // ---------- mod. 64: barra a segmenti ----------
+
+    private val green = 0xFF43A047.toInt()
+    private val orange = 0xFFE68C14.toInt()
+    private val red = 0xFFE53935.toInt()
+
+    @Test fun liveSegmentsFollowTheThreshold() {
+        assertEquals(listOf(80 to green, 10 to orange, 10 to red), liveSegments(80))
+        assertEquals(listOf(90 to green, 10 to red), liveSegments(95))
+        assertEquals(listOf(90 to green, 10 to red), liveSegments(90))
+        assertEquals(listOf(90 to green, 10 to red), liveSegments(100))
+        assertEquals(listOf(1 to green, 89 to orange, 10 to red), liveSegments(1))
+        // Fuori da 1..100 si limita come la soglia salvata.
+        assertEquals(liveSegments(1), liveSegments(0))
+        assertEquals(liveSegments(100), liveSegments(250))
+        for (t in -5..120) {
+            val segs = liveSegments(t)
+            assertEquals("soglia $t", 100, segs.sumOf { it.first })
+            assertTrue("soglia $t", segs.all { it.first > 0 })
+        }
+    }
+
+    @Test fun liveSignatureChangesWithPercentAndText() {
+        val reset = now.plus(Duration.ofMinutes(65))
+        val w = UsageWindow("claude", "claude:five_hour", "Sessione 5 ore", 82.0, reset, Duration.ofHours(5))
+        val zone = java.time.ZoneOffset.UTC
+        val base = liveSignature(w, now, zone)
+        assertEquals(base, liveSignature(w.copy(), now, zone))
+        assertFalse(base == liveSignature(w.copy(utilization = 83.0), now, zone))
+        assertFalse(base == liveSignature(w.copy(label = "Sessione"), now, zone))
+        assertFalse(base == liveSignature(w, now.plus(Duration.ofMinutes(10)), zone))
+        assertTrue(base.contains("82%"))
+    }
 }

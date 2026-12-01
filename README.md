@@ -160,6 +160,9 @@ si salvano con «Salva».
   dopo il primo controllo, fino a 3 scorciatoie con il nome dei servizi più critici: aprono la pagina del consumo del
   servizio nel browser. Le etichette non hanno percentuali né credenziali; l'elenco si riscrive solo quando cambiano
   i servizi più critici (Android limita le riscritture fatte in background).
+- **Barra a colori su Android 16**: la barra della notifica fissa è divisa in segmenti, verde fino alla soglia della
+  notifica, arancione dalla soglia a 90% e rosso da 90% a 100%. La notifica si ripubblica solo se cambiano titolo,
+  testo o percentuale (o se è stata tolta). Prima di Android 16 resta la barra normale.
 
 ## Scaricare le app
 

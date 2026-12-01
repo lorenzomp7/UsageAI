@@ -69,6 +69,10 @@ object LiveSurfaces {
      *  NotificationCompat. */
     private const val EXTRA_REQUEST_PROMOTED_ONGOING = "android.requestPromotedOngoing"
 
+    /** Mod. 64: firma dell'ultima notifica fissa pubblicata (liveSignature e soglia), per non ripubblicarla uguale. */
+    @Volatile
+    private var lastLive: String? = null
+
     /** Ultima icona pubblicata per posizione (0..2), per non ripubblicarla uguale. Solo in memoria. */
     private val shownPins = HashMap<Int, PinShown>()
 
@@ -93,6 +97,7 @@ object LiveSurfaces {
     fun clearAll(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.cancel(LIVE_ID)
+        lastLive = null
         for (i in 0 until 3) cancelPin(nm, i)
     }
 
@@ -117,8 +122,15 @@ object LiveSurfaces {
         val w: UsageWindow? = if (BarraPrefs.liveOn(context) && canShow(context)) livePick(windows, BarraPrefs.livePct(context), now) else null
         if (w == null) {
             nm.cancel(LIVE_ID)
+            lastLive = null
             return
         }
+        // Mod. 64: stessi titolo, testo, avanzamento e soglia, e notifica ancora visibile → niente da ripubblicare.
+        val pct: Int = BarraPrefs.livePct(context)
+        val signature = "${liveSignature(w, now)}\u0000$pct"
+        val stillShown: Boolean = runCatching { nm.activeNotifications.any { it.id == LIVE_ID && it.tag == null } }
+            .getOrDefault(false)
+        if (signature == lastLive && stillShown) return
         // IMPORTANCE_LOW: niente suono né vibrazione; non MIN, che esclude la promozione su Android 16.
         nm.createNotificationChannel(
             NotificationChannel(CH_LIVE, "Notifica fissa", NotificationManager.IMPORTANCE_LOW)
@@ -139,10 +151,11 @@ object LiveSurfaces {
         // Sparisce da sola al reset, anche senza un controllo.
         liveTimeoutMs(w, now)?.let { b.setTimeoutAfter(it) }
         if (Build.VERSION.SDK_INT >= 36) {
-            // Android 16: barra di ProgressStyle (un solo segmento da 100) e richiesta di promozione.
+            // Android 16: barra di ProgressStyle a segmenti colorati (mod. 64: verde, arancione dalla soglia,
+            // rosso da 90) e richiesta di promozione.
             b.setStyle(
                 Notification.ProgressStyle()
-                    .setProgressSegments(listOf(Notification.ProgressStyle.Segment(100)))
+                    .setProgressSegments(liveSegments(pct).map { Notification.ProgressStyle.Segment(it.first).setColor(it.second) })
                     .setProgress(p)
             )
             b.setShortCriticalText(pctLabel(w.utilization))
@@ -151,6 +164,7 @@ object LiveSurfaces {
             b.setProgress(100, p, false)
         }
         nm.notify(LIVE_ID, b.build())
+        lastLive = signature
     }
 
     // ---------- mod. 39: percentuali nella barra di stato ----------

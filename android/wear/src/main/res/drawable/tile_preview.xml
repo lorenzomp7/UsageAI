@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anteprima del riquadro «UsageAI» nell'elenco dei riquadri: l'icona dell'app e tre barre (rossa, arancione,
+     bianca) come le tre righe. Il nome «UsageAI» lo mostra l'orologio sotto l'anteprima (etichetta del servizio). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="192dp"
+    android:height="192dp"
+    android:viewportWidth="192"
+    android:viewportHeight="192">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M96,0 A96,96 0 1,1 95.99,0 Z" />
+    <path
+        android:fillColor="#FF2060A0"
+        android:pathData="M96,22 A16,16 0 1,1 95.99,22 Z" />
+    <path
+        android:pathData="M88.93,51.07 A10,10 0 1,1 103.07,51.07"
+        android:strokeWidth="2.5"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeLineCap="round" />
+    <path
+        android:fillColor="#FFE57373"
+        android:pathData="M40,80 L152,80 L152,94 L40,94 Z" />
+    <path
+        android:fillColor="#FFFFB74D"
+        android:pathData="M40,106 L132,106 L132,120 L40,120 Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M40,132 L108,132 L108,146 L40,146 Z" />
+</vector>

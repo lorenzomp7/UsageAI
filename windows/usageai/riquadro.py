@@ -8,6 +8,7 @@ del consumo di quel servizio. Nessuna credenziale: solo nomi, percentuali e rese
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import webbrowser
 from datetime import datetime, timezone
@@ -21,6 +22,7 @@ TITOLO = "UsageAI · riquadro"
 NESSUN_DATO = "UsageAI · nessun dato"
 OGNI_MS = 5000
 _TICK_MS = 250
+ATTESA_S = 2.0   # spegni e riaccendi: quanto aspettare la chiusura del riquadro vecchio
 _GIORNI = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
 _BREVI = {"Sessione 5 ore": "5 h", "Settimana": "sett.", "Mese": "mese"}
 
@@ -74,11 +76,37 @@ def righe(windows: list[Window], now: datetime, n: int = 3, tz=None) -> list[str
     return [riga(w, now, tz) for w in ws] if ws else [NESSUN_DATO]
 
 
-def limita(x: int, y: int, larghezza: int, altezza: int, schermo_l: int, schermo_a: int) -> tuple[int, int]:
-    """Posizione dentro lo schermo (il riquadro resta tutto visibile)."""
-    x = max(0, min(int(x), max(0, schermo_l - larghezza)))
-    y = max(0, min(int(y), max(0, schermo_a - altezza)))
+def limita(x: int, y: int, larghezza: int, altezza: int, schermo_l: int, schermo_a: int,
+           schermo_x: int = 0, schermo_y: int = 0) -> tuple[int, int]:
+    """Posizione dentro l'area (schermo_x, schermo_y, schermo_l, schermo_a): il riquadro resta tutto visibile.
+    Con lo schermo virtuale di Windows l'area comprende tutti i monitor (anche a sinistra: x negativo)."""
+    x = max(schermo_x, min(int(x), schermo_x + max(0, schermo_l - larghezza)))
+    y = max(schermo_y, min(int(y), schermo_y + max(0, schermo_a - altezza)))
     return x, y
+
+
+SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN = 76, 77, 78, 79
+
+
+def schermo_virtuale(larghezza: int, altezza: int, metrica=None) -> tuple[int, int, int, int]:
+    """(x, y, larghezza, altezza) dell'area di tutti i monitor: su Windows da GetSystemMetrics (SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN); altrove, o se la chiamata non riesce, lo schermo
+    principale (0, 0, larghezza, altezza). `metrica` = GetSystemMetrics (per i test)."""
+    if metrica is None and sys.platform == "win32":
+        try:
+            import ctypes
+            metrica = ctypes.windll.user32.GetSystemMetrics
+        except (AttributeError, OSError):
+            metrica = None
+    if metrica is not None:
+        try:
+            vx, vy, vl, va = (int(metrica(i)) for i in (SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+                                                        SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN))
+            if vl > 0 and va > 0:
+                return vx, vy, vl, va
+        except Exception:
+            pass
+    return 0, 0, int(larghezza), int(altezza)
 
 
 # ---------- finestra (tkinter) ----------
@@ -100,7 +128,15 @@ def avvia_se_acceso(app) -> None:
 def avvia(app, _autoclose_ms: int | None = None) -> None:
     with _lock:
         if attivo():
-            return
+            vecchio, stop = _stato.get("thread"), _stato.get("stop")
+            if stop is None or not stop.is_set():
+                return
+            # Spento e riacceso entro un tick (250 ms): il riquadro vecchio si sta chiudendo. Aspetto che finisca
+            # e ne apro uno nuovo; se non finisce in tempo lo tengo acceso (stop tolto).
+            vecchio.join(ATTESA_S)
+            if vecchio.is_alive():
+                stop.clear()
+                return
         stop = threading.Event()
         t = threading.Thread(target=_thread, args=(app, stop, _autoclose_ms), name="usageai-riquadro", daemon=True)
         _stato.update(thread=t, stop=stop)
@@ -146,6 +182,11 @@ def _finestra(app, stop: threading.Event, _autoclose_ms: int | None) -> None:
 
     fondo, testo, tenue = "#1e1e1e", "#f0f0f0", "#9a9a9a"
     root = tk.Tk()
+    # Il primo tk.Tk() diventa tkinter._default_root: le variabili senza master delle altre finestre (Impostazioni,
+    # Storico, altro thread) finirebbero nell'interprete del riquadro e perderebbero le modifiche. Qui ogni widget
+    # ha root come master, quindi la radice predefinita non serve.
+    if getattr(tk, "_default_root", None) is root:
+        tk._default_root = None
     root.title(TITOLO)
     root.overrideredirect(True)
     root.attributes("-topmost", True)
@@ -198,8 +239,9 @@ def _finestra(app, stop: threading.Event, _autoclose_ms: int | None) -> None:
     lw, la = root.winfo_reqwidth(), root.winfo_reqheight()
     x, y = getattr(app.settings, "hud_x", None), getattr(app.settings, "hud_y", None)
     if x is None or y is None:
-        x, y = sl - lw - 24, 24
-    x, y = limita(x, y, lw, la, sl, sa)
+        x, y = sl - lw - 24, 24   # in alto a destra dello schermo principale
+    area = schermo_virtuale(sl, sa)   # (x, y, l, a) di tutti i monitor
+    x, y = limita(x, y, lw, la, area[2], area[3], area[0], area[1])
     root.geometry(f"+{x}+{y}")
 
     presa = {"dx": 0, "dy": 0, "mosso": False}
@@ -210,8 +252,9 @@ def _finestra(app, stop: threading.Event, _autoclose_ms: int | None) -> None:
 
     def trascina(ev):
         presa["mosso"] = True
+        vx, vy, vl, va = schermo_virtuale(root.winfo_screenwidth(), root.winfo_screenheight())
         nx, ny = limita(ev.x_root - presa["dx"], ev.y_root - presa["dy"], root.winfo_width(),
-                        root.winfo_height(), root.winfo_screenwidth(), root.winfo_screenheight())
+                        root.winfo_height(), vl, va, vx, vy)
         root.geometry(f"+{nx}+{ny}")
 
     def rilascia(_ev):

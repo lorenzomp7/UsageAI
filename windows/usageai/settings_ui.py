@@ -29,7 +29,7 @@ def _claude_code_box(tab, row: int) -> None:
                         "a ogni messaggio e restano visibili anche quando il sessionKey scade. Non usa il login di "
                         "Claude Code. La barra di prima continua a essere mostrata.",
               foreground="#444", wraplength=430, justify="left").grid(row=2, column=0, columnspan=2, sticky="w")
-    status = tk.StringVar()
+    status = tk.StringVar(master=box)
 
     def update_status():
         try:
@@ -85,7 +85,7 @@ def _copilot_login_box(tab, row: int, cred_var, client_id: str | None = None, po
     ttk.Label(box, text="Apri la pagina di GitHub, accedi e inserisci il codice. UsageAI riceve un token che legge "
                         "solo il tuo profilo (permesso read:user) e lo salva cifrato.",
               foreground="#444", wraplength=430, justify="left").grid(row=2, column=0, columnspan=2, sticky="w")
-    outcome = tk.StringVar()
+    outcome = tk.StringVar(master=box)
     ttk.Label(box, textvariable=outcome).grid(row=4, column=0, columnspan=2, sticky="w", pady=(6, 0))
     run = start or (lambda f: threading.Thread(target=f, daemon=True).start())
 
@@ -94,8 +94,8 @@ def _copilot_login_box(tab, row: int, cred_var, client_id: str | None = None, po
         win = tk.Toplevel(box)
         win.title("Copilot: accesso con GitHub")
         win.resizable(False, False)
-        code_var = tk.StringVar(value="Codice: …")
-        state = tk.StringVar(value="Richiesta del codice a GitHub…")
+        code_var = tk.StringVar(master=win, value="Codice: …")
+        state = tk.StringVar(master=win, value="Richiesta del codice a GitHub…")
         uri = {"url": "https://github.com/login/device", "code": ""}
         ttk.Label(win, textvariable=code_var, font=("Segoe UI", 14, "bold")).grid(
             row=0, column=0, columnspan=3, padx=12, pady=(12, 4))
@@ -208,7 +208,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
 
     def check(text, value, pad=8):
         nonlocal r
-        var = tk.BooleanVar(value=value)
+        var = tk.BooleanVar(master=root, value=value)
         ttk.Checkbutton(alerts, text=text, variable=var).grid(row=r, column=0, columnspan=2, sticky="w", pady=(pad, 0))
         r += 1
         return var
@@ -216,7 +216,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     def entry(label, value):
         nonlocal r
         ttk.Label(alerts, text=label).grid(row=r, column=0, sticky="w", pady=2, padx=(24, 0))
-        var = tk.StringVar(value=value)
+        var = tk.StringVar(master=root, value=value)
         ttk.Entry(alerts, textvariable=var, width=16).grid(row=r, column=1, sticky="w", pady=2, padx=(8, 0))
         r += 1
         return var
@@ -232,7 +232,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
         nonlocal r
         row = ttk.Frame(alerts)
         row.grid(row=r, column=0, columnspan=2, sticky="w", pady=2, padx=(24, 0))
-        v1, v2 = tk.StringVar(value=value1), tk.StringVar(value=value2)
+        v1, v2 = tk.StringVar(master=root, value=value1), tk.StringVar(master=root, value=value2)
         ttk.Label(row, text=label1).grid(row=0, column=0, sticky="w")
         ttk.Entry(row, textvariable=v1, width=5).grid(row=0, column=1, sticky="w", padx=(6, 16))
         ttk.Label(row, text=label2).grid(row=0, column=2, sticky="w")
@@ -254,7 +254,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     ttk.Label(alerts, text="Giorni di uso a settimana").grid(row=r, column=0, sticky="w", pady=(8, 0))
     wd_labels = [label for _, label in WORK_DAY_OPTIONS]
     wd_values = [n for n, _ in WORK_DAY_OPTIONS]
-    work_days_var = tk.StringVar(value=wd_labels[wd_values.index(settings.work_days)]
+    work_days_var = tk.StringVar(master=root, value=wd_labels[wd_values.index(settings.work_days)]
                                  if settings.work_days in wd_values else wd_labels[0])
     ttk.Combobox(alerts, textvariable=work_days_var, values=wd_labels, state="readonly", width=18).grid(
         row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
@@ -286,7 +286,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     ttk.Separator(alerts).grid(row=r, column=0, columnspan=2, sticky="we", pady=10)
     r += 1
     ttk.Label(alerts, text="Controlla ogni (minuti)").grid(row=r, column=0, sticky="w")
-    interval = tk.StringVar(value=str(settings.interval_min))
+    interval = tk.StringVar(master=root, value=str(settings.interval_min))
     ttk.Entry(alerts, textvariable=interval, width=16).grid(row=r, column=1, sticky="w", padx=(8, 0))
     r += 1
     adaptive_var = check("Adattivo: da 2 a 30 minuti secondo l'uso (al posto del numero qui sopra)",
@@ -316,7 +316,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     icon_styles = {"numero": "Numero: % del periodo lungo più consumato",
                    "barrette": "Due barrette: sessione sopra, periodo lungo sotto"}
     ttk.Label(alerts, text="Icona nella barra").grid(row=r, column=0, sticky="w", pady=(8, 0))
-    icon_var = tk.StringVar(value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
+    icon_var = tk.StringVar(master=root, value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
     ttk.Combobox(alerts, textvariable=icon_var, values=list(icon_styles.values()), state="readonly",
                  width=48).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
@@ -341,7 +341,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
         on = p.id not in settings.disabled_providers
         tab = ttk.Frame(nb, padding=12)
         nb.add(tab, text=p.name + (" ✓" if has and on else (" ⏸" if has else "")))
-        ev = tk.BooleanVar(value=on)
+        ev = tk.BooleanVar(master=root, value=on)
         ttk.Checkbutton(tab, text=f"Controlla {p.name}", variable=ev).grid(row=0, column=0, sticky="w")
         enabled_vars[p.id] = ev
         if configured.get(p.id):
@@ -353,13 +353,13 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
         ttk.Label(tab, text=status, foreground="#2e7d32" if has else "#666").grid(
             row=1, column=0, sticky="w", pady=(6, 0))
         ttk.Label(tab, text=p.credential_label).grid(row=2, column=0, sticky="w", pady=(10, 0))
-        var = tk.StringVar()
+        var = tk.StringVar(master=root)
         ttk.Entry(tab, textvariable=var, show="•", width=56).grid(row=3, column=0, sticky="we", pady=2)
         cred_vars[p.id] = var
         ttk.Label(tab, text=p.help, foreground="#444", justify="left", wraplength=430).grid(
             row=4, column=0, sticky="w", pady=(6, 0))
         if configured.get(p.id):
-            rv = tk.BooleanVar(value=False)
+            rv = tk.BooleanVar(master=root, value=False)
             ttk.Checkbutton(tab, text="Cancella la credenziale salvata", variable=rv).grid(
                 row=5, column=0, sticky="w", pady=(10, 0))
             remove_vars[p.id] = rv

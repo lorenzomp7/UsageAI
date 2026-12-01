@@ -80,6 +80,25 @@ jobs:
           "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk UsageAI-non-firmato.apk
           "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-non-firmato.apk
 
+      # Mod. 30: i permessi dell'APK del telefono sono fissati in app/permessi-attesi.txt (uno per riga, in ordine):
+      # se una libreria nuova ne aggiunge uno, la build si ferma qui. Le dimensioni degli APK restano nel log.
+      - name: Permessi e dimensioni degli APK
+        run: |
+          "$BUILD_TOOLS/aapt2" dump permissions UsageAI-non-firmato.apk \
+            | sed -n "s/^uses-permission\(-sdk-23\)\{0,1\}: name='\([^']*\)'.*/\2/p" | LC_ALL=C sort -u > permessi.txt
+          if [ ! -s permessi.txt ]; then
+            echo "::error::aapt2 non ha dato un elenco di permessi leggibile:"
+            "$BUILD_TOOLS/aapt2" dump permissions UsageAI-non-firmato.apk
+            exit 1
+          fi
+          echo "Permessi dell'APK del telefono:"
+          cat permessi.txt
+          diff -u app/permessi-attesi.txt permessi.txt || {
+            echo "::error::I permessi dell'APK del telefono sono cambiati (confronto con android/app/permessi-attesi.txt)"
+            exit 1
+          }
+          ls -l UsageAI-non-firmato.apk UsageAI-Wear-non-firmato.apk 2>/dev/null || true
+
       # Fuori da main: APK di prova firmato con debug.keystore, installabile ma non pubblicabile.
       - name: Firma di prova (debug.keystore)
         if: env.PUBBLICA != 'true'

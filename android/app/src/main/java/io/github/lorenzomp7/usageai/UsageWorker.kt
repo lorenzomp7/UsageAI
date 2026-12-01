@@ -39,7 +39,7 @@ object UsageChecker {
         val warned = store.authWarned.toMutableSet()
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
-        val active = SERVICES.filter { store.isEnabled(it.id) }
+        val active = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
             .mapNotNull { s -> store.credential(s.id)?.let { s to it } }
 
         for ((service, credential) in active) {
@@ -52,17 +52,17 @@ object UsageChecker {
                 throw e
             } catch (e: AuthException) {
                 errors[service.id] = e.message ?: "Accesso scaduto"
-                kept += previous.filter { it.provider == service.id }
+                kept += previous.filter { ownsWindow(service.id, it) }
                 if (service.id !in warned) {
                     warned += service.id
                     if (store.authAlertsEnabled) Notifier.authExpired(context, service.name, e.message ?: "")
                 }
             } catch (e: ApiException) {
                 errors[service.id] = e.message ?: "Errore"
-                kept += previous.filter { it.provider == service.id }
+                kept += previous.filter { ownsWindow(service.id, it) }
             } catch (e: Exception) {
                 errors[service.id] = "Errore inatteso: ${e.javaClass.simpleName}"
-                kept += previous.filter { it.provider == service.id }
+                kept += previous.filter { ownsWindow(service.id, it) }
             }
         }
 
@@ -74,7 +74,7 @@ object UsageChecker {
         store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente
-        store.lastWindows = enrichWindows((fresh + kept).filter { it.provider in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } },
+        store.lastWindows = enrichWindows((fresh + kept).filter { windowOwner(it) in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } },
             newState, store.settings.workDays, now)
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned

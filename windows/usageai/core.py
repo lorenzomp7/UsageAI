@@ -121,6 +121,7 @@ class Settings:
     icon_style: str = "numero"   # mod. 31: "numero" o "barrette" (solo Windows)
     cost_enabled: bool = True   # mod. 12: costo stimato dai log locali di Claude Code e Codex (solo Windows)
     eur_per_usd: float = 0.92   # mod. 12: cambio 1 $ = … €; 0,92 è un'approssimazione, si cambia nelle Impostazioni
+    accounts: list[dict] = field(default_factory=list)   # mod. 20 e 60: account in più {service, n, name} (D14)
 
 
 @dataclass

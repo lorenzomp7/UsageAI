@@ -99,4 +99,93 @@ class ContiSuperficiTest {
         assertEquals("Andamento del periodo: da 13% a 64%",
             sparkDescription(listOf(1L to 12.5, 2L to 40.0, 3L to 63.5)))
     }
+    // ---------- mod. 20: più account ----------
+
+    private val lavoro = ExtraAccount("claude", 2, "Lavoro")
+    private val main5h = win("claude", "five_hour", 40.0, label = "Sessione 5 ore")
+    private val acc5h = accountWindows(listOf(main5h.copy(utilization = 70.0)), lavoro).single()
+
+    @Test fun accountKeysAndOwners() {
+        assertEquals("claude:@2", accountId("claude", 2))
+        assertEquals("claude:@2:five_hour", accountWindowKey("claude:five_hour", 2))
+        assertEquals("codex:@2:primary:extra", accountWindowKey("codex:primary:extra", 2))
+        assertEquals("claude:@2:five_hour", acc5h.key)
+        assertEquals("Lavoro · Sessione 5 ore", acc5h.label)
+        assertEquals("claude", acc5h.provider)   // nomi, gruppi, storico e avvisi restano del servizio
+        assertEquals("Claude · Lavoro · Sessione 5 ore", acc5h.fullLabel)
+        assertEquals("claude", windowOwner(main5h))
+        assertEquals("claude:@2", windowOwner(acc5h))
+        assertTrue(ownsWindow("claude", main5h))
+        assertFalse(ownsWindow("claude", acc5h))
+        assertTrue(ownsWindow("claude:@2", acc5h))
+        assertFalse(ownsWindow("claude:@2", main5h))
+        // Chiavi strane: restano del servizio.
+        assertEquals("claude", windowOwner(win("claude", "@x:five_hour", 1.0)))
+        assertEquals("claude", windowOwner(win("claude", "@9:five_hour", 1.0)))
+        assertEquals("claude", windowOwner(UsageWindow("claude", "codex:@2:primary", "x", 1.0, null, null)))
+    }
+
+    @Test fun accountIdsAndScopes() {
+        assertTrue(isAccountId("claude:@2"))
+        assertFalse(isAccountId("claude"))
+        assertFalse(isAccountId("claude:@1"))
+        assertFalse(isAccountId("claude:@02"))
+        assertFalse(isAccountId(":@2"))
+        assertFalse(isAccountId("a:b:@2"))
+        assertFalse(isAccountId("claude:@${MAX_ACCOUNTS + 1}"))
+        assertEquals("claude", accountBase("claude:@2"))
+        assertEquals("claude", accountBase("claude"))
+        assertEquals("claude", scopedKey("claude", null))
+        assertEquals("claude:@2", scopedKey("claude", "@2"))
+        // Le chiavi della cache e del token di un account non coincidono con quelle del principale.
+        assertEquals(accountId("claude", 2), scopedKey("claude", "@2"))
+        assertFalse("cache_${scopedKey("claude", "@2")}_org".startsWith("cache_claude_"))
+    }
+
+    @Test fun decodeAccountsDropsInvalidEntries() {
+        val ok = listOf(lavoro, ExtraAccount("codex", 2, "Casa"))
+        assertEquals(ok, decodeAccounts(encodeAccounts(ok)))
+        assertEquals(emptyList<ExtraAccount>(), decodeAccounts(null))
+        assertEquals(emptyList<ExtraAccount>(), decodeAccounts(""))
+        val messy = listOf(
+            "claude:@2=Lavoro",
+            "nessuno:@2=X",          // servizio ignoto
+            "codex:@4=Troppi",       // numero fuori
+            "codex:@1=Uno",          // il principale non è un account in più
+            "codex:@2=",             // nome vuoto
+            "codex:@2=A:B",          // «:» nel nome
+            "codex:@2= spazi",       // spazi ai lati
+            "codex:@2=${"x".repeat(21)}",
+            "claude:@2=Doppione",    // stesso id
+            "rotto",
+            "codex:@2=Casa",
+        ).joinToString(";")
+        assertEquals(ok, decodeAccounts(messy))
+        assertTrue(ExtraAccount.validName("Lavoro 2"))
+        assertTrue(ExtraAccount.validName("x".repeat(20)))
+        for (bad in listOf("", " ", "a;b", "a,b", "a=b", "a:b", " a", "a\nb", "x".repeat(21))) {
+            assertFalse(bad, ExtraAccount.validName(bad))
+        }
+    }
+
+    @Test fun nextAccountNumberStopsAtTheMaximum() {
+        assertEquals(2, nextAccountNumber(emptyList(), "claude"))
+        assertEquals(2, nextAccountNumber(listOf(ExtraAccount("codex", 2, "Casa")), "claude"))
+        val full = (2..MAX_ACCOUNTS).map { ExtraAccount("claude", it, "A$it") }
+        assertNull(nextAccountNumber(full, "claude"))
+        // Tolto il 2, torna libero il 2.
+        assertEquals(2, nextAccountNumber(full.filter { it.n != 2 }, "claude"))
+    }
+
+    @Test fun forgetLastUtilOfAnAccountKeepsTheMain() {
+        val state = mapOf(
+            "claude:five_hour" to WindowState(lastUtil = 40.0),
+            "claude:@2:five_hour" to WindowState(lastUtil = 70.0),
+            "codex:primary" to WindowState(lastUtil = 10.0),
+        )
+        val after = forgetLastUtil(state, "claude:@2")
+        assertEquals(40.0, after["claude:five_hour"]?.lastUtil)
+        assertNull(after["claude:@2:five_hour"]?.lastUtil)
+        assertEquals(10.0, after["codex:primary"]?.lastUtil)
+    }
 }

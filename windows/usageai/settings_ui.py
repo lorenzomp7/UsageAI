@@ -352,6 +352,58 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
         if p.id == "copilot":
             _copilot_login_box(tab, 8, cred_vars[p.id])   # mod. 11
 
+    # ---- scheda Account (mod. 20 e 60, D14): account in più dello stesso servizio ----
+    from . import conti
+    acc_tab = ttk.Frame(nb, padding=12)
+    nb.add(acc_tab, text="Account")
+    ttk.Label(acc_tab, text=f"Account in più dello stesso servizio (es. Claude «Lavoro»): fino a {conti.MAX_ACCOUNTS} "
+                            "per servizio, compreso il principale. Ognuno ha poi una sua scheda, dove si cambia la "
+                            "credenziale. Le credenziali stanno nella Gestione credenziali di Windows.",
+              wraplength=430, justify="left").grid(row=0, column=0, columnspan=2, sticky="w")
+    nomi = {p.id: p.name for p in providers}
+    togli_vars: dict[str, tk.BooleanVar] = {}
+    acc_row = 1
+    for acc in conti.parse_accounts(settings.accounts):
+        pid = conti.account_id(acc["service"], acc["n"])
+        tv = tk.BooleanVar(value=False)
+        ttk.Checkbutton(acc_tab, text=f"Togli «{nomi.get(acc['service'], acc['service'])} · {acc['name']}»",
+                        variable=tv).grid(row=acc_row, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        togli_vars[pid] = tv
+        acc_row += 1
+    if not togli_vars:
+        ttk.Label(acc_tab, text="Nessun account in più.", foreground="#666").grid(
+            row=acc_row, column=0, columnspan=2, sticky="w", pady=(6, 0))
+        acc_row += 1
+    ttk.Separator(acc_tab).grid(row=acc_row, column=0, columnspan=2, sticky="we", pady=10)
+    ttk.Label(acc_tab, text="Aggiungi un account").grid(row=acc_row + 1, column=0, columnspan=2, sticky="w")
+    # Solo i servizi che hanno già una credenziale (salvata o trovata sul PC).
+    servizi_acc = [(p.name, p.id) for p in providers
+                   if not conti.is_account_id(p.id) and (configured.get(p.id) or auto.get(p.id))]
+    acc_service_var = tk.StringVar(value=servizi_acc[0][0] if servizi_acc else "")
+    acc_name_var, acc_cred_var = tk.StringVar(), tk.StringVar()
+    for i, (label, widget) in enumerate((
+            ("Servizio", ttk.Combobox(acc_tab, textvariable=acc_service_var, values=[n for n, _ in servizi_acc],
+                                      state="readonly", width=30)),
+            ("Nome (es. Lavoro)", ttk.Entry(acc_tab, textvariable=acc_name_var, width=32)),
+            ("Credenziale", ttk.Entry(acc_tab, textvariable=acc_cred_var, show="•", width=32)))):
+        ttk.Label(acc_tab, text=label).grid(row=acc_row + 2 + i, column=0, sticky="w", pady=2)
+        widget.grid(row=acc_row + 2 + i, column=1, sticky="w", pady=2, padx=(8, 0))
+    ttk.Label(acc_tab, text="Nome: da 1 a 20 caratteri, senza : ; , =. L'account si aggiunge con «Salva». "
+                            "Il login trovato sul PC (CLI) vale solo per il principale: per un account in più "
+                            "incolla la sua credenziale.",
+              foreground="#888", wraplength=430, justify="left").grid(
+        row=acc_row + 5, column=0, columnspan=2, sticky="w", pady=(10, 0))
+    account_creds: dict = {}
+
+    def scheda_account() -> list[dict]:
+        """Account dopo «Salva» (ValueError con il messaggio se i dati non vanno); le credenziali in account_creds."""
+        sid = next((pid for name, pid in servizi_acc if name == acc_service_var.get()), None)
+        nuovi, c = conti.applica_scheda(settings.accounts, {pid for pid, v in togli_vars.items() if v.get()},
+                                        sid, acc_name_var.get(), acc_cred_var.get())
+        account_creds.clear()
+        account_creds.update(c)
+        return nuovi
+
     def save():
         try:
             # replace: i campi che questa finestra non mostra restano come sono (es. reset_alerts_enabled).
@@ -387,6 +439,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 icon_style=next((k for k, v in icon_styles.items() if v == icon_var.get()), "numero"),
                 cost_enabled=cost_var.get(),   # mod. 12
                 eur_per_usd=cambio_valore(),
+                accounts=scheda_account(),   # mod. 20 e 60
             )
             if not 1 <= new.pace_margin <= 50:
                 raise ValueError("Il margine sul ritmo va da 1 a 50 punti.")
@@ -415,6 +468,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 creds[pid] = value
             elif pid in remove_vars and remove_vars[pid].get():
                 creds[pid] = None
+        creds.update(account_creds)   # mod. 20 e 60: credenziali degli account aggiunti (None = account tolto)
         on_save(new, creds, auto_var.get())
         root.destroy()
 

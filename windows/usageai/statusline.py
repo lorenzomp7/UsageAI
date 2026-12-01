@@ -735,21 +735,23 @@ def _claude_view(app, now: datetime) -> list[Window]:
 
 
 def merge_into_app(app, fresh: list[Window], now: datetime) -> list[Window]:
-    """Dopo il controllo: unisce sessionKey e barra di stato per Claude. Restituisce le finestre da valutare."""
+    """Dopo il controllo: unisce sessionKey e barra di stato per Claude. Restituisce le finestre da valutare.
+    La barra di Claude Code è dell'account principale: le righe degli account in più (mod. 20) non si toccano."""
+    from . import conti
     if "claude" in app.settings.disabled_providers:
         app.claude_session_ok = False
         return fresh
     session_ok = "claude" in app.windows and "claude" not in app.errors
     app.claude_session_ok = session_ok
     if session_ok:                  # gli ultimi dati buoni del sessionKey restano dopo un errore di rete
-        app.claude_session_windows = [w for w in fresh if w.provider == "claude"]
+        app.claude_session_windows = [w for w in fresh if conti.window_owner(w) == "claude"]
         app.claude_session_time = now
     elif "claude" in getattr(app, "auth_warned", set()) or "claude" not in app.errors:
         forget_session(app)         # sessionKey scaduto o tolto
     merged = _claude_view(app, now)
     if merged:
         app.windows["claude"] = merged
-    return [w for w in fresh if w.provider != "claude"] + merged
+    return [w for w in fresh if conti.window_owner(w) != "claude"] + merged   # mod. 20: gli account di Claude restano
 
 
 def apply_live(app, now: datetime | None = None) -> None:

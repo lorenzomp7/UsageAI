@@ -18,6 +18,7 @@ from . import saldi   # mod. 14 e 52
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
+from . import conti   # mod. 20 e 60
 from .providers import base as providers_base
 from .registra import Registratore
 from . import diag, statusline, updater
@@ -71,6 +72,9 @@ class UsageApp:
         self.providers = providers if providers is not None else PROVIDERS
         self.settings = storage.load_settings()
         self.state, self.caches = storage.load_state()
+        self._con_account = providers is None   # mod. 20 e 60: elenco con gli account in più
+        if self._con_account:
+            self.providers = conti.con_account(PROVIDERS, self.settings)
         self._http = http
         self.windows: dict[str, list[Window]] = {}
         self.errors: dict[str, str] = {}
@@ -358,6 +362,8 @@ class UsageApp:
 
             def on_save(new_settings, credentials: dict, autostart: bool):
                 self.settings = new_settings
+                if self._con_account:   # mod. 20 e 60: account aggiunti o tolti
+                    self.providers = conti.con_account(PROVIDERS, new_settings)
                 storage.save_settings(new_settings)
                 with self._check_lock:   # nessun controllo a metà fra credenziale vecchia e nuova
                     for pid, value in credentials.items():

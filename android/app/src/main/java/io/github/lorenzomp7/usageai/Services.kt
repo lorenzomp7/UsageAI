@@ -23,7 +23,7 @@ abstract class Service(
     val pasteHelp: String,
     val usagePage: String,
 ) {
-    val name: String get() = PROVIDER_NAMES[id] ?: id
+    open val name: String get() = PROVIDER_NAMES[id] ?: id
     /** Accesso con codice dal browser, se il servizio lo offre. */
     open val deviceLogin: DeviceLogin? get() = null
     abstract suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow>

@@ -335,6 +335,7 @@ class MainActivity : Activity() {
             if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { protetto { askLoginLink(s) } })   // mod. 29: è un accesso
             links.addView(smallButton("Storico") { startActivity(Intent(this, StoricoActivity::class.java).putExtra(StoricoActivity.EXTRA_PROVIDER, s.id)) })   // mod. 21
             servicesBox.addView(links)
+            accountRows(s, credential != null, errors)   // mod. 20 e 60
         }
         loadSparks(now)   // mod. 61
 
@@ -607,6 +608,117 @@ class MainActivity : Activity() {
                 view.visibility = View.VISIBLE
             }
         }
+    }
+
+    // ---------- più account (mod. 20 e 60) ----------
+
+    /**
+     * Sotto i link del servizio: gli account in più (titolo, errore, «Incolla», «Codice», «Rinomina», «Togli») e
+     * «Aggiungi account». Le loro righe sono già sopra, nella sezione del servizio, con il nome davanti (D18).
+     */
+    private fun accountRows(s: Service, hasMain: Boolean, errors: Map<String, String>) {
+        val all = ContiPrefs.list(this)
+        val mine = all.filter { it.service == s.id }
+        for (acc in mine) {
+            val a = AccountService(s, acc, applicationContext)
+            servicesBox.addView(text("Account «${acc.name}»", 15f, bold = true).apply { setPadding(0, dp(12), 0, 0) })
+            if (!store.hasCredential(a.id)) {
+                servicesBox.addView(text("Non configurato: incolla la credenziale.", 13f, dim = 0.7f))
+            } else if (store.isEnabled(s.id)) {
+                errors[a.id]?.let { servicesBox.addView(text("⚠ $it", 13f).apply { setPadding(0, dp(4), 0, 0) }) }
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+            row.addView(smallButton("Incolla") { protetto { askCredential(a) } })
+            a.deviceLogin?.let { login -> row.addView(smallButton(login.buttonLabel) { protetto { deviceLogin(a, login) } }) }
+            row.addView(smallButton("Rinomina") { renameAccount(acc) })
+            row.addView(smallButton("Togli") { protetto { removeAccount(a) } })
+            servicesBox.addView(row)
+        }
+        val canAdd = hasMain && nextAccountNumber(all, s.id) != null
+        if (canAdd) servicesBox.addView(button("Aggiungi account") { protetto { addAccount(s) } })
+        if (canAdd || mine.isNotEmpty()) {
+            servicesBox.addView(text("Gli account in più si collegano con «Incolla» (o «Codice»): «Accedi» vale solo per il principale.",
+                12f, dim = 0.6f))
+        }
+    }
+
+    /** Nome dell'account, poi subito «Incolla». Al massimo MAX_ACCOUNTS account per servizio, compreso il principale. */
+    private fun addAccount(s: Service) {
+        val input = EditText(this).apply {
+            hint = "es. Lavoro"
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("${s.name}: nome dell'account")
+            .setMessage("Un nome per riconoscerlo, da 1 a 20 caratteri, senza : ; , =")
+            .setView(input)
+            .setPositiveButton("Avanti") { _, _ ->
+                val name = input.text.toString().trim()
+                val list = ContiPrefs.list(this)
+                val n = nextAccountNumber(list, s.id)
+                when {
+                    !ExtraAccount.validName(name) ->
+                        Toast.makeText(this, "Nome dell'account: da 1 a 20 caratteri, senza : ; , =", Toast.LENGTH_LONG).show()
+                    list.any { it.service == s.id && it.name.equals(name, ignoreCase = true) } ->
+                        Toast.makeText(this, "C'è già un account «$name» per ${s.name}", Toast.LENGTH_LONG).show()
+                    n == null ->
+                        Toast.makeText(this, "Al massimo $MAX_ACCOUNTS account per servizio (compreso il principale)", Toast.LENGTH_LONG).show()
+                    else -> {
+                        val acc = ExtraAccount(s.id, n, name)
+                        // Un resto di un account tolto con lo stesso numero non deve passare al nuovo.
+                        if (store.hasCredential(accountId(s.id, n))) store.setCredential(accountId(s.id, n), null)
+                        ContiPrefs.save(this, list + acc)
+                        render()
+                        askCredential(AccountService(s, acc, applicationContext))
+                    }
+                }
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    /** Solo il nome cambia (credenziale, storico e stato restano); le righe lo mostrano dal prossimo controllo. */
+    private fun renameAccount(acc: ExtraAccount) {
+        val input = EditText(this).apply {
+            setText(acc.name)
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rinomina l'account «${acc.name}»")
+            .setView(input)
+            .setPositiveButton("Salva") { _, _ ->
+                val name = input.text.toString().trim()
+                val list = ContiPrefs.list(this)
+                when {
+                    !ExtraAccount.validName(name) ->
+                        Toast.makeText(this, "Nome dell'account: da 1 a 20 caratteri, senza : ; , =", Toast.LENGTH_LONG).show()
+                    list.any { it.service == acc.service && it.n != acc.n && it.name.equals(name, ignoreCase = true) } ->
+                        Toast.makeText(this, "C'è già un account «$name»", Toast.LENGTH_LONG).show()
+                    else -> {
+                        ContiPrefs.save(this, list.map { if (it.service == acc.service && it.n == acc.n) it.copy(name = name) else it })
+                        refresh()
+                    }
+                }
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    /** «Togli»: dimentica credenziale, cache e righe dell'account; il principale e gli altri account restano. */
+    private fun removeAccount(a: AccountService) {
+        AlertDialog.Builder(this)
+            .setTitle("Togliere l'account «${a.acc.name}» di ${a.base.name}?")
+            .setMessage("L'app dimentica la sua credenziale e le sue righe.")
+            .setPositiveButton("Togli") { _, _ ->
+                store.setCredential(a.id, null)   // toglie anche cache, errore e righe dell'account (windowOwner)
+                ContiPrefs.save(this, ContiPrefs.list(this).filter { accountId(it.service, it.n) != a.id })
+                UsageWidget.updateAll(this)
+                render()
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
     }
 
     // ---------- credenziali protette (mod. 29) ----------

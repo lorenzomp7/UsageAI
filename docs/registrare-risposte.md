@@ -99,19 +99,26 @@ I test leggono da soli ogni fixture in `fixtures/codex|kimi|grok/registrate/` co
 Per gli altri servizi, il test del nuovo parser va scritto insieme al parser (modifiche del Piano collegate:
 UsageAI 34, 50, 52, 53, 56, 65).
 
-## 5. Antigravity: una prova da fare (mod. 19, rinviata)
+## 5. Antigravity: una prova da fare (mod. 19)
 
-UsageAI non legge ancora Antigravity: il server locale dell'app (dalla versione 1.2.2 di `agy`) rifiuta le
-richieste senza un token CSRF che non è esposto, e `agy -p` può aprire il browser se l'accesso è scaduto e
-avviare server MCP che restano accesi. Per valutare un lettore solo per Windows, avviato a mano (pulsante «Leggi
-ora»), con le quote per modello, serve l'uscita vera di un comando.
+UsageAI legge Antigravity solo su Windows e solo con l'app desktop aperta: trova il `language_server` dell'app con
+PowerShell, prende dalla sua riga di comando la porta del server delle estensioni e il token che l'app gli passa
+all'avvio (solo in memoria), e chiede le quote a `127.0.0.1`. Il nome del processo su Windows e la presenza della
+porta sono stati ricavati da CodexBar (macOS): vanno confermati.
 
-Se usi Antigravity, esegui **una volta** in un terminale, con l'accesso già fatto:
+Con Antigravity aperta (accesso fatto), esegui **una volta** in PowerShell:
 
 ```
-agy -p /usage --output-format json
+Get-CimInstance Win32_Process -Filter "Name LIKE 'language%'" | ForEach-Object { "$($_.Name)  porta=$($_.CommandLine -match '--extension_server_port')  token=$($_.CommandLine -match '--csrf_token')" }
 ```
 
-e mandami l'uscita **dopo aver tolto email e nome dell'account** (le quote, i nomi dei modelli e gli orari di
-reset vanno bene). Dalle fonti di CodexBar ci si aspettano campi come `buckets[].remainingFraction` e
-`resetTime`: con un'uscita vera si confermano prima di scrivere il lettore.
+Stampa solo il nome del processo e «True/False», **mai** il token: mandami l'uscita così com'è. **Non** mandare la
+riga di comando completa (contiene il token).
+
+Poi metti la spunta «Leggi le quote dall'app Antigravity aperta su questo PC» nella scheda Antigravity delle
+Impostazioni, premi «Aggiorna ora» e dimmi se compaiono le righe (Gemini e Claude/GPT, sessione 5 ore e settimana, come
+nel pannello «Model Quota» dell'app) o quale messaggio dà la scheda. Se dice «non indica la porta locale» (porta
+False), il passo successivo è la lettura in HTTPS sulle porte del `language_server`, come fa CodexBar.
+
+La risposta delle quote si salva da sola fra le risposte registrate (non contiene email); il registro diagnostico
+mostra solo `127.0.0.1/…/RetrieveUserQuotaSummary` e lo stato, mai il token.

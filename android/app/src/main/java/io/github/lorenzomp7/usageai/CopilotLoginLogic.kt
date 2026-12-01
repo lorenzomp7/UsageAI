@@ -58,7 +58,7 @@ fun githubDeviceCode(json: String): GithubDeviceCode {
     val uri = str(o["verification_uri"]) ?: throw ApiException("GitHub non ha dato l'indirizzo di accesso.")
     if (!uri.startsWith("https://github.com/")) throw ApiException("Indirizzo di accesso di GitHub non sicuro.")
     return GithubDeviceCode(device, user, uri, (num(o["interval"]) ?: 5L).coerceIn(1L, 30L),
-        (num(o["expires_in"]) ?: 900L).coerceAtLeast(60L))
+        (num(o["expires_in"])?.takeIf { it <= EPOCH_MAX_SECONDS } ?: 900L).coerceAtLeast(60L))   // enorme: come assente
 }
 
 /** Risposta di /login/oauth/access_token durante l'attesa. */

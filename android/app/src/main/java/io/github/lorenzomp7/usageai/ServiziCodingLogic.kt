@@ -251,8 +251,10 @@ fun ampWindows(text: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()
     if (freeRemaining != null && freeQuota != null && freeQuota > 0) {
         val used = (freeQuota - freeRemaining).coerceAtLeast(0.0)
         val rate: Double? = free.groupValues[3].takeIf { it.isNotEmpty() }?.let { n(it) }?.takeIf { it > 0 }
-        val length: Duration? = rate?.let { Duration.ofHours(maxOf(1L, Math.round(freeQuota / it))) }
-        val reset: Instant? = if (rate != null && used > 0) now.plusSeconds(Math.round(used / rate * 3600)) else null
+        // Ritmo minuscolo → durate enormi (D10): durata e reset ignoti, mai un'eccezione.
+        val length: Duration? = rate?.takeIf { safeDurationSeconds(freeQuota / it * 3600) != null }
+            ?.let { Duration.ofHours(maxOf(1L, Math.round(freeQuota / it))) }
+        val reset: Instant? = if (rate != null && used > 0) safePlusSeconds(now, Math.round(used / rate * 3600).toDouble()) else null
         out += UsageWindow("amp", "amp:free", "Amp Free", (used / freeQuota * 100).coerceIn(0.0, 100.0), reset, length)
     } else {
         Regex("(?im)^\\s*Amp Free:\\s*" + amt + "\\s*%\\s+remaining(\\s+today)?(?:\\s*(\\(resets\\s+daily\\)))?")

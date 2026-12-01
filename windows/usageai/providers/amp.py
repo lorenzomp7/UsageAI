@@ -29,7 +29,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from ..core import Window
 from ..saldi import money_text
-from .base import ApiError, AuthError, Provider, bearer_token, parse_json, path_executable, post
+from .base import (ApiError, AuthError, Provider, after_seconds, bearer_token, parse_json, path_executable, post,
+                   safe_seconds)
 
 AUTO = "auto:amp-cli"
 URL = "https://ampcode.com/api/internal?userDisplayBalanceInfo"
@@ -146,8 +147,10 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
         used = max(0.0, quota - remaining)
         rate = _n(m.group(3)) if m.group(3) else None
         rate = rate if rate and rate > 0 else None
-        length = timedelta(hours=max(1, int(quota / rate + 0.5))) if rate else None
-        reset = now + timedelta(seconds=int(used / rate * 3600 + 0.5)) if rate and used > 0 else None
+        # Ritmo minuscolo → durate enormi (D10): durata e reset ignoti, mai un'eccezione.
+        length = timedelta(hours=max(1, int(quota / rate + 0.5))) if rate and safe_seconds(quota / rate * 3600) else None
+        to_full = safe_seconds(used / rate * 3600) if rate and used > 0 else None
+        reset = after_seconds(now, int(to_full + 0.5)) if to_full else None
         out.append(Window("amp", "amp:free", "Amp Free", min(100.0, used / quota * 100), reset, length))
     else:
         m = _FREE_PCT.search(clean)

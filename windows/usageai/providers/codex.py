@@ -27,7 +27,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..core import Window, parse_datetime, window_label
-from .base import ApiError, AuthError, Provider, cookie_header, from_epoch, number, parse_json, path_executable, request
+from .base import (ApiError, AuthError, Provider, cookie_header, from_epoch, number, parse_json, path_executable, request,
+                   safe_duration)
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 # Mod. 46: scadenza dei reset dei limiti (forma da CodexBar, MIT: CodexOAuthUsageFetcher.swift). Solo lettura:
@@ -74,8 +75,8 @@ def _windows_from_rate_limit(rl: dict, key_prefix: str, title: str | None) -> li
         used = number(w.get("used_percent"))
         if used is None:
             continue
-        secs = number(w.get("limit_window_seconds"))
-        length = timedelta(seconds=secs) if secs else (
+        # Durata enorme, negativa o assente (D10): quella solita della finestra, mai un'eccezione.
+        length = safe_duration(w.get("limit_window_seconds")) or (
             timedelta(hours=5) if slot == "primary_window" else timedelta(days=7))
         label = window_label(length) if title is None else f"{title} · {window_label(length)}"
         key = f"{key_prefix}{slot}" if title is None else f"{key_prefix}{slot.split('_')[0]}"
@@ -211,7 +212,7 @@ def parse_app_server(result: dict) -> list[Window]:
             if not isinstance(w, dict) or number(w.get("usedPercent")) is None:
                 continue
             mins = number(w.get("windowDurationMins"))
-            length = timedelta(minutes=mins) if mins else (
+            length = (safe_duration(mins * 60) if mins is not None else None) or (
                 timedelta(hours=5) if slot == "primary" else timedelta(days=7))
             if is_main:
                 key, label = f"codex:{legacy}", window_label(length)

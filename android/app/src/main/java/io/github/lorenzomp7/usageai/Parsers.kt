@@ -271,9 +271,9 @@ object Parsers {
         for (slot in listOf("primary_window", "secondary_window")) {
             val w = rl[slot].obj() ?: continue
             val used = w["used_percent"].num() ?: continue
-            val secs = w["limit_window_seconds"].num()
-            val length = if (secs != null && secs > 0) Duration.ofSeconds(secs.toLong())
-            else if (slot == "primary_window") Duration.ofHours(5) else Duration.ofDays(7)
+            // Durata enorme, negativa o assente (D10): quella solita della finestra, mai un'eccezione.
+            val length = safeDurationSeconds(w["limit_window_seconds"].num())
+                ?: if (slot == "primary_window") Duration.ofHours(5) else Duration.ofDays(7)
             val key = if (title == null) "$prefix$slot" else prefix + slot.substringBefore('_')
             val label = if (title == null) windowLabel(length) else "$title · ${windowLabel(length)}"
             out += UsageWindow("codex", key, label, used.coerceAtLeast(0.0), fromEpoch(w["reset_at"]), length)
@@ -674,8 +674,8 @@ object Parsers {
                 val t = if ('.' in v && v.endsWith("Z")) v.substringBefore('.') + "." + v.substringAfter('.').dropLast(1).take(6) + "Z" else v
                 parseInstant(t)?.let { return it }
             }
-            val secs = first(objs, "reset_in", "resetIn", "ttl").num()
-            return if (secs != null && secs > 0) now.plusSeconds(secs.toLong()) else null
+            // Secondi da adesso; oltre l'anno 3000, negativi o non numerici il reset è ignoto (D10).
+            return safePlusSeconds(now, first(objs, "reset_in", "resetIn", "ttl").num())
         }
         fun label(name: String?, length: Duration?, fallback: String): String {
             if (length != null) return windowLabel(length)
@@ -703,7 +703,7 @@ object Parsers {
                 "MINUTE" in unit -> 60L; "HOUR" in unit -> 3600L; "DAY" in unit -> 86400L
                 "WEEK" in unit -> 7 * 86400L; else -> 1L
             }
-            val length = if (duration != null && duration > 0) Duration.ofSeconds(duration.toLong() * unitSecs) else null
+            val length = duration?.let { safeDurationSeconds(Math.floor(it) * unitSecs) }   // enorme (D10): ignota
             var key = if (length != null) "kimi:limit:${length.seconds}s" else "kimi:limit:$idx"
             if (out.any { it.key == key }) key = "$key:$idx"
             val name = first(listOf(item, detail), "name", "title", "scope").str()
@@ -903,7 +903,7 @@ object Parsers {
             if (!u.startsWith("https://")) throw ApiException("Indirizzo di accesso di xAI non sicuro.")
         return DeviceCode(o["device_code"].str() ?: throw ApiException("xAI non ha dato un codice."), code, uri,
             o["verification_uri_complete"].str(), (o["interval"].num()?.toLong() ?: 5L).coerceIn(1, 30),
-            (o["expires_in"].num()?.toLong() ?: 600L).coerceAtLeast(600))
+            (o["expires_in"].num()?.takeIf { it <= EPOCH_MAX_SECONDS }?.toLong() ?: 600L).coerceAtLeast(600))   // enorme: come assente
     }
 
     /** Token OAuth salvato come credenziale (JSON cifrato nello Store). */
@@ -938,7 +938,8 @@ object Parsers {
         val o = parseJson(json).obj() ?: throw ApiException("Risposta di accesso cambiata.")
         val access = o["access_token"].str() ?: throw AuthException("Accesso rifiutato: rifai «Accedi con codice».")
         val idToken = o["id_token"].str()
-        val exp = o["expires_in"].num()?.let { now.plusSeconds(it.toLong()) } ?: jwtExpiry(access)
+        // expires_in enorme, negativo o assente (D10): scadenza dal JWT, se c'è; mai un'eccezione.
+        val exp = safePlusSeconds(now, o["expires_in"].num()) ?: jwtExpiry(access)
         return OAuthToken(access, o["refresh_token"].str() ?: previous?.refresh, exp,
             openAiAccountId(idToken) ?: previous?.accountId,
             idToken?.let { jwtClaims(it)?.get("sub").str() } ?: previous?.userId)

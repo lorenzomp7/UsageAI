@@ -347,6 +347,9 @@ OK = _testo("antigravity/quota-summary.AntigravityQuotaSummaryTests_swift.json")
 @pytest.fixture
 def win(monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
+    # i pid delle fixture non esistono: sul runner Windows kernel32 direbbe «processo uscito» e farebbe ripartire
+    # la ricerca. Qui il processo è sempre vivo; i test che lo vogliono morto passano vivo=… esplicito.
+    monkeypatch.setattr(ag, "processo_vivo", lambda pid, *a, **k: True)
 
 
 def test_provider_registrato():

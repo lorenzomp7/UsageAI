@@ -68,6 +68,23 @@ Stampa ogni frame come albero di campi protobuf (numero del campo: valore), il t
 richiesta. I numeri dei campi che portano i limiti di grok.com si leggono da qui: senza una registrazione vera
 UsageAI non legge ancora i limiti dell'app grok.com.
 
+### Codex: pagina Analytics (mod. 45)
+
+Per la schermata «Codex: dove consumi» (consumo per modello e per superficie: CLI, web, IDE) serve una risposta
+vera della pagina Analytics di Codex: i nomi dei campi non sono documentati da nessuna fonte che si possa leggere.
+
+1. Nel profilo separato di Proxelar (passo 2) accedi a chatgpt.com e apri la pagina **Analytics** di Codex
+   (dalle impostazioni di Codex, accanto a «Usage»); scorri fino in fondo così si caricano tutti i grafici.
+2. Chiudi Proxelar con `Ctrl+C` e pulisci il `.har` con `tools/sanifica_registrazione.py` (passo 3): lo script
+   riconosce già `wham/analytics/daily-token-usage-breakdown` e `wham/analytics/daily-workspace-usage-counts` e li
+   salva in `fixtures/codex/registrate/` come `…-analytics-token-breakdown.json` e `…-analytics-usage-counts.json`.
+3. Controlla i due file (`python tools\controlla_fixture.py`), cancella il `.har` e mandami i due file.
+   Queste risposte possono avere una riga per ogni persona del workspace: la pulizia sostituisce nomi, nomi
+   visibili (`display_name`, `user_display_name`) ed email con segnaposto («persona-1»), ma **controlla i nomi a
+   mano** prima di mandarli (un nome può stare anche in un campo con un altro nome).
+
+L'app non chiama ancora questi indirizzi: li leggerà una volta al giorno solo quando ci sarà una registrazione vera.
+
 ## 4. Controllo prima del commit
 
 ```

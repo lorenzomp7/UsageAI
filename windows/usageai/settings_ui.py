@@ -264,8 +264,20 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                       "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
-    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity)", settings.expiry_alerts_enabled)   # mod. 52
-    balance_low = entry("Saldo prepagato basso sotto (DeepSeek)", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
+    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex)",
+                       settings.expiry_alerts_enabled)   # mod. 52 e 46
+    balance_low = entry("Saldo prepagato basso sotto", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
+    # mod. 43: riserva dei periodi lunghi, una per tutti i servizi
+    ttk.Label(alerts, text="Riserva settimanale (periodi lunghi)").grid(row=r, column=0, sticky="w", pady=(8, 0))
+    reserve_labels = {0: "Nessuna", 10: "10%", 20: "20%", 30: "30%"}
+    reserve_var = tk.StringVar(value=reserve_labels.get(settings.reserve_pct, "Nessuna"))
+    ttk.Combobox(alerts, textvariable=reserve_var, values=list(reserve_labels.values()), state="readonly",
+                 width=18).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
+    r += 1
+    note("Avviso quando mancano 5 punti alla riserva e quando ci entri.")
+    roomy_var = check("Molto spazio nella sessione: avviso a metà sessione se sei sotto il 15%",
+                      settings.roomy_alerts_enabled)   # mod. 58
+    weekly_var = check("Riepilogo del lunedì (fra le 8 e le 10)", settings.weekly_summary_enabled)   # mod. 44
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
     status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",
@@ -370,6 +382,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 auth_alerts_enabled=auth_var.get(),
                 expiry_alerts_enabled=expiry_var.get(),   # mod. 52
                 balance_low=_decimal(balance_low.get()),   # mod. 14
+                reserve_pct=next((k for k, v in reserve_labels.items() if v == reserve_var.get()), -1),   # mod. 43
+                roomy_alerts_enabled=roomy_var.get(),   # mod. 58
+                weekly_summary_enabled=weekly_var.get(),   # mod. 44
                 reset_alerts_enabled=reset_var.get(),
                 status_enabled=status_var.get(),   # mod. 8
                 status_alerts_enabled=status_alert_var.get(),
@@ -404,6 +419,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 raise ValueError("Ore di silenzio: ore da 0 a 23, inizio diverso dalla fine")
             if not (math.isfinite(new.balance_low) and 0 <= new.balance_low <= 10000):   # mod. 14
                 raise ValueError("Saldo basso: un numero da 0 a 10000")
+            if new.reserve_pct not in (0, 10, 20, 30):   # mod. 43
+                raise ValueError("Riserva: 0, 10, 20 o 30")
         except ValueError as e:
             msg = str(e) if "invalid literal" not in str(e) else "Usa solo numeri interi."
             messagebox.showerror("Valore non valido", msg, parent=root)

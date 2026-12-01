@@ -15,6 +15,7 @@ from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from . import saldi   # mod. 14 e 52
+from . import dato_fermo, piu, prossimi_reset   # mod. 7, 43, 44, 49, 55, 58
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
@@ -150,7 +151,7 @@ class UsageApp:
 
         for p, cred in active:
             try:
-                ws = p.fetch(cred, self.http, self.caches.setdefault(p.id, {}))
+                ws = dato_fermo.timbra(p.fetch(cred, self.http, self.caches.setdefault(p.id, {})), now)   # mod. 7
                 self.windows[p.id] = ws
                 fresh.extend(ws)
                 self.errors.pop(p.id, None)
@@ -173,6 +174,7 @@ class UsageApp:
         storico.registra(storage.data_dir(), fresh, now)   # mod. 21
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         alerts = alerts + saldi.avvisi(self, now)   # mod. 52
+        alerts = alerts + piu.avvisi(self, now)   # mod. 43, 44, 55, 58
         storage.save_state(self.state, self.caches)
         self.deliver(alerts, now)   # mod. 5, 38
         return alerts
@@ -311,14 +313,23 @@ class UsageApp:
                     lines.append(f"   {'⚠ ' if saldi.is_low_balance(w, self.settings.balance_low) else ''}{w.label}: {w.note}")
                     continue
                 w = enrich(w, self.state.get(w.key), self.settings.work_days, now)   # mod. 3 e 54
-                lines.append(f"   {w.label}: {round_pct(w.utilization)}% · {format_reset(w.resets_at, now)}")
+                fermo = dato_fermo.testo(w.fetched_at, now, dato_fermo.min_age(self.settings.interval_min)) \
+                    if dato_fermo.ha_errore(w, self.errors) else None   # mod. 7
+                lines.append(f"   {w.label}: {round_pct(w.utilization)}% · {format_reset(w.resets_at, now)}"
+                             + (f" ({fermo})" if fermo else ""))
                 ft = forecast_text(w, now)
                 if ft:
                     lines.append(f"      {ft}")
+                rng = getattr(self, "intervalli", {}).get(w.key) if w.is_long else None   # mod. 55
+                if rng:
+                    lines.append(f"      {piu.forecast_range_text(rng)}")
                 if w.is_long:   # mod. 2: riserva o deficit e budget, sempre
                     pt = pace_line(w, now)
                     if pt:
                         lines.append(f"      Ritmo: {pt}")
+                rl = piu.reserve_line(w, self.settings.reserve_pct)   # mod. 43
+                if rl:
+                    lines.append(f"      {rl}")
                 if w.is_long:
                     tt = today_text(w, self.state.get(w.key))
                     if tt:
@@ -480,6 +491,7 @@ def run():
                                checked=lambda _item: app.settings.notifications_enabled)
         pages = [pystray.MenuItem(p.name, open_page(p.id)) for p in app.providers if p.id in USAGE_PAGES]
         yield pystray.MenuItem("Apri pagina consumo", pystray.Menu(*pages))
+        yield pystray.MenuItem("Prossimi reset", pystray.Menu(lambda: prossimi_reset.voci(app, pystray)))   # mod. 49
         yield from app.status_items(pystray)   # mod. 8
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)

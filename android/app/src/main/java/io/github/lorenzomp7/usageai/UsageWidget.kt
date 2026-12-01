@@ -83,7 +83,8 @@ class UsageWidget : AppWidgetProvider() {
                 val marker: Double? = paceMarker(w, now)
                 views.setImageViewBitmap(r[3], paceBarBitmap(barW, barH, w.utilization, marker))   // mod. 40
                 views.setContentDescription(r[3], BarParts.describe(w.utilization, marker))
-                views.setTextViewText(r[4], widgetSubtitle(w, state[w.key], now))
+                val stale: String? = if (windowHasError(w, errors.keys)) staleDataText(w.fetchedAt, now, 2 * CHECK_INTERVAL_MS) else null   // mod. 7
+                views.setTextViewText(r[4], (stale?.let { "$it · " } ?: "") + widgetSubtitle(w, state[w.key], now))
             }
             views.setViewVisibility(R.id.w_empty, if (shown.isEmpty()) View.VISIBLE else View.GONE)
 

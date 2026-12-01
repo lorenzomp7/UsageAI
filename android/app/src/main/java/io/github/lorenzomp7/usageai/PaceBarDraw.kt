@@ -58,11 +58,23 @@ class PaceBarView(context: Context) : View(context) {
     private var util: Double = 0.0
     private var marker: Double? = null
 
+    /** Mod. 43: riserva dei periodi lunghi (0 = nessuna): fascia tratteggiata dal (100 − R)% al 100%, solo nell'app. */
+    var reservePct: Int = 0
+        set(v) {
+            field = if (v in 1..99) v else 0
+            describe()
+            invalidate()
+        }
+
     fun set(util: Double, marker: Double?) {
         this.util = util
         this.marker = marker
-        contentDescription = BarParts.describe(util, marker)
+        describe()
         invalidate()
+    }
+
+    private fun describe() {
+        contentDescription = BarParts.describe(util, marker) + (if (reservePct > 0) ", riserva del $reservePct%" else "")
     }
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
@@ -77,8 +89,29 @@ class PaceBarView(context: Context) : View(context) {
         // La barra sta dentro il padding (sopra e sotto c'è spazio vuoto).
         canvas.save()
         canvas.translate(paddingLeft.toFloat(), paddingTop.toFloat())
-        drawPaceBar(canvas, (width - paddingLeft - paddingRight).toFloat(), (height - paddingTop - paddingBottom).toFloat(),
-            util, marker, onDark)
+        val w: Float = (width - paddingLeft - paddingRight).toFloat()
+        val h: Float = (height - paddingTop - paddingBottom).toFloat()
+        drawPaceBar(canvas, w, h, util, marker, onDark)
+        if (reservePct > 0) drawReserveBand(canvas, w, h, reservePct, onDark)   // mod. 43
+        canvas.restore()
+    }
+
+    /** Mod. 43: righe oblique semitrasparenti (alpha 0x55) sulla parte tenuta da parte, dal (100 − R)% al 100%. */
+    private fun drawReserveBand(canvas: Canvas, width: Float, height: Float, reserve: Int, onDark: Boolean) {
+        if (width <= 0f || height <= 0f) return
+        val left: Float = width * (100 - reserve) / 100f
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeWidth = (height / 6f).coerceAtLeast(1.5f)
+            color = if (onDark) 0x55FFFFFF else 0x55000000
+        }
+        canvas.save()
+        canvas.clipRect(left, 0f, width, height)
+        var x: Float = left - height
+        while (x < width) {
+            canvas.drawLine(x, height, x + height, 0f, paint)
+            x += height / 1.5f
+        }
         canvas.restore()
     }
 }

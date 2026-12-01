@@ -77,6 +77,7 @@ class Window:
     work_days: int = 7                     # mod. 3: giorni di uso a settimana (solo periodi lunghi)
     amount: float | None = None            # mod. 14: saldo prepagato (numero), solo righe informative
     expires_at: datetime | None = None     # mod. 52: scadenza dei crediti, solo righe informative
+    fetched_at: datetime | None = None     # mod. 7: ora della lettura (non viene salvata su disco)
 
     @property
     def is_info(self) -> bool:
@@ -108,6 +109,9 @@ class Settings:
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
     expiry_alerts_enabled: bool = False   # mod. 52: avviso 3 giorni prima della scadenza dei crediti
     balance_low: float = 5.0             # mod. 14: sotto questa cifra il saldo è «basso»
+    reserve_pct: int = 0                 # mod. 43: riserva dei periodi lunghi (0, 10, 20 o 30)
+    roomy_alerts_enabled: bool = False   # mod. 58: «molto spazio nella sessione» (spento di default)
+    weekly_summary_enabled: bool = True  # mod. 44: riepilogo del lunedì (acceso di default)
     unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
     unused_long_hours: int = 12
     unused_long_pct: int = 40

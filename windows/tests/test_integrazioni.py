@@ -58,7 +58,8 @@ def test_every_recorded_fixture_is_readable_by_its_parser():
     parsers = {"codex": codex.parse, "kimi": kimi.parse, "grok": grok.parse}
     for f in sorted(FIXTURES.glob("*/registrate/*.json")):
         service = f.parts[-3]
-        if service in parsers and not f.name.endswith(".grpc.json") and "reset-credits" not in f.name:
+        if (service in parsers and not f.name.endswith(".grpc.json") and "reset-credits" not in f.name
+                and "-analytics-" not in f.name):   # mod. 45: Codex Analytics non ha ancora un parser
             assert parsers[service](json.loads(f.read_text(encoding="utf-8"))), f
 
 

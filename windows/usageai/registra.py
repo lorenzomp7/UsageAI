@@ -57,6 +57,8 @@ class Registratore:
         except ValueError:
             return None
         servizio, nome = trovato
+        from .sanifica import pulisci_persone   # mod. 45: nomi delle persone nelle risposte di Codex Analytics
+        dati = pulisci_persone(nome, dati)
         chiave = f"{servizio}/{nome}"
         campi = forma(dati)
         with self._lock:

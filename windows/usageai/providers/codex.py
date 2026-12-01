@@ -23,13 +23,17 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime, timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from ..core import Window, window_label
+from ..core import Window, parse_datetime, window_label
 from .base import ApiError, AuthError, Provider, cookie_header, from_epoch, number, parse_json, request
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
+# Mod. 46: scadenza dei reset dei limiti (forma da CodexBar, MIT: CodexOAuthUsageFetcher.swift). Solo lettura:
+# UsageAI non riscatta mai un reset.
+RESET_CREDITS_URL = "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits"
 SESSION_URL = "https://chatgpt.com/api/auth/session"
 AUTO = "auto:codex-cli"
 APP_SERVER_TIMEOUT = 20.0
@@ -101,7 +105,40 @@ def _resets_note(count, first_expiry: datetime | None = None) -> Window | None:
     if not n or n <= 0:
         return None
     text = f"{int(n)}" + (f" (il primo scade il {_date(first_expiry)})" if first_expiry else "")
-    return Window("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, None, None, note=text)
+    # mod. 46: con la scadenza la riga entra nell'avviso dei crediti in scadenza (mod. 52)
+    return Window("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, None, None, note=text,
+                  expires_at=first_expiry)
+
+
+def reset_first_expiry(data, now: datetime) -> datetime | None:
+    """Mod. 46: risposta di wham/rate-limit-reset-credits → la prima scadenza fra i reset «available» con
+    expires_at nel futuro. None se non ce ne sono, se la risposta non è leggibile o se available_count è negativo.
+    Come codexResetFirstExpiry in CodexResetLogic.kt."""
+    if not isinstance(data, dict):
+        return None
+    count = number(data.get("available_count"))
+    if count is not None and count < 0:
+        return None
+    credits = data.get("credits")
+    if not isinstance(credits, list):
+        return None
+    out = [parse_datetime(c.get("expires_at")) for c in credits
+           if isinstance(c, dict) and c.get("status") == "available"]
+    out = [e for e in out if e is not None and e > now]
+    return min(out) if out else None
+
+
+def with_reset_expiry(windows: list[Window], expiry: datetime | None) -> list[Window]:
+    """Riscrive solo la riga «codex:resets» con la scadenza (nota «1 (il primo scade il 12/12)» ed expires_at).
+    Come withCodexResetExpiry in CodexResetLogic.kt."""
+    if expiry is None:
+        return windows
+    out = []
+    for w in windows:
+        count = "".join(ch for ch in (w.note or "").strip().split(" ")[0] if ch.isdigit()) \
+            if w.key == "codex:resets" else ""
+        out.append(replace(w, note=f"{count} (il primo scade il {_date(expiry)})", expires_at=expiry) if count else w)
+    return out
 
 
 def parse(data: dict) -> list[Window]:
@@ -369,5 +406,17 @@ class CodexProvider(Provider):
         if not windows:
             raise ApiError("Nessun limite di Codex per questo account (serve un piano Plus o superiore).")
         cache["source"] = "web"
-        return windows
+        return self._reset_expiry(http, headers, windows)
+
+    @staticmethod
+    def _reset_expiry(http, headers: dict, windows: list[Window]) -> list[Window]:
+        """Mod. 46: la scadenza dei reset, chiesta solo se c'è la riga «codex:resets» (una richiesta in più solo per
+        chi ha dei reset), con le stesse intestazioni di wham/usage. Un errore qui non toglie le finestre già lette."""
+        if not any(w.key == "codex:resets" for w in windows):
+            return windows
+        try:
+            _, text = request(http, RESET_CREDITS_URL, headers)
+            return with_reset_expiry(windows, reset_first_expiry(parse_json(text), datetime.now(timezone.utc)))
+        except Exception:
+            return windows
 

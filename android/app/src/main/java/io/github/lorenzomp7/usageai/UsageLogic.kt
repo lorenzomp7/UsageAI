@@ -75,6 +75,7 @@ data class UsageWindow(
     val workDays: Int = 7,               // mod. 3: giorni di uso a settimana (solo periodi lunghi)
     val amount: Double? = null,      // mod. 14: saldo prepagato (numero), solo righe informative
     val expiresAt: Instant? = null,  // mod. 52: scadenza dei crediti, solo righe informative
+    val fetchedAt: Instant? = null,   // mod. 7: ora della lettura
 ) {
     val isInfo: Boolean get() = note != null
     val isLong: Boolean get() = length == null || length > SHORT_WINDOW_MAX
@@ -480,6 +481,7 @@ fun windowsToJson(windows: List<UsageWindow>): String = buildJsonArray {
             put("work_days", w.workDays)
             put("amount", w.amount?.takeIf { it.isFinite() })   // mod. 14
             put("expires_at", w.expiresAt?.toString())   // mod. 52
+            put("fetched_at", w.fetchedAt?.toString())   // mod. 7
         })
     }
 }.toString()
@@ -505,6 +507,7 @@ fun windowsFromJson(json: String?): List<UsageWindow> {
             workDays = (o["work_days"] as? JsonPrimitive)?.intOrNull?.takeIf { it in 4..7 } ?: 7,
             amount = (o["amount"] as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() },   // mod. 14
             expiresAt = parseInstant(o.str("expires_at")),   // mod. 52
+            fetchedAt = parseInstant(o.str("fetched_at")),   // mod. 7
         )
     }
 }

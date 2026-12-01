@@ -5,6 +5,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 import java.time.ZoneOffset
@@ -59,5 +60,48 @@ class AvvisiPiuTest {
         assertTrue(windowsToJson(listOf(w)).contains("\"fetched_at\":\"2026-11-27T12:00:00Z\""))
         val old = """[{"provider":"claude","key":"claude:seven_day","label":"Settimana","utilization":10.0}]"""
         assertNull(windowsFromJson(old).single().fetchedAt)
+    }
+
+    // ---------- mod. 46: scadenza dei reset di Codex ----------
+
+    /** I test girano in android/app: le fixture stanno nella cartella fixtures/ della repo. */
+    private fun fixture(path: String): String =
+        listOf(File("../../fixtures/$path"), File("../fixtures/$path"), File("fixtures/$path")).first { it.exists() }.readText()
+
+    private val resetJson: String get() = fixture("codex/wham-reset-credits.CodexRateLimitResetCreditsTests_swift.json")
+
+    @Test fun codexResetFirstExpirySkipsExpiredAndUnknown() {
+        val july1 = Instant.parse("2026-07-01T00:00:00Z")
+        // salta quella già scaduta (17/06) e lo stato sconosciuto (10/07): la prima è il 12/07
+        assertEquals(Instant.parse("2026-07-12T04:03:43.263391Z"), codexResetFirstExpiry(resetJson, july1))
+        assertNull(codexResetFirstExpiry(resetJson, Instant.parse("2026-08-01T00:00:00Z")))   // nessuna valida
+        assertNull(codexResetFirstExpiry("""{"credits":[{"status":"available","expires_at":"2026-07-12T00:00:00Z"}],"available_count":-1}""", july1))
+        assertNull(codexResetFirstExpiry("""{"credits":[]}""", july1))
+        assertNull(codexResetFirstExpiry("non json", july1))
+    }
+
+    @Test fun withCodexResetExpiryRewritesOnlyResetsRow() {
+        val exp = Instant.parse("2026-12-12T10:00:00Z")
+        val resets = UsageWindow("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, null, null, note = "1")
+        val credits = UsageWindow("codex", "codex:credits", "Crediti ChatGPT", 0.0, null, null, note = "5 rimasti")
+        val out = withCodexResetExpiry(listOf(session(10.0, now, key = "codex:primary_window", provider = "codex"), resets, credits), exp, utc)
+        val r = out.single { it.key == "codex:resets" }
+        assertEquals("1 (il primo scade il 12/12)", r.note)
+        assertEquals(exp, r.expiresAt)
+        assertEquals(credits, out.single { it.key == "codex:credits" })
+        assertNull(out.single { it.key == "codex:primary_window" }.expiresAt)
+        assertEquals(listOf(resets), withCodexResetExpiry(listOf(resets), null, utc))
+    }
+
+    @Test fun codexResetsUseExpiryAlert() {
+        val exp = now.plus(h(70))
+        val resets = withCodexResetExpiry(
+            listOf(UsageWindow("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, null, null, note = "1")), exp, utc)
+        val (alerts, keys) = expiryAlerts(resets, now, true, emptySet())
+        val a = alerts.single()
+        assertEquals("ChatGPT/Codex: reset dei limiti disponibili", a.title)
+        assertEquals("1 (il primo scade il 30/11) (tra 2 g 22 h). Usali prima che scadano.", a.text)
+        assertEquals(setOf("codex:resets:${exp.epochSecond}"), keys)
+        assertTrue(expiryAlerts(resets, now, false, emptySet()).first.isEmpty())   // interruttore spento
     }
 }

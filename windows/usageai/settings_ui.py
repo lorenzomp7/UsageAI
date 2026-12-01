@@ -264,8 +264,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                       "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
-    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity)", settings.expiry_alerts_enabled)   # mod. 52
-    balance_low = entry("Saldo prepagato basso sotto (DeepSeek)", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
+    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex)",
+                       settings.expiry_alerts_enabled)   # mod. 52 e 46
+    balance_low = entry("Saldo prepagato basso sotto", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
     status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",

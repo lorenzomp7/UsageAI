@@ -51,8 +51,8 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Giorni di uso a settimana | tutti (7) | Ritmo, previsione e quota contano solo lun-sab, lun-ven o lun-gio |
 | Quota giornaliera | acceso | L'avviso sul 14,29% al giorno (con lun-ven il 20%) |
 | Accesso scaduto | acceso | L'avviso quando una credenziale scade |
-| Crediti in scadenza | spento | L'avviso 3 giorni prima che scadano crediti di Perplexity |
-| Saldo prepagato basso | sotto 5 | La riga «Saldo» di DeepSeek diventa arancione (su Windows con «⚠») sotto questa cifra, nella valuta del saldo |
+| Crediti in scadenza | spento | L'avviso 3 giorni prima che scadano crediti di Perplexity o il primo reset dei limiti di Codex |
+| Saldo prepagato basso | sotto 5 | La riga «Saldo» dei servizi prepagati diventa arancione (su Windows con «⚠») sotto questa cifra, nella valuta del saldo |
 | Avviso di reset | spento | L'avviso «di nuovo disponibile» quando una finestra quasi esaurita si azzera |
 | Stato dei servizi | acceso | Il pallino giallo o rosso accanto a Claude, ChatGPT/Codex, Cursor, Copilot e Gemini |
 | Disservizi gravi | spento | La notifica quando inizia un disservizio grave (mai nelle ore di silenzio) |
@@ -299,7 +299,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - z.ai e DeepSeek usano le chiavi API ufficiali; per z.ai i limiti arrivano da un indirizzo non documentato (lo stesso di CodexBar), il saldo di DeepSeek dall'API documentata. DeepSeek ha solo la riga informativa del saldo, senza percentuale: se lo scegli in un widget mostra «nessun dato». Il reset della sessione di 5 ore viene scartato se z.ai lo dà più lontano di 5 ore.
 - Grok legge solo i crediti di SuperGrok tramite il login della CLI (o «Codice», che usa lo stesso accesso); i limiti dell'app grok.com non sono ancora coperti.
 - «Codice» per Codex e Grok usa gli identificativi client delle CLI ufficiali: i produttori potrebbero cambiarli o limitarli. Per questo restano anche gli altri modi di accesso.
-- Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi.
+- Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi. La riga dei reset di Codex dice anche quando scade il primo («1 (il primo scade il 12/12)», su Android e su Windows) e, con «Crediti in scadenza» acceso, avvisa 3 giorni prima. UsageAI non riscatta mai un reset.
 - Copilot: l'API `copilot_internal` non è garantito che accetti ogni tipo di token; il token di GitHub CLI è quello più probabile. Anche il token di «Accedi con GitHub» (permesso `read:user`) va ancora provato su un account vero. Se ricevi «token non accettato», dimmelo. GitHub concede al massimo 50 richieste di codice all'ora per app.
 - Le credenziali danno accesso ai tuoi account: restano sul dispositivo e vengono mandate solo al sito del rispettivo servizio.
 

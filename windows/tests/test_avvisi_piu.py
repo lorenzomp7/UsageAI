@@ -116,3 +116,105 @@ def test_menu_says_how_old_the_data_is(tmp_path, monkeypatch):
     p.fail = False
     a.check_once()
     assert not any("dato di" in line for line in a.menu_lines())
+
+
+# ---------- mod. 46: scadenza dei reset di Codex ----------
+
+import json  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+from usageai import saldi  # noqa: E402
+from usageai.providers import codex  # noqa: E402
+
+FIXTURES = Path(__file__).resolve().parents[2] / "fixtures"
+
+
+def fixture(path):
+    return json.loads((FIXTURES / path).read_text(encoding="utf-8"))
+
+
+RESET_FX = "codex/wham-reset-credits.CodexRateLimitResetCreditsTests_swift.json"
+
+
+def test_codex_reset_first_expiry_skips_expired_and_unknown():
+    july1 = datetime(2026, 7, 1, tzinfo=UTC)
+    data = fixture(RESET_FX)
+    assert codex.reset_first_expiry(data, july1) == datetime(2026, 7, 12, 4, 3, 43, 263391, tzinfo=UTC)
+    assert codex.reset_first_expiry(data, datetime(2026, 8, 1, tzinfo=UTC)) is None
+    bad = {"credits": [{"status": "available", "expires_at": "2026-07-12T00:00:00Z"}], "available_count": -1}
+    assert codex.reset_first_expiry(bad, july1) is None
+    assert codex.reset_first_expiry({"credits": []}, july1) is None
+    assert codex.reset_first_expiry("non json", july1) is None
+
+
+def test_with_reset_expiry_rewrites_only_resets_row(monkeypatch):
+    monkeypatch.setattr(codex, "_date", lambda dt: dt.astimezone(UTC).strftime("%d/%m") if dt else "")
+    exp = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+    resets = Window("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, None, None, note="1")
+    credits = Window("codex", "codex:credits", "Crediti ChatGPT", 0.0, None, None, note="5 rimasti")
+    out = {w.key: w for w in codex.with_reset_expiry([resets, credits], exp)}
+    assert out["codex:resets"].note == "1 (il primo scade il 12/12)"
+    assert out["codex:resets"].expires_at == exp
+    assert out["codex:credits"] == credits
+    assert codex.with_reset_expiry([resets], None) == [resets]
+
+
+def test_codex_resets_use_expiry_alert(monkeypatch):
+    monkeypatch.setattr(codex, "_date", lambda dt: dt.astimezone(UTC).strftime("%d/%m") if dt else "")
+    exp = NOW + timedelta(hours=70)
+    ws = codex.with_reset_expiry(
+        [Window("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, None, None, note="1")], exp)
+    alerts, keys = saldi.expiry_alerts(ws, NOW, True, set())
+    assert [a.title for a in alerts] == ["ChatGPT/Codex: reset dei limiti disponibili"]
+    assert alerts[0].text == "1 (il primo scade il 30/11) (tra 2 g 22 h). Usali prima che scadano."
+    assert keys == {f"codex:resets:{int(exp.timestamp())}"}
+    assert saldi.expiry_alerts(ws, NOW, False, set())[0] == []
+
+
+def test_app_server_resets_have_expires_at():
+    ws = {w.key: w for w in codex.parse_app_server(fixture("codex/app-server-rateLimits-read.rate_limits_rs.json"))}
+    assert ws["codex:resets"].expires_at == datetime.fromtimestamp(1784246400, UTC)
+
+
+class _Http:
+    """Risponde a wham/usage e (se c'è) a rate-limit-reset-credits; ricorda gli indirizzi chiesti."""
+    def __init__(self, usage, resets=None, status=200):
+        self.usage, self.resets, self.status, self.urls = usage, resets, status, []
+
+    def get(self, url, headers=None, timeout=None):
+        self.urls.append(url)
+
+        class R:
+            pass
+        r = R()
+        if "auth/session" in url:
+            r.status_code, r.text = 200, json.dumps({"accessToken": "tok"})
+        elif url == codex.RESET_CREDITS_URL:
+            r.status_code, r.text = self.status, json.dumps(self.resets)
+        else:
+            r.status_code, r.text = 200, json.dumps(self.usage)
+        return r
+
+
+def _usage(with_resets: bool):
+    data = {"rate_limit": {"primary_window": {"used_percent": 10, "limit_window_seconds": 18000,
+                                              "reset_at": 1767225600}}}
+    if with_resets:
+        data["rate_limit_reset_credits"] = {"available_count": 1}
+    return data
+
+
+def test_web_fetch_asks_reset_credits_only_with_resets():
+    future = (datetime.now(UTC) + timedelta(days=5)).isoformat()
+    resets = {"credits": [{"id": "x", "status": "available", "expires_at": future}], "available_count": 1}
+    http = _Http(_usage(True), resets)
+    ws = {w.key: w for w in codex.CodexProvider(find_exe=lambda: None).fetch("a=b", http, {})}
+    assert codex.RESET_CREDITS_URL in http.urls
+    assert ws["codex:resets"].expires_at is not None and "(il primo scade il " in ws["codex:resets"].note
+    http = _Http(_usage(False))
+    codex.CodexProvider(find_exe=lambda: None).fetch("a=b", http, {})
+    assert codex.RESET_CREDITS_URL not in http.urls
+    # un errore della richiesta in più non toglie le finestre
+    http = _Http(_usage(True), {"x": 1}, status=500)
+    ws = {w.key: w for w in codex.CodexProvider(find_exe=lambda: None).fetch("a=b", http, {})}
+    assert ws["codex:resets"].note == "1" and ws["codex:resets"].expires_at is None

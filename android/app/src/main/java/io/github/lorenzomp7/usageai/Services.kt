@@ -296,7 +296,7 @@ object CodexService : Service(
         if (usage.status == 401) throw AuthException("Accesso a ChatGPT scaduto: rifai «Codice».")
         val windows = Parsers.codex(Http.require(usage))
         if (windows.isEmpty()) throw ApiException("Nessun limite di Codex per questo account (serve un piano Plus o superiore).")
-        return windows
+        return resetExpiry(http, headers, windows, false)   // mod. 46
     }
 
     override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
@@ -307,11 +307,29 @@ object CodexService : Service(
             mapOf("Accept" to "application/json", "Cookie" to cookie), viaWebView)
         val token = Parsers.codexAccessToken(Http.require(session))
             ?: throw AuthException("Sessione di chatgpt.com scaduta: rifai l'accesso.")
-        val usage = http.fetch("https://chatgpt.com/backend-api/wham/usage",
-            mapOf("Accept" to "application/json", "Cookie" to cookie, "Authorization" to "Bearer $token"), viaWebView)
+        val headers = mapOf("Accept" to "application/json", "Cookie" to cookie, "Authorization" to "Bearer $token")
+        val usage = http.fetch("https://chatgpt.com/backend-api/wham/usage", headers, viaWebView)
         val windows = Parsers.codex(Http.require(usage))
         if (windows.isEmpty()) throw ApiException("Nessun limite di Codex per questo account (serve un piano Plus o superiore).")
-        return windows
+        return resetExpiry(http, headers, windows, viaWebView)   // mod. 46
+    }
+
+    /**
+     * Mod. 46: scadenza dei reset dei limiti, chiesta solo se c'è la riga «codex:resets» (una richiesta in più solo per
+     * chi ha dei reset), con le stesse intestazioni di wham/usage. Un errore qui non toglie le finestre già lette.
+     * UsageAI non riscatta mai un reset.
+     */
+    private suspend fun resetExpiry(http: Http, headers: Map<String, String>, windows: List<UsageWindow>,
+                                    viaWebView: Boolean): List<UsageWindow> {
+        if (windows.none { it.key == "codex:resets" }) return windows
+        return try {
+            val r = http.fetch("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits", headers, viaWebView)
+            if (r.status != 200) windows else withCodexResetExpiry(windows, codexResetFirstExpiry(r.body, Instant.now()))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            windows
+        }
     }
 }
 

@@ -260,4 +260,79 @@ class AvvisiPiuTest {
         assertNull(weeklySummary(emptyList(), windows, at, rome))
         assertEquals("info", alertChannelOf(a.key))
     }
+
+    // ---------- mod. 55: intervallo della previsione ----------
+
+    private val base: DoubleArray = DoubleArray(24).also { b ->
+        listOf(9, 10, 11, 12).forEach { b[it] = 0.6 }
+        listOf(14, 15, 16, 17, 18).forEach { b[it] = 0.8 }
+        listOf(20, 21, 22).forEach { b[it] = 0.3 }
+    }
+    private val start: Instant = Instant.parse("2026-10-01T00:00:00Z")   // giovedì; reset settimanali da qui
+    private val key7 = "claude:seven_day"
+
+    private class Sim(val points: List<Punto>, val uses: Map<Long, Double>, val finals: Map<Long, Double>)
+
+    /**
+     * Una misura all'ora per [days] giorni (l'uso all'istante della misura; l'aumento dell'ora h arriva nella misura
+     * delle h+1): profilo orario con rumore (fattore del giorno e dell'ora, seme fisso), reset ogni 7 giorni.
+     */
+    private fun simulate(days: Int = 60, seed: Long = 7): Sim {
+        val rnd = java.util.Random(seed)
+        fun uniform(a: Double, b: Double): Double = a + (b - a) * rnd.nextDouble()
+        val points = mutableListOf<Punto>()
+        val uses = HashMap<Long, Double>()
+        val finals = HashMap<Long, Double>()
+        var u = 0.0
+        for (d in 0 until days) {
+            val factor = uniform(0.5, 1.5)
+            for (hh in 0 until 24) {
+                val t: Instant = start.plus(Duration.ofDays(d.toLong())).plus(h(hh.toLong()))
+                val reset: Instant = start.plus(Duration.ofDays(7L * (d / 7 + 1)))
+                if (t == reset.minus(Duration.ofDays(7))) u = 0.0
+                uses[t.epochSecond] = u
+                points += Punto(t.epochSecond, key7, Math.round(u * 10.0) / 10.0, reset.epochSecond)
+                u += base[hh] * factor * uniform(0.7, 1.3)
+                finals[reset.epochSecond] = u
+            }
+        }
+        return Sim(points, uses, finals)
+    }
+
+    @Test fun forecastRangeCoversTruth80Percent() {
+        val sim = simulate()
+        val rnd = java.util.Random(3)
+        var hits = 0
+        for (i in 0 until 20) {
+            val day: Long = 36L + (i * 13L) / 20L
+            val t: Instant = start.plus(Duration.ofDays(day)).plus(h(rnd.nextInt(24).toLong()))
+            val reset: Instant = start.plus(Duration.ofDays(7L * (day / 7 + 1)))
+            val nowU: Double = sim.uses.getValue(t.epochSecond)
+            val truth: Double = sim.finals.getValue(reset.epochSecond)
+            val r = forecastRange(sim.points, week(nowU, reset), t, utc)!!
+            assertTrue(r.first <= r.second)
+            if (truth >= r.first - 0.5 && truth <= r.second + 0.5) hits++
+        }
+        assertTrue("dentro l'intervallo: $hits su 20", hits >= 16)
+    }
+
+    @Test fun forecastRangeNeeds14DaysAndLongWindow() {
+        val short = simulate(days = 14)
+        val t: Instant = start.plus(Duration.ofDays(13)).plus(h(12))
+        assertEquals(13, hourlyProfiles(short.points, key7, t, utc).size)
+        assertNull(forecastRange(short.points, week(10.0, start.plus(Duration.ofDays(14))), t, utc))
+        val ok = simulate(days = 20)
+        val t2: Instant = start.plus(Duration.ofDays(19)).plus(h(12))
+        assertTrue(forecastRange(ok.points, week(10.0, start.plus(Duration.ofDays(21))), t2, utc) != null)
+        assertNull(forecastRange(ok.points, session(10.0, t2.plus(h(5)), key = key7), t2, utc))
+        assertNull(forecastRange(ok.points, week(10.0, null), t2, utc))
+        assertEquals(14, RANGE_MIN_DAYS)
+    }
+
+    @Test fun forecastRangeTextArticles() {
+        assertEquals("Intervallo probabile al reset: tra il 70% e il 95%", forecastRangeText(70.0 to 95.0))
+        assertEquals("Intervallo probabile al reset: tra il 70% e l'80%", forecastRangeText(70.2 to 79.6))
+        assertEquals("Intervallo probabile al reset: tra l'8% e l'11%", forecastRangeText(8.0 to 11.0))
+        assertEquals("Intervallo probabile al reset: circa il 50%", forecastRangeText(50.0 to 50.2))
+    }
 }

@@ -315,6 +315,7 @@ class MainActivity : Activity() {
                 })
                 row.addView(text(formatReset(w.resetsAt, now), 13f, dim = 0.7f))
                 forecastText(w, now)?.let { row.addView(text(it, 13f, dim = 0.7f)) }
+                if (w.isLong) AvvisiPiuPrefs.forecastRange(this, w.key)?.let { row.addView(text(forecastRangeText(it), 13f, dim = 0.7f)) }   // mod. 55
                 // mod. 2: riserva o deficit e budget, sempre per i periodi lunghi
                 if (w.isLong) paceLine(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
                 todayText(w, state[w.key])?.let { row.addView(text("Oggi: ${it.removePrefix("oggi ")}", 13f, dim = 0.7f)) }

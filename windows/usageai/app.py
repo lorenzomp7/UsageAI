@@ -15,7 +15,7 @@ from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from . import saldi   # mod. 14 e 52
-from . import dato_fermo, piu, prossimi_reset   # mod. 7, 43, 49
+from . import dato_fermo, piu, prossimi_reset   # mod. 7, 43, 44, 49, 55, 58
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
@@ -317,6 +317,9 @@ class UsageApp:
                 ft = forecast_text(w, now)
                 if ft:
                     lines.append(f"      {ft}")
+                rng = getattr(self, "intervalli", {}).get(w.key) if w.is_long else None   # mod. 55
+                if rng:
+                    lines.append(f"      {piu.forecast_range_text(rng)}")
                 if w.is_long:   # mod. 2: riserva o deficit e budget, sempre
                     pt = pace_line(w, now)
                     if pt:

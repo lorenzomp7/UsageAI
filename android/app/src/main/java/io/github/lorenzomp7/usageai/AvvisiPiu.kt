@@ -3,9 +3,12 @@ package io.github.lorenzomp7.usageai
 import android.content.Context
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import java.time.Instant
 
 /**
@@ -19,6 +22,7 @@ object AvvisiPiuPrefs {
     private const val ROOMY_NOTIFIED = "roomy_notified"
     private const val MONDAY_ON = "monday_on"
     private const val MONDAY_LAST = "monday_last"
+    private const val FORECAST_RANGES = "forecast_ranges"
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("usageai", Context.MODE_PRIVATE)
 
@@ -67,6 +71,27 @@ object AvvisiPiuPrefs {
     fun setMondayLast(context: Context, week: String) {
         prefs(context).edit().putString(MONDAY_LAST, week).apply()
     }
+
+    /** Mod. 55: intervalli della previsione calcolati nel controllo, per chiave della finestra: {"chiave": [p10, p90]}. */
+    fun forecastRanges(context: Context): Map<String, Pair<Double, Double>> {
+        val raw = prefs(context).getString(FORECAST_RANGES, null) ?: return emptyMap()
+        val o = runCatching { Json.parseToJsonElement(raw) as? JsonObject }.getOrNull() ?: return emptyMap()
+        return o.mapNotNull { (k, v) ->
+            val a = v as? JsonArray ?: return@mapNotNull null
+            val lo: Double = (a.getOrNull(0) as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+            val hi: Double = (a.getOrNull(1) as? JsonPrimitive)?.doubleOrNull ?: return@mapNotNull null
+            if (lo.isFinite() && hi.isFinite()) k to (lo to hi) else null
+        }.toMap()
+    }
+
+    fun forecastRange(context: Context, key: String): Pair<Double, Double>? = forecastRanges(context)[key]
+
+    fun setForecastRanges(context: Context, ranges: Map<String, Pair<Double, Double>>) {
+        val json = buildJsonObject {
+            for ((k, r) in ranges.toSortedMap()) put(k, buildJsonArray { add(JsonPrimitive(r.first)); add(JsonPrimitive(r.second)) })
+        }
+        prefs(context).edit().putString(FORECAST_RANGES, json.toString()).apply()
+    }
 }
 
 /** Avvisi in più, aggiunti a quelli del controllo in UsageWorker. Un errore qui non ferma mai il controllo. */
@@ -101,6 +126,12 @@ object AvvisiPiu {
                 }
             }
         }.onFailure { DiagLog.internal(context, "Riepilogo del lunedì: ${it.javaClass.simpleName}") }
+        runCatching {   // mod. 55: intervallo della previsione, calcolato qui e letto dalla schermata
+            val long: List<UsageWindow> = windows.filter { !it.isInfo && it.isLong && it.resetsAt != null && it.length != null }
+            val ranges: Map<String, Pair<Double, Double>> =
+                if (long.isEmpty()) emptyMap() else long.mapNotNull { w -> forecastRange(punti(), w, now)?.let { w.key to it } }.toMap()
+            if (ranges != AvvisiPiuPrefs.forecastRanges(context)) AvvisiPiuPrefs.setForecastRanges(context, ranges)
+        }.onFailure { DiagLog.internal(context, "Intervallo della previsione: ${it.javaClass.simpleName}") }
         return out
     }
 }

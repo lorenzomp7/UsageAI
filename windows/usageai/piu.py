@@ -1,5 +1,5 @@
 """Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58),
-riepilogo del lunedì (mod. 44).
+riepilogo del lunedì (mod. 44), intervallo della previsione (mod. 55).
 
 È la stessa logica di AvvisiPiuLogic.kt dell'app Android (stessi nomi in snake_case). Gli insiemi delle chiavi già
 avvisate stanno in caches["piu"] (state.json), che l'app salva subito dopo il controllo.
@@ -7,12 +7,15 @@ avvisate stanno in caches["piu"] (state.json), che l'app salva subito dopo il co
 from __future__ import annotations
 
 import logging
+import math
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 from . import storage, storico
 from .core import Alert, Window, daily_quota, format_reset, pct_al, pct_articolo, round_pct
 from .quiet import is_quiet
 from .saldi import in_text
+from .workdays import is_work_day
 
 log = logging.getLogger("usageai")
 
@@ -180,6 +183,72 @@ def weekly_summary(points: list, windows: list[Window], now: datetime, tz=None) 
     return Alert(f"riepilogo:{_iso_week(now, tz)}:riepilogo", "UsageAI: la tua settimana", "; ".join(parts))
 
 
+# ---------- mod. 55: intervallo della previsione ----------
+
+RANGE_MIN_DAYS = 14        # giorni con dati che servono (D12)
+_RANGE_MAX_GAP_S = 2 * 3600
+
+
+def hourly_profiles(points: list, key: str, now: datetime, tz=None, work_days: int = 7) -> list[list[float]]:
+    """Un profilo di 24 aumenti orari per ogni giorno passato con dati (ultimi 30 giorni, oggi escluso), come
+    hourlyProfiles in AvvisiPiuLogic.kt: aumenti fra misure consecutive (stesso reset, al massimo 2 ore, ≥ 0)
+    nell'ora locale della misura più nuova; con i giorni di uso contano solo i giorni di uso."""
+    today = now.astimezone(tz).date()
+    first = today - timedelta(days=storico.STORICO_DAYS)
+    mine = sorted((p for p in points if p.key == key and p.t <= now.timestamp()), key=lambda p: p.t)
+    days: dict = {}
+    for a, b in zip(mine, mine[1:]):
+        if b.t - a.t > _RANGE_MAX_GAP_S or not _same_reset(a.reset, b.reset) or b.u < a.u:
+            continue
+        t = datetime.fromtimestamp(b.t, timezone.utc).astimezone(tz)
+        day = t.date()
+        if day >= today or day < first or not is_work_day(day.weekday(), work_days):
+            continue
+        days.setdefault(day, [0.0] * 24)[t.hour] += b.u - a.u
+    return [days[d] for d in sorted(days)]
+
+
+def _percentile(values: list[float], p: float) -> float:
+    if len(values) == 1:
+        return values[0]
+    pos = p * (len(values) - 1)
+    lo = int(pos)
+    hi = min(lo + 1, len(values) - 1)
+    return values[lo] + (values[hi] - values[lo]) * (pos - lo)
+
+
+def forecast_range(points: list, w: Window, now: datetime, tz=None) -> tuple[float, float] | None:
+    """Intervallo probabile al reset (10° e 90° percentile, limitato a 0..999), come forecastRange: ogni giorno con
+    dati è uno scenario, si sommano ora per ora gli aumenti di quel giorno fino al reset. Solo periodi lunghi con
+    reset e durata e almeno RANGE_MIN_DAYS giorni con dati."""
+    if w.is_info or not w.is_long or w.resets_at is None or not w.length or w.length.total_seconds() <= 0:
+        return None
+    if w.resets_at <= now:
+        return None
+    profiles = hourly_profiles(points, w.key, now, tz, w.work_days)
+    if len(profiles) < RANGE_MIN_DAYS:
+        return None
+    weights = [0.0] * 24
+    t = now
+    while t < w.resets_at:
+        z = t.astimezone(tz)
+        hour_start = z.replace(minute=0, second=0, microsecond=0)
+        nxt = min(hour_start.astimezone(timezone.utc) + timedelta(hours=1), w.resets_at)
+        if is_work_day(z.weekday(), w.work_days):
+            weights[z.hour] += (nxt - t).total_seconds() / 3600.0
+        t = nxt
+    values = sorted(w.utilization + sum(p[h] * weights[h] for h in range(24)) for p in profiles)
+    return (min(999.0, max(0.0, _percentile(values, 0.10))), min(999.0, max(0.0, _percentile(values, 0.90))))
+
+
+def forecast_range_text(r: tuple[float, float]) -> str:
+    """«Intervallo probabile al reset: tra il 70% e il 95%» (come forecastRangeText)."""
+    lo, hi = round_pct(r[0]), round_pct(r[1])
+    if lo == hi:
+        return f"Intervallo probabile al reset: circa {pct_articolo(lo)}"
+    return f"Intervallo probabile al reset: tra {pct_articolo(lo)} e {pct_articolo(hi)}"
+
+
 # ---------- tutto insieme, per l'app ----------
 
 # Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio).
@@ -230,4 +299,16 @@ def avvisi(app, now: datetime) -> list[Alert]:
                     out.append(a)
     except Exception:
         log.exception("riepilogo del lunedì")
+    try:   # mod. 55: intervallo della previsione, letto dal menu in app.intervalli
+        wd = app.settings.work_days if 4 <= app.settings.work_days <= 6 else 7
+        long = [replace(w, work_days=wd) for w in windows
+                if not w.is_info and w.is_long and w.resets_at is not None and w.length]
+        ranges = {}
+        for w in long:
+            r = forecast_range(punti(), w, now)
+            if r is not None and all(math.isfinite(x) for x in r):
+                ranges[w.key] = r
+        app.intervalli = ranges
+    except Exception:
+        log.exception("intervallo della previsione")
     return out

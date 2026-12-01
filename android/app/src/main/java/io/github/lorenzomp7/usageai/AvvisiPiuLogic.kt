@@ -5,13 +5,14 @@ import java.time.Duration
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.time.temporal.IsoFields
 import java.time.temporal.TemporalAdjusters
 import kotlin.math.abs
 
 /*
  * Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58),
- * riepilogo del lunedì (mod. 44). Logica pura, senza Android;
+ * riepilogo del lunedì (mod. 44), intervallo della previsione (mod. 55). Logica pura, senza Android;
  * AvvisiPiu.kt legge le impostazioni e la chiama dal controllo. È la stessa di windows/usageai/piu.py.
  */
 
@@ -186,4 +187,78 @@ fun weeklySummary(points: List<Punto>, windows: List<UsageWindow>, now: Instant,
     }
     if (parts.isEmpty()) return null
     return Alert("riepilogo:${isoWeek(now, zone)}:riepilogo", "UsageAI: la tua settimana", parts.joinToString("; "))
+}
+
+// ---------- mod. 55: intervallo della previsione ----------
+
+/** Giorni con dati che servono per l'intervallo (D12). */
+const val RANGE_MIN_DAYS = 14
+
+/** Distanza massima fra due misure perché il loro aumento conti in un'ora (2 ore). */
+private const val RANGE_MAX_GAP_S = 2L * 3600L
+
+/**
+ * Un profilo di 24 aumenti orari per ogni giorno passato con dati (ultimi 30 giorni, oggi escluso): gli aumenti fra
+ * due misure consecutive della finestra [key] (stesso reset, al massimo 2 ore di distanza, aumento ≥ 0) vanno nell'ora
+ * locale della misura più nuova. Con i giorni di uso (mod. 3) contano solo i giorni di uso.
+ */
+fun hourlyProfiles(points: List<Punto>, key: String, now: Instant, zone: ZoneId = ZoneId.systemDefault(),
+                   workDays: Int = 7): List<DoubleArray> {
+    val today: LocalDate = now.atZone(zone).toLocalDate()
+    val first: LocalDate = today.minusDays(STORICO_DAYS.toLong())
+    val mine: List<Punto> = points.filter { it.key == key && it.t <= now.epochSecond }.sortedBy { it.t }
+    val days = java.util.TreeMap<LocalDate, DoubleArray>()
+    for (i in 1 until mine.size) {
+        val a: Punto = mine[i - 1]
+        val b: Punto = mine[i]
+        if (b.t - a.t > RANGE_MAX_GAP_S || !sameResetS(a.reset, b.reset) || b.u < a.u) continue
+        val z = Instant.ofEpochSecond(b.t).atZone(zone)
+        val day: LocalDate = z.toLocalDate()
+        if (!day.isBefore(today) || day.isBefore(first) || !isWorkDay(day.dayOfWeek, workDays)) continue
+        days.getOrPut(day) { DoubleArray(24) }[z.hour] += b.u - a.u
+    }
+    return days.values.toList()
+}
+
+/** Percentile [p] (0..1) con interpolazione lineare su valori già in ordine. */
+private fun percentile(sorted: List<Double>, p: Double): Double {
+    if (sorted.size == 1) return sorted[0]
+    val pos: Double = p * (sorted.size - 1)
+    val lo: Int = pos.toInt()
+    val hi: Int = minOf(lo + 1, sorted.size - 1)
+    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
+}
+
+/**
+ * Intervallo probabile al reset (10° e 90° percentile, limitato a 0..999), o null. Solo periodi lunghi con reset e
+ * durata e con almeno [RANGE_MIN_DAYS] giorni con dati. Ogni giorno con dati è uno scenario: dal momento attuale al
+ * reset si sommano, ora per ora, gli aumenti di quel giorno nelle stesse ore (frazioni di ora comprese; con i giorni
+ * di uso i giorni che non lo sono non aggiungono nulla). Valore = uso attuale + somma.
+ */
+fun forecastRange(points: List<Punto>, w: UsageWindow, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Pair<Double, Double>? {
+    if (w.isInfo || !w.isLong) return null
+    val reset: Instant = w.resetsAt ?: return null
+    val len = w.length ?: return null
+    if (len.isZero || len.isNegative || !reset.isAfter(now)) return null
+    val profiles: List<DoubleArray> = hourlyProfiles(points, w.key, now, zone, w.workDays)
+    if (profiles.size < RANGE_MIN_DAYS) return null
+    // peso di ogni ora del giorno fra ora e il reset (ore intere e frazioni)
+    val weights = DoubleArray(24)
+    var t: Instant = now
+    while (t.isBefore(reset)) {
+        val z = t.atZone(zone)
+        val next: Instant = z.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant().let { if (it.isAfter(reset)) reset else it }
+        if (isWorkDay(z.dayOfWeek, w.workDays)) weights[z.hour] += Duration.between(t, next).toMillis() / 3_600_000.0
+        t = next
+    }
+    val values: List<Double> = profiles.map { p -> w.utilization + (0 until 24).sumOf { p[it] * weights[it] } }.sorted()
+    return percentile(values, 0.10).coerceIn(0.0, 999.0) to percentile(values, 0.90).coerceIn(0.0, 999.0)
+}
+
+/** «Intervallo probabile al reset: tra il 70% e il 95%» (con gli articoli giusti: «tra il 70% e l'80%»). */
+fun forecastRangeText(range: Pair<Double, Double>): String {
+    val lo: Int = roundPct(range.first)
+    val hi: Int = roundPct(range.second)
+    return if (lo == hi) "Intervallo probabile al reset: circa ${pctArticolo(lo)}"
+    else "Intervallo probabile al reset: tra ${pctArticolo(lo)} e ${pctArticolo(hi)}"
 }

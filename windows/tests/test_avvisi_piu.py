@@ -482,3 +482,89 @@ def test_weekly_summary_in_app_once(tmp_path, monkeypatch):
 def test_settings_window_keeps_weekly_summary(monkeypatch):
     saved, errors = _save_settings_window(monkeypatch, Settings(weekly_summary_enabled=False))
     assert errors == [] and [s.weekly_summary_enabled for s in saved] == [False]
+
+
+# ---------- mod. 55: intervallo della previsione ----------
+
+import random  # noqa: E402
+
+BASE = [0.0] * 24
+for _h in (9, 10, 11, 12):
+    BASE[_h] = 0.6
+for _h in (14, 15, 16, 17, 18):
+    BASE[_h] = 0.8
+for _h in (20, 21, 22):
+    BASE[_h] = 0.3
+START = datetime(2026, 10, 1, tzinfo=UTC)   # giovedì; reset settimanali da qui
+KEY = "claude:seven_day"
+
+
+def _simulate(days=60, seed=7):
+    """Una misura all'ora per `days` giorni (l'uso all'istante della misura; l'aumento dell'ora h arriva nella misura
+    delle h+1): profilo orario con rumore (fattore del giorno e dell'ora), reset ogni 7 giorni. Restituisce i punti,
+    l'uso a ogni ora e l'uso finale di ogni periodo (per reset)."""
+    rnd = random.Random(seed)
+    points, u = [], 0.0
+    uses: dict[int, float] = {}
+    finals: dict[int, float] = {}
+    for d in range(days):
+        factor = rnd.uniform(0.5, 1.5)
+        for h in range(24):
+            t = START + timedelta(days=d, hours=h)
+            reset = START + timedelta(days=7 * (d // 7 + 1))
+            if t == reset - WEEK:
+                u = 0.0
+            uses[int(t.timestamp())] = u
+            points.append(Punto(int(t.timestamp()), KEY, round(u, 1), int(reset.timestamp())))
+            u += BASE[h] * factor * rnd.uniform(0.7, 1.3)
+            finals[int(reset.timestamp())] = u
+    return points, uses, finals
+
+
+def test_forecast_range_covers_truth_80_percent():
+    points, uses, finals = _simulate()
+    rnd = random.Random(3)
+    hits = 0
+    for i in range(20):
+        t = START + timedelta(days=36 + i * 13 / 20, hours=rnd.randrange(24))
+        t = t.replace(minute=0, second=0, microsecond=0)
+        reset = START + timedelta(days=7 * ((t - START).days // 7 + 1))
+        now_u = uses[int(t.timestamp())]
+        truth = finals[int(reset.timestamp())]
+        r = piu.forecast_range(points, week(now_u, reset), t, UTC)
+        assert r is not None and r[0] <= r[1]
+        hits += r[0] - 0.5 <= truth <= r[1] + 0.5
+    assert hits >= 16, hits
+
+
+def test_forecast_range_needs_14_days_and_long_window():
+    points, _, _ = _simulate(days=14)                          # 13 giorni passati con dati il 15° giorno
+    t = START + timedelta(days=13, hours=12)
+    reset = START + timedelta(days=14)
+    assert len(piu.hourly_profiles(points, KEY, t, UTC)) == 13
+    assert piu.forecast_range(points, week(10.0, reset), t, UTC) is None
+    points, _, _ = _simulate(days=20)
+    t = START + timedelta(days=19, hours=12)
+    assert piu.forecast_range(points, week(10.0, START + timedelta(days=21)), t, UTC) is not None
+    assert piu.forecast_range(points, session(10.0, t + H5, key=KEY), t, UTC) is None   # sessione: niente
+    assert piu.forecast_range(points, week(10.0, None), t, UTC) is None                  # senza reset: niente
+
+
+def test_forecast_range_text():
+    assert piu.forecast_range_text((70.0, 95.0)) == "Intervallo probabile al reset: tra il 70% e il 95%"
+    assert piu.forecast_range_text((70.2, 79.6)) == "Intervallo probabile al reset: tra il 70% e l'80%"
+    assert piu.forecast_range_text((8.0, 11.0)) == "Intervallo probabile al reset: tra l'8% e l'11%"
+    assert piu.forecast_range_text((50.0, 50.2)) == "Intervallo probabile al reset: circa il 50%"
+
+
+def test_forecast_range_in_menu(tmp_path, monkeypatch):
+    points, uses, _ = _simulate(days=30)
+    now = START + timedelta(days=29, hours=12)
+    p = _Flaky([week(uses[int(now.timestamp())], START + timedelta(days=35))])
+    a = _app(tmp_path, monkeypatch, [p])
+    a.windows = {"claude": p.result}
+    monkeypatch.setattr(piu.storico, "punti", lambda folder: points)
+    piu.avvisi(a, now)
+    assert KEY in a.intervalli
+    monkeypatch.setattr(app_mod, "datetime", type("D", (), {"now": staticmethod(lambda tz=None: now)}))
+    assert any(line.startswith("      Intervallo probabile al reset: tra ") for line in a.menu_lines())

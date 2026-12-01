@@ -23,7 +23,7 @@ from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
 from . import costi, storico   # mod. 12 e 21
-from . import adattivo, prezzi, server_locale   # mod. 32, 33 e 59
+from . import adattivo, prezzi, riquadro, server_locale   # mod. 32, 33, 59 e 48
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -467,6 +467,16 @@ class UsageApp:
         except OSError:
             log.exception("prezzi personali non aperti")
 
+    # ---------- riquadro sempre in primo piano (mod. 48) ----------
+
+    def toggle_riquadro(self, *_):
+        self.settings.hud_enabled = not self.settings.hud_enabled
+        storage.save_settings(self.settings)
+        if self.settings.hud_enabled:
+            riquadro.avvia(self)
+        else:
+            riquadro.ferma()
+
 
 def run():
     import pystray
@@ -498,6 +508,7 @@ def run():
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
         yield pystray.MenuItem("Storico…", app.open_storico)   # mod. 21
         yield pystray.MenuItem("Costo stimato…", app.open_costi)   # mod. 12
+        yield pystray.MenuItem("Riquadro sempre in primo piano", app.toggle_riquadro, checked=lambda _i: app.settings.hud_enabled)   # mod. 48
         yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41
         yield pystray.MenuItem("Cancella il registro", app.clear_diag)
         yield pystray.MenuItem("Esci", app.quit)
@@ -516,5 +527,6 @@ def run():
         threading.Thread(target=updater.loop, args=(app,), daemon=True).start()
         threading.Thread(target=costi.loop, args=(app,), daemon=True).start()   # mod. 12
         server_locale.applica(app)   # mod. 33
+        riquadro.avvia_se_acceso(app)   # mod. 48
 
     tray.run(setup=setup)

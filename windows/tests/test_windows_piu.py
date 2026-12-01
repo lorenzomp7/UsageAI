@@ -433,3 +433,94 @@ def test_costi_loop_carica_i_prezzi_e_scarica_solo_con_l_app_vera(tmp_path, prez
     del app.aggiorna_prezzi                     # i test e le app finte non scaricano mai
     costi.loop(app, wait=lambda s: True, folder=tmp_path, cartelle=([], []))
     assert scaricati == [1]
+
+
+# ---------- mod. 48: riquadro sempre in primo piano ----------
+
+from usageai import riquadro   # noqa: E402
+from usageai.critical import critical_first   # noqa: E402
+
+
+def _w(pid, label, util, resets_in, hours):
+    return Window(pid, f"{pid}:{label}", label, util, NOW + resets_in, timedelta(hours=hours))
+
+
+def test_righe_le_tre_piu_critiche():
+    ws = [
+        _w("claude", "Sessione 5 ore", 82.0, timedelta(hours=1, minutes=5), 5),
+        _w("codex", "Settimana", 63.0, timedelta(days=3, hours=21), 168),   # ven 4/12 09:00 UTC
+        _w("gemini", "Settimana", 10.0, timedelta(days=5), 168),
+        _w("cursor", "Mese", 100.0, timedelta(days=12), 720),               # esaurita: prima
+        _w("copilot", "Finestra 3 ore", 30.0, timedelta(minutes=42), 3),
+        Window("deepseek", "deepseek:balance", "Saldo", 0.0, None, None, note="4,20 $", amount=4.2),
+    ]
+    attese = [riquadro.riga(w, NOW, timezone.utc) for w in critical_first(ws, NOW)[:3]]
+    out = riquadro.righe(ws, NOW, tz=timezone.utc)
+    assert out == attese and len(out) == 3
+    assert out[0] == "Cursor mese · 100% · 12/12"
+    assert "Claude 5 h · 82% · 1 h 05" in out
+    assert "ChatGPT/Codex sett. · 63% · ven 09:00" in out
+    assert not any("DeepSeek" in r for r in out)
+    assert riquadro.righe(ws, NOW, n=5, tz=timezone.utc)[3:] == [riquadro.riga(w, NOW, timezone.utc)
+                                                                 for w in critical_first(ws, NOW)[3:5]]
+
+
+def test_righe_senza_dati_e_testi():
+    assert riquadro.righe([], NOW) == ["UsageAI · nessun dato"]
+    info = Window("deepseek", "deepseek:balance", "Saldo", 0.0, None, None, note="4,20 $")
+    assert riquadro.righe([info], NOW) == ["UsageAI · nessun dato"]
+    assert riquadro.quando(None, NOW) is None
+    assert riquadro.quando(NOW - timedelta(seconds=1), NOW) == "reset in corso"
+    assert riquadro.quando(NOW + timedelta(minutes=42, seconds=30), NOW) == "42 min"
+    assert riquadro.quando(NOW + timedelta(hours=23, minutes=59), NOW) == "23 h 59"
+    assert riquadro.quando(NOW + timedelta(days=7), NOW, timezone.utc) == "07/12"
+    assert riquadro.etichetta_breve("Finestra 3 ore") == "3 h"
+    assert riquadro.etichetta_breve("Finestra 2 giorni") == "2 g"
+    assert riquadro.etichetta_breve("Uso incluso nel mese di Cursor") == "Uso incluso nel m…"
+    senza_reset = Window("grok", "grok:x", "Settimana", 40.0, None, timedelta(days=7))
+    assert riquadro.riga(senza_reset, NOW) == "Grok sett. · 40%"
+
+
+def test_limita_allo_schermo():
+    assert riquadro.limita(100, 50, 200, 80, 1920, 1080) == (100, 50)
+    assert riquadro.limita(-30, -5, 200, 80, 1920, 1080) == (0, 0)
+    assert riquadro.limita(5000, 5000, 200, 80, 1920, 1080) == (1720, 1000)
+    assert riquadro.limita(10, 10, 3000, 80, 1920, 1080) == (0, 10)
+
+
+def test_riquadro_impostazioni_e_menu(tmp_path, monkeypatch):
+    a = _app(tmp_path, monkeypatch)
+    assert a.settings.hud_enabled is False                 # spento di default
+    avviati, fermati = [], []
+    monkeypatch.setattr(riquadro, "avvia", lambda app: avviati.append(app))
+    monkeypatch.setattr(riquadro, "ferma", lambda: fermati.append(1))
+    a.toggle_riquadro()
+    assert a.settings.hud_enabled is True and avviati == [a] and storage.load_settings().hud_enabled is True
+    a.toggle_riquadro()
+    assert a.settings.hud_enabled is False and fermati == [1]
+    storage.save_settings(Settings(hud_enabled=True, hud_x=-40, hud_y=300))
+    s = storage.load_settings()
+    assert (s.hud_enabled, s.hud_x, s.hud_y) == (True, -40, 300)
+    (tmp_path / "UsageAI" / "config.json").write_text('{"hud_x": true, "hud_y": "3"}', encoding="utf-8")
+    assert (storage.load_settings().hud_x, storage.load_settings().hud_y) == (None, None)
+
+
+def test_riquadro_si_apre_e_si_chiude(tmp_path, monkeypatch):
+    pytest.importorskip("tkinter")
+    import gc
+    # Le variabili tkinter lasciate dai test delle Impostazioni (create nel thread principale) vanno raccolte qui:
+    # raccolte dal thread del riquadro aspetterebbero 1 secondo l'una il mainloop del thread principale.
+    gc.collect()
+    a = _app(tmp_path, monkeypatch, [_Servizio("claude", "Claude")])
+    a.windows["claude"] = [_w("claude", "Sessione 5 ore", 82.0, timedelta(hours=1), 5)]
+    a.settings.hud_enabled = True
+    errori = []
+    monkeypatch.setattr(riquadro.log, "exception", lambda *x, **k: errori.append(x))
+    riquadro.avvia(a, _autoclose_ms=400)
+    t = riquadro._stato["thread"]
+    t.join(10)
+    assert not t.is_alive()
+    if errori:   # nessun display (Linux senza X): il riquadro si spegne da solo con una riga nel registro
+        assert a.settings.hud_enabled is False
+        pytest.skip("nessun display")
+    assert a.settings.hud_enabled is True

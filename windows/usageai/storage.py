@@ -72,6 +72,12 @@ def load_settings() -> Settings:
     sp = raw.get("server_port")
     if isinstance(sp, int) and not isinstance(sp, bool) and 1024 <= sp <= 65535:
         s.server_port = sp
+    if isinstance(raw.get("hud_enabled"), bool):   # mod. 48
+        s.hud_enabled = raw["hud_enabled"]
+    for name in ("hud_x", "hud_y"):
+        v = raw.get(name)
+        if isinstance(v, int) and not isinstance(v, bool) and -100_000 <= v <= 100_000:
+            setattr(s, name, v)
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})

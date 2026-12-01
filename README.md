@@ -64,6 +64,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
 | Controllo adattivo (solo Windows) | spento | L'intervallo che cambia da solo fra 2 e 30 minuti secondo l'uso (vedi sotto) |
 | Server locale (solo Windows) | spento | I valori in JSON su `http://127.0.0.1:8787/usage`, solo per i programmi di questo PC |
+| Riquadro sempre in primo piano (solo Windows) | spento | Il piccolo riquadro con le 3 finestre più critiche, sopra alle altre finestre (si accende dal menu dell'icona) |
 
 Come funzionano:
 
@@ -304,6 +305,13 @@ crediti) hanno `percent` vuoto e il testo in `info`. **Perché solo questo PC**:
 non può leggerlo con un trucco DNS), non manda intestazioni CORS e non contiene credenziali: solo percentuali,
 reset ed errori come nel menu. Per questo non serve un token. Se la porta è occupata arriva una notifica: cambiala
 nelle Impostazioni.
+
+**Riquadro sempre in primo piano** (menu dell'icona → «Riquadro sempre in primo piano»; spento di default; idea di
+Token View): un piccolo riquadro scuro, senza bordi e trasparente al 90%, che resta sopra alle altre finestre con le
+3 finestre più critiche (lo stesso ordine dell'icona), per esempio «Claude 5 h · 82% · 1 h 05» e
+«ChatGPT/Codex sett. · 63% · ven 09:00»; senza dati «UsageAI · nessun dato». Si aggiorna ogni 5 secondi, si
+trascina con il mouse (la posizione resta anche dopo un riavvio) e un doppio clic su una riga apre la pagina del
+consumo di quel servizio. Se tkinter dà un errore il riquadro si spegne da solo, con una riga nel registro.
 
 **Prezzi del costo stimato** (idea di Token View): i prezzi stanno anche in `pricing.json` in cima a questa repo,
 con gli stessi valori di `windows/usageai/prezzi.py`. L'app lo scarica da

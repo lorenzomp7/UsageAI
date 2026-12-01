@@ -74,6 +74,8 @@ class GrokWebTest {
     private val cliPeriodOnly = "grok/cli-billing-solo-periodo.costruita.json"
     private val cliBalance = "grok/cli-billing-saldo.costruita.json"
 
+    private fun extra(configJson: String): GrokProxyExtra = grokProxyExtra("{\"config\":$configJson}")
+
     // ---------------- richieste ----------------
 
     @Test fun requestBodiesAndHeaders() {
@@ -141,5 +143,68 @@ class GrokWebTest {
         assertEquals(listOf("Grok: reset dei limiti disponibili"), alerts.map { it.title })
         assertEquals("1 (il primo scade il 12/09) (tra 2 g 22 h). Usali prima che scadano.", alerts[0].text)
         assertTrue(expiryAlerts(listOf(w), now, false, emptySet()).first.isEmpty())
+    }
+
+    // ---------------- uso per prodotto e saldo ----------------
+
+    @Test fun productsFromFixture() {
+        val e = grokProxyExtra(fixture(cliProducts))
+        assertFalse(e.percentMissing)
+        assertFalse(e.hasPeriod)
+        assertNull(e.prepaid)
+        val p = e.products!!
+        assertEquals("grok:prodotti", p.key)
+        assertEquals("Uso per prodotto", p.label)
+        assertEquals("App Grok 4% · Grok Build 2%", p.note)
+    }
+
+    @Test fun productsRejected() {
+        for (c in listOf(
+            """{"creditUsagePercent":6,"productUsage":[{"product":"GrokChat","usagePercent":4},{"product":"GrokBuild","usagePercent":3.1}]}""",
+            """{"creditUsagePercent":6,"productUsage":[{"product":"GrokChat","usagePercent":6},{"product":"GrokBuild","usagePercent":-1}]}""",
+            """{"creditUsagePercent":6,"productUsage":[{"usagePercent":6}]}""",
+            """{"creditUsagePercent":6,"productUsage":[{"product":"GrokChat","usagePercent":"6"}]}""",
+            """{"creditUsagePercent":6,"productUsage":{"product":"GrokChat","usagePercent":6}}""",
+            """{"productUsage":[{"product":"GrokChat","usagePercent":6}]}""",
+            """{"creditUsagePercent":0,"productUsage":[{"product":"GrokChat","usagePercent":0}]}""",
+            """{"creditUsagePercent":6,"productUsage":[]}""",
+        )) assertNull(c, extra(c).products)
+    }
+
+    @Test fun productsToleranceIsOnePointInclusive() {
+        val ok = extra("""{"creditUsagePercent":6,"productUsage":[{"product":"GrokChat","usagePercent":4},{"product":"GrokBuild","usagePercent":3}]}""")
+        assertEquals("App Grok 4% · Grok Build 3%", ok.products!!.note)
+    }
+
+    @Test fun productsLabelsAndDecimals() {
+        val w = extra("""{"creditUsagePercent":1.71,"productUsage":[{"product":"GrokVoice","usagePercent":1.21},""" +
+            """{"product":"GrokImagine","usagePercent":0.5},{"product":"GrokAppBuilder","usagePercent":0}]}""").products!!
+        assertEquals("Grok Voice 1,2% · Imagine 0,5%", w.note)
+        assertEquals("Grok Voice", grokProductLabel("GrokVoice"))
+        assertEquals("App Builder", grokProductLabel("GrokAppBuilder"))
+        assertTrue(grokProductLabel("UnProdottoConUnNomeMoltoLungo").length <= 20)
+        assertEquals("4%", grokShareText(4.0))
+        assertEquals("4%", grokShareText(3.96))
+        assertEquals("1,2%", grokShareText(1.21))
+    }
+
+    @Test fun prepaidBalance() {
+        fun note(v: String): Pair<String?, Double?>? = extra("""{"prepaidBalance":$v}""").prepaid?.let { it.note to it.amount }
+        assertEquals("14,46 $" to 14.46, note("""{"val":1446}"""))
+        assertEquals("14,46 $" to 14.46, note("""{"val":"1446"}"""))
+        assertEquals("0,00 $" to 0.0, note("{}"))
+        for (bad in listOf("""{"val":-5}""", """{"val":null}""", """{"val":"x"}""", "null", "1446", """{"val":true}""",
+            """{"val":1.5}""", """{"x":1}""")) assertNull(bad, note(bad))
+        val w = extra("""{"prepaidBalance":{"val":1446}}""").prepaid!!
+        assertEquals("grok:prepaid", w.key)
+        assertEquals("Saldo acquistato", w.label)
+        assertTrue(isLowBalance(w, 20.0))
+        assertFalse(isLowBalance(w, 10.0))
+    }
+
+    @Test fun proxyExtraNeverThrows() {
+        for (j in listOf("", "x", "null", "[]", """{"config":null}""", """{"config":[]}""", "{}", "<html>")) {
+            assertEquals(GrokProxyExtra(false, false, null, null), grokProxyExtra(j))
+        }
     }
 }

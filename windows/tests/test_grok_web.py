@@ -130,6 +130,72 @@ def test_resets_row_enters_expiry_alert():
     assert saldi.expiry_alerts([w], now, False, set())[0] == []
 
 
+# ---------------- uso per prodotto e saldo ----------------
+
+def extra(config: dict):
+    return grok.proxy_extra({"config": config})
+
+
+def test_products_from_fixture():
+    missing, has_period, products, prepaid = grok.proxy_extra(json.loads(fixture_text(CLI_PRODUCTS)))
+    assert not missing and not has_period and prepaid is None
+    assert (products.key, products.label) == ("grok:prodotti", "Uso per prodotto")
+    assert products.note == "App Grok 4% · Grok Build 2%" and products.is_info
+
+
+@pytest.mark.parametrize("config", [
+    {"creditUsagePercent": 6, "productUsage": [{"product": "GrokChat", "usagePercent": 4},
+                                               {"product": "GrokBuild", "usagePercent": 3.1}]},     # somma 7,1
+    {"creditUsagePercent": 6, "productUsage": [{"product": "GrokChat", "usagePercent": 6},
+                                               {"product": "GrokBuild", "usagePercent": -1}]},
+    {"creditUsagePercent": 6, "productUsage": [{"usagePercent": 6}]},
+    {"creditUsagePercent": 6, "productUsage": [{"product": "GrokChat", "usagePercent": "6"}]},
+    {"creditUsagePercent": 6, "productUsage": {"product": "GrokChat", "usagePercent": 6}},
+    {"productUsage": [{"product": "GrokChat", "usagePercent": 6}]},                                  # senza totale
+    {"creditUsagePercent": 0, "productUsage": [{"product": "GrokChat", "usagePercent": 0}]},          # tutte a 0
+    {"creditUsagePercent": 6, "productUsage": []},
+])
+def test_products_rejected(config):
+    assert extra(config)[2] is None
+
+
+def test_products_tolerance_is_one_point_inclusive():
+    """Come CodexBar (compositionTolerancePercent = 1.0, confronto <=): somma 7 con totale 6 passa, 7,1 no."""
+    ok = extra({"creditUsagePercent": 6, "productUsage": [{"product": "GrokChat", "usagePercent": 4},
+                                                          {"product": "GrokBuild", "usagePercent": 3}]})[2]
+    assert ok.note == "App Grok 4% · Grok Build 3%"
+
+
+def test_products_labels_and_decimals():
+    w = extra({"creditUsagePercent": 1.71, "productUsage": [
+        {"product": "GrokVoice", "usagePercent": 1.21}, {"product": "GrokImagine", "usagePercent": 0.5},
+        {"product": "GrokAppBuilder", "usagePercent": 0}]})[2]
+    assert w.note == "Grok Voice 1,2% · Imagine 0,5%"
+    assert grok.product_label("GrokVoice") == "Grok Voice"
+    assert grok.product_label("GrokAppBuilder") == "App Builder"
+    assert len(grok.product_label("UnProdottoConUnNomeMoltoLungo")) <= 20
+    assert grok.share_text(4.0) == "4%" and grok.share_text(3.96) == "4%" and grok.share_text(1.21) == "1,2%"
+
+
+def test_prepaid_balance():
+    def note(v):
+        w = extra({"prepaidBalance": v})[3]
+        return None if w is None else (w.note, w.amount)
+    assert note({"val": 1446}) == ("14,46 $", 14.46)
+    assert note({"val": "1446"}) == ("14,46 $", 14.46)
+    assert note({}) == ("0,00 $", 0.0)
+    for bad in ({"val": -5}, {"val": None}, {"val": "x"}, None, 1446, {"val": True}, {"val": 1.5}, {"x": 1}):
+        assert note(bad) is None, bad
+    w = extra({"prepaidBalance": {"val": 1446}})[3]
+    assert (w.key, w.label) == ("grok:prepaid", "Saldo acquistato")
+    assert saldi.is_low_balance(w, 20) and not saldi.is_low_balance(w, 10)
+
+
+def test_proxy_extra_never_raises():
+    for data in (None, [], "x", {"config": None}, {"config": []}, {}):
+        assert grok.proxy_extra(data) == (False, False, None, None)
+
+
 # ---------------- servizio con http finto ----------------
 
 class Resp:
@@ -214,6 +280,12 @@ class _Clock:
         return datetime.fromtimestamp(*a, **k)
 
 
+def test_service_balance_only():
+    http = Http(Resp(200, {"config": {"prepaidBalance": {"val": 1446}}}))
+    ws = BY_ID["grok"].fetch("tok", http, {})
+    assert [w.key for w in ws] == ["grok:prepaid"] and ws[0].note == "14,46 $"
+
+
 def test_service_resets_errors_keep_credits():
     for r in (ConnectionError("rete"), Resp(200, b"<html>upstream error</html>"), Resp(403, b""),
               Resp(200, b"", {"Grpc-Status": "16"})):
@@ -224,6 +296,15 @@ def test_service_resets_errors_keep_credits():
 def test_service_cli_401_is_still_auth_error():
     with pytest.raises(AuthError):
         BY_ID["grok"].fetch("tok", Http(Resp(401, "{}")), {})
+
+
+def test_service_products_and_balance_rows():
+    cli = json.loads(fixture_text(CLI_BALANCE))
+    cli["config"]["productUsage"] = [{"product": "GrokChat", "usagePercent": 20},
+                                     {"product": "GrokBuild", "usagePercent": 9}]
+    ws = BY_ID["grok"].fetch("tok", Http(Resp(200, cli)), {})
+    assert [w.key for w in ws] == ["grok:credits", "grok:prodotti", "grok:prepaid"]
+    assert ws[1].note == "App Grok 20% · Grok Build 9%" and ws[2].amount == 14.46
 
 
 def test_no_token_in_diagnosis(diagnosi):

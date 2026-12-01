@@ -1,0 +1,4 @@
+{"config":{"creditUsagePercent":6,"productUsage":[
+  {"product":"GrokBuild","usagePercent":2},
+  {"product":"GrokChat","usagePercent":4}
+]}}

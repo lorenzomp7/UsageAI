@@ -1,5 +1,14 @@
 package io.github.lorenzomp7.usageai
 
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import java.time.Instant
 import java.time.ZoneId
 
@@ -101,3 +110,95 @@ fun grokResetsWindow(expiries: List<Instant>, zone: ZoneId = ZoneId.systemDefaul
     return UsageWindow("grok", "grok:resets", "Reset dei limiti disponibili", 0.0, null, null,
         note = "${expiries.size} (il primo scade il %02d/%02d)".format(t.dayOfMonth, t.monthValue), expiresAt = first)
 }
+
+/**
+ * Cosa c'è nella risposta dei crediti della CLI oltre alla percentuale: [percentMissing] = la config c'è ma non si ricava
+ * una percentuale con le stesse regole di Parsers.grok; [hasPeriod] = c'è una fine del periodo leggibile; [products] =
+ * riga «Uso per prodotto»; [prepaid] = riga «Saldo acquistato».
+ */
+data class GrokProxyExtra(val percentMissing: Boolean, val hasPeriod: Boolean,
+                          val products: UsageWindow?, val prepaid: UsageWindow?)
+
+/** Mai eccezioni: un JSON rotto dà tutto falso/null (e Parsers.grok darà l'errore di sempre). */
+fun grokProxyExtra(json: String): GrokProxyExtra {
+    val none = GrokProxyExtra(false, false, null, null)
+    val root: JsonObject = runCatching { Json.parseToJsonElement(json.trim()) as? JsonObject }.getOrNull() ?: return none
+    val config: JsonObject = root["config"] as? JsonObject ?: return none
+
+    // Numeri come Parsers.grok: niente booleani, niente NaN o infiniti (anche come stringhe).
+    fun num(e: JsonElement?): Double? {
+        val p = e as? JsonPrimitive ?: return null
+        if (p is JsonNull) return null
+        if (p.booleanOrNull != null && !p.isString) return null
+        return p.doubleOrNull?.takeIf { it.isFinite() }
+    }
+    fun amount(e: JsonElement?): Double? = num((e as? JsonObject)?.get("val")) ?: num(e)
+
+    val reported: Double? = num(config["creditUsagePercent"])
+    var percent: Double? = reported
+    for ((capKey, usedKey) in listOf("monthlyLimit" to "used", "onDemandCap" to "onDemandUsed")) {
+        if (percent != null) break
+        val cap = amount(config[capKey]); val used = amount(config[usedKey])
+        if (cap != null && cap > 0 && used != null) percent = used / cap * 100
+    }
+    fun str(e: JsonElement?): String? = (e as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
+    val hasPeriod: Boolean = parseInstant(str((config["currentPeriod"] as? JsonObject)?.get("end"))) != null ||
+        parseInstant(str(config["billingPeriodEnd"])) != null
+
+    // Uso per prodotto (D4): solo con creditUsagePercent, ogni voce valida e somma entro 1 punto dal totale.
+    val products: UsageWindow? = run {
+        val total: Double = reported ?: return@run null
+        val list = config["productUsage"] as? JsonArray ?: return@run null
+        val shares = list.map { e ->
+            val o = e as? JsonObject ?: return@run null
+            val name = (o["product"] as? JsonPrimitive)?.takeIf { it.isString }?.content?.trim()
+            val p = (o["usagePercent"] as? JsonPrimitive)?.takeIf { !it.isString && it !is JsonNull && it.booleanOrNull == null }
+                ?.doubleOrNull
+            if (name.isNullOrEmpty() || p == null || !p.isFinite() || p < 0) return@run null
+            name to p
+        }
+        if (shares.isEmpty() || kotlin.math.abs(shares.sumOf { it.second } - total) > 1.0) return@run null
+        val shown = shares.filter { it.second > 0 }.sortedByDescending { it.second }
+        if (shown.isEmpty()) return@run null
+        UsageWindow("grok", "grok:prodotti", "Uso per prodotto", 0.0, null, null,
+            note = shown.joinToString(" · ") { "${grokProductLabel(it.first)} ${grokShareText(it.second)}" })
+    }
+
+    // Saldo acquistato (D5): centesimi di USD; {} = 0 confermato; mancante, null, negativo o non valido = niente.
+    val prepaid: UsageWindow? = run {
+        val o = config["prepaidBalance"] as? JsonObject ?: return@run null
+        val cents: Long = if (!o.containsKey("val")) {
+            if (o.isEmpty()) 0L else return@run null
+        } else {
+            val p = o["val"] as? JsonPrimitive ?: return@run null
+            if (p is JsonNull) return@run null
+            if (p.isString) {
+                p.content.takeIf { s -> s.isNotEmpty() && s.length <= 15 && s.all { it in '0'..'9' } }?.toLong()
+            } else {
+                p.doubleOrNull?.takeIf { p.booleanOrNull == null && it.isFinite() && it >= 0 && it <= 1e15 && it == kotlin.math.floor(it) }?.toLong()
+            } ?: return@run null
+        }
+        val usd: Double = cents / 100.0
+        UsageWindow("grok", "grok:prepaid", "Saldo acquistato", 0.0, null, null, note = moneyText(usd, "USD"), amount = usd)
+    }
+    return GrokProxyExtra(percent == null, hasPeriod, products, prepaid)
+}
+
+/** Nome leggibile di un prodotto di Grok; un nome nuovo resta com'è, con uno spazio prima delle maiuscole interne. */
+fun grokProductLabel(product: String): String = when (product) {
+    "GrokChat" -> "App Grok"
+    "GrokBuild" -> "Grok Build"
+    "GrokImagine" -> "Imagine"
+    "GrokAppBuilder" -> "App Builder"
+    else -> buildString {
+        val clean = product.filterNot { it.isISOControl() }.trim()
+        clean.forEachIndexed { i, c ->
+            if (i > 0 && c.isUpperCase() && clean[i - 1].isLowerCase()) append(' ')
+            append(c)
+        }
+    }.take(20).trim()
+}
+
+/** «4%» se il valore è (quasi) intero, altrimenti con un decimale: «1,2%». */
+fun grokShareText(v: Double): String =
+    if (kotlin.math.abs(v - roundPct(v)) < 0.05) "${roundPct(v)}%" else "${fmtPct(v)}%"

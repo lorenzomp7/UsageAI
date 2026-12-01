@@ -1,0 +1,8 @@
+{
+  "_nota": "COSTRUITA, da confermare con una registrazione: crediti con percentuale, periodo corrente e saldo acquistato (prepaidBalance in centesimi di USD: 1446 = 14,46 $), forma da CodexBar (MIT, docs/grok.md r. 375-381, GrokCreditsProxyFetcher.swift r. 111-137). Numeri inventati.",
+  "config": {
+    "creditUsagePercent": 29,
+    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": "2026-11-23T00:00:00Z", "end": "2026-11-30T00:00:00Z"},
+    "prepaidBalance": {"val": 1446}
+  }
+}

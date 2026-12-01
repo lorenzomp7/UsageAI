@@ -531,10 +531,15 @@ object GrokService : Service(
         if (r.status == 401 || r.status == 403) throw AuthException(
             if (oauth != null) "Accesso a Grok scaduto: rifai «Codice»."
             else "Il token di Grok è scaduto: esegui «grok login» e ricopialo, oppure usa «Codice».")
-        // mod. 53: reset dei limiti da grok.com
+        // mod. 53: uso per prodotto, saldo acquistato, reset dei limiti
         val body: String = Http.require(r)
         val token: String = oauth?.access ?: credential.trim()
-        return Parsers.grok(body) + listOfNotNull(remainingResets(http, token, Instant.now()))
+        val now: Instant = Instant.now()
+        val extra: GrokProxyExtra = grokProxyExtra(body)
+        val credits: List<UsageWindow> =
+            if (extra.percentMissing && extra.prepaid != null) emptyList()   // solo saldo: va bene
+            else Parsers.grok(body)                                           // senza niente: errore di sempre
+        return credits + listOfNotNull(extra.products, extra.prepaid, remainingResets(http, token, now))
     }
 
     /**

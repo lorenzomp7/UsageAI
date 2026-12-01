@@ -13,12 +13,14 @@ GrokCreditsProxyFetcher.swift, docs/grok.md e i loro test; solo indirizzi, intes
 from __future__ import annotations
 
 import json
+import math
 import os
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from .. import grpcweb
-from ..core import Window, parse_datetime, window_label
+from ..core import Window, fmt_pct, parse_datetime, round_pct, window_label
+from ..saldi import money_text
 from . import base
 from .base import ApiError, AuthError, Provider, number, parse_json, request
 
@@ -34,10 +36,7 @@ def _amount(v):
     return number(v.get("val")) if isinstance(v, dict) else number(v)
 
 
-def parse(data: dict) -> list[Window]:
-    config = data.get("config") if isinstance(data, dict) else None
-    if not isinstance(config, dict):
-        raise ApiError("Risposta di Grok cambiata.")
+def _percent(config: dict) -> float | None:
     percent = number(config.get("creditUsagePercent"))
     if percent is None:
         # Senza percentuale: crediti del periodo (monthlyLimit/used), poi il tetto on-demand.
@@ -47,6 +46,14 @@ def parse(data: dict) -> list[Window]:
             if cap and used is not None:
                 percent = used / cap * 100
                 break
+    return percent
+
+
+def parse(data: dict) -> list[Window]:
+    config = data.get("config") if isinstance(data, dict) else None
+    if not isinstance(config, dict):
+        raise ApiError("Risposta di Grok cambiata.")
+    percent = _percent(config)
     period = config.get("currentPeriod") if isinstance(config.get("currentPeriod"), dict) else {}
     end = parse_datetime(period.get("end"))
     start = parse_datetime(period.get("start")) if end else parse_datetime(config.get("billingPeriodStart"))
@@ -153,6 +160,88 @@ def resets_window(expiries: list[datetime], tz: tzinfo | None = None) -> Window 
                   note=f"{len(expiries)} (il primo scade il {first.astimezone(tz):%d/%m})", expires_at=first)
 
 
+def product_label(product: str) -> str:
+    """Nome leggibile di un prodotto di Grok; un nome nuovo resta com'è, con uno spazio prima delle maiuscole
+    interne (al massimo 20 caratteri). Come grokProductLabel in GrokWebLogic.kt."""
+    known = {"GrokChat": "App Grok", "GrokBuild": "Grok Build", "GrokImagine": "Imagine",
+             "GrokAppBuilder": "App Builder"}
+    if product in known:
+        return known[product]
+    clean = "".join(c for c in product if not (ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F)).strip()
+    out = ""
+    for i, c in enumerate(clean):
+        if i > 0 and c.isupper() and clean[i - 1].islower():
+            out += " "
+        out += c
+    return out[:20].strip()
+
+
+def share_text(v: float) -> str:
+    """«4%» se il valore è (quasi) intero, altrimenti con un decimale: «1,2%». Come grokShareText."""
+    return f"{round_pct(v)}%" if abs(v - round_pct(v)) < 0.05 else f"{fmt_pct(v)}%"
+
+
+def _json_number(v) -> float | None:
+    """Solo un numero JSON vero (non stringa, non booleano), finito."""
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    try:
+        f = float(v)
+    except OverflowError:
+        return None
+    return f if math.isfinite(f) else None
+
+
+def proxy_extra(data) -> tuple[bool, bool, Window | None, Window | None]:
+    """(percent_missing, has_period, products, prepaid) dalla risposta dei crediti della CLI. percent_missing = la
+    config c'è ma non si ricava una percentuale con le stesse regole di parse(); has_period = c'è una fine del
+    periodo leggibile; products = riga «Uso per prodotto» (D4); prepaid = riga «Saldo acquistato» (D5).
+    Mai eccezioni. Come grokProxyExtra in GrokWebLogic.kt."""
+    config = data.get("config") if isinstance(data, dict) else None
+    if not isinstance(config, dict):
+        return False, False, None, None
+    period = config.get("currentPeriod")
+    has_period = (isinstance(period, dict) and parse_datetime(period.get("end")) is not None) \
+        or parse_datetime(config.get("billingPeriodEnd")) is not None
+
+    products = None
+    total = number(config.get("creditUsagePercent"))
+    items = config.get("productUsage")
+    if total is not None and isinstance(items, list) and items:
+        shares = []
+        for e in items:
+            name = e.get("product") if isinstance(e, dict) else None
+            p = _json_number(e.get("usagePercent")) if isinstance(e, dict) else None
+            if not isinstance(name, str) or not name.strip() or p is None or p < 0:
+                shares = None
+                break
+            shares.append((name.strip(), p))
+        if shares and abs(sum(p for _, p in shares) - total) <= 1.0:
+            shown = sorted((x for x in shares if x[1] > 0), key=lambda x: -x[1])   # stabile: pari restano in ordine
+            if shown:
+                products = Window("grok", "grok:prodotti", "Uso per prodotto", 0.0, None, None,
+                                  note=" · ".join(f"{product_label(n)} {share_text(p)}" for n, p in shown))
+
+    prepaid = None
+    wallet = config.get("prepaidBalance")
+    cents = None
+    if isinstance(wallet, dict):
+        if "val" not in wallet:
+            cents = 0 if not wallet else None
+        else:
+            v = wallet["val"]
+            if isinstance(v, str):
+                cents = int(v) if v and len(v) <= 15 and all("0" <= c <= "9" for c in v) else None
+            else:
+                f = _json_number(v)
+                cents = int(f) if f is not None and 0 <= f <= 1e15 and f == math.floor(f) else None
+    if cents is not None:
+        usd = cents / 100
+        prepaid = Window("grok", "grok:prepaid", "Saldo acquistato", 0.0, None, None,
+                         note=money_text(usd, "USD"), amount=usd)
+    return _percent(config) is None, has_period, products, prepaid
+
+
 def _post_grpc(http, url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, bytes, str | None] | None:
     """POST gRPC-web a grok.com: (stato HTTP, corpo, grpc-status delle intestazioni) o None se la rete non risponde.
     Alla diagnosi solo «(binario, N byte)»; agli osservatori niente (le risposte binarie non si salvano)."""
@@ -220,10 +309,12 @@ class GrokProvider(Provider):
             _, text = request(http, URL, headers)
         except AuthError as e:
             raise AuthError("Il login di Grok è scaduto: esegui «grok login».") from e
-        # mod. 53: reset dei limiti da grok.com
-        windows = parse(parse_json(text))
-        resets = self._remaining_resets(http, token, datetime.now(timezone.utc))
-        return windows + ([resets] if resets is not None else [])
+        # mod. 53: uso per prodotto, saldo acquistato, reset dei limiti
+        data = parse_json(text)
+        now = datetime.now(timezone.utc)
+        percent_missing, _, products, prepaid = proxy_extra(data)
+        credits = [] if percent_missing and prepaid is not None else parse(data)   # solo saldo: va bene
+        return credits + [w for w in (products, prepaid, self._remaining_resets(http, token, now)) if w is not None]
 
     @staticmethod
     def _remaining_resets(http, token: str, now: datetime) -> Window | None:

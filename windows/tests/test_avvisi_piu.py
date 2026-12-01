@@ -344,25 +344,35 @@ def test_reserve_in_app_and_menu(tmp_path, monkeypatch):
 
 
 def _save_settings_window(monkeypatch, settings):
-    """Apre le Impostazioni, preme Invio (Salva) e restituisce le impostazioni salvate e gli errori mostrati."""
+    """Apre le Impostazioni, preme «Salva» e restituisce le impostazioni salvate e gli errori mostrati.
+
+    Come in test_avvisi_reset.py: il command del pulsante «Salva» si intercetta e si chiama con after() dentro il
+    mainloop vero (event_generate("<Return>") sul runner Windows non arriva dal secondo Tk in poi)."""
     tk = pytest.importorskip("tkinter")
     from usageai import settings_ui
     from usageai.providers import PROVIDERS
     saved, errors = [], []
     monkeypatch.setattr(settings_ui.messagebox, "showerror", lambda *a, **k: errors.append(a))
+    found = {}
+    real_button = settings_ui.ttk.Button
 
-    def fake_mainloop(self, n=0):
-        self.update()
-        self.event_generate("<Return>")
-        self.update()
-        try:
-            self.destroy()
-        except tk.TclError:
-            pass
-    monkeypatch.setattr(tk.Tk, "mainloop", fake_mainloop)
+    def spy_button(*args, **kwargs):
+        if kwargs.get("text") == "Salva":
+            found["save"] = kwargs["command"]
+        return real_button(*args, **kwargs)
+
+    real_tk = settings_ui.tk.Tk
+
+    class AutoSaveTk(real_tk):
+        def mainloop(self, n=0):
+            self.after(100, found["save"])
+            super().mainloop(n)
+
+    monkeypatch.setattr(settings_ui.ttk, "Button", spy_button)
+    monkeypatch.setattr(settings_ui.tk, "Tk", AutoSaveTk)
     try:
         settings_ui.open_settings(settings, PROVIDERS, {}, {}, autostart=False,
-                                  on_save=lambda s, c, a: saved.append(s))
+                                  on_save=lambda s, c, a: saved.append(s), _autoclose_ms=5000)
     except tk.TclError as e:  # nessun display (Linux senza X)
         pytest.skip(f"nessun display: {e}")
     return saved, errors

@@ -269,3 +269,132 @@ def test_impostazioni_spunta_gemini_cli(monkeypatch):
     assert iniziale is True and salvate == [{}]                         # già attiva: resta com'è
     iniziale, salvate = _impostazioni_gemini_cli(monkeypatch, {"geminicli": True}, False)
     assert salvate == [{"geminicli": None}]                             # spunta tolta: credenziale cancellata
+
+
+# ---------- mod. 33: server locale ----------
+
+def test_server_chiude_le_connessioni_mute(monkeypatch):
+    import socket
+    from usageai import server_locale
+    assert server_locale._Gestore.timeout == 10
+    monkeypatch.setattr(server_locale._Gestore, "timeout", 0.5)   # 10 s nell'app: qui mezzo secondo
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    porta = s.getsockname()[1]
+    s.close()
+    app = SimpleNamespace(settings=Settings(server_enabled=True, server_port=porta), windows={}, errors={},
+                          providers=[], last_check=None, general_error=None, notify=lambda *a: None)
+    server_locale.applica(app)
+    try:
+        assert server_locale.porta_attiva() == porta
+        muta = socket.create_connection(("127.0.0.1", porta))
+        muta.settimeout(5)
+        inizio = time.monotonic()
+        try:
+            dati = muta.recv(100)           # il server chiude senza rispondere
+        except ConnectionResetError:
+            dati = b""
+        assert dati == b"" and time.monotonic() - inizio < 4
+        muta.close()
+    finally:
+        server_locale.ferma()
+    assert server_locale.porta_attiva() is None
+
+
+# ---------- chiusura dell'app ----------
+
+def test_esci_ferma_riquadro_e_server(tmp_path, monkeypatch):
+    from usageai import app as app_mod
+    from usageai import server_locale
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    fermati = []
+
+    def ferma_rotto():
+        fermati.append("riquadro")
+        raise RuntimeError("tkinter")
+    monkeypatch.setattr(riquadro, "ferma", ferma_rotto)
+    monkeypatch.setattr(server_locale, "ferma", lambda: fermati.append("server"))
+    tray = _Tray()
+    tray.stop = lambda: fermati.append("icona")
+    a = app_mod.UsageApp(providers=[], http=object(), tray=tray)
+    a.quit()
+    assert fermati == ["riquadro", "server", "icona"]   # un errore del primo non blocca gli altri
+    assert a._stop.is_set()
+
+
+# ---------- mod. 59: prezzi ----------
+
+class _RispostaPrezzi:
+    def __init__(self, corpo: bytes, url):
+        self.corpo, self.url = corpo, url
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n=-1):
+        return self.corpo if n < 0 else self.corpo[:n]
+
+
+def test_pricing_json_rifiuta_i_redirect_fuori_da_https(tmp_path, monkeypatch):
+    import json
+    from datetime import datetime, timezone
+    from usageai import prezzi
+    monkeypatch.setattr(prezzi, "_tentativi", {})
+    buono = json.dumps({"aggiornato": "01/12/2026", "prezzi": {"claude-x-1": [1, 1, 1, 1]}}).encode()
+    t = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+    for finale in ("http://raw.githubusercontent.com/lorenzomp7/UsageAI/main/pricing.json", "ftp://x", None):
+        prezzi._tentativi.clear()
+        r = _RispostaPrezzi(buono, finale)
+        if finale is None:
+            del r.url   # risposta senza geturl: rifiutata anche lei
+        else:
+            r.geturl = lambda u=finale: u
+        assert prezzi.aggiorna(tmp_path, lambda req, timeout=None: r, t) is False
+        assert not (tmp_path / prezzi.FILE_REMOTI).exists()
+    prezzi._tentativi.clear()
+    r = _RispostaPrezzi(buono, None)
+    r.geturl = lambda: "https://raw.githubusercontent.com/lorenzomp7/UsageAI/main/pricing.json"
+    try:
+        assert prezzi.aggiorna(tmp_path, lambda req, timeout=None: r, t) is True
+    finally:
+        prezzi.carica_locali(tmp_path / "manca")   # niente prezzi remoti per gli altri test
+
+
+def test_prezzi_personali_scarta_solo_le_voci_non_valide_e_avvisa_una_volta(tmp_path, caplog):
+    import json
+    import logging
+    from usageai import prezzi
+    path = tmp_path / prezzi.FILE_PERSONALI
+    contenuto = {"_nota": "x", "prezzi": {"claude-mio-1": [2, 0.2, 2.5, 10], "claude-rotto-1": [1, 2, 3],
+                                         "gpt-negativo": [-1, 0, 0, 0], "gpt-buono": [1, 0.1, 0, 4]}}
+    path.write_text(json.dumps(contenuto), encoding="utf-8")
+    try:
+        with caplog.at_level(logging.WARNING, logger="usageai"):
+            for _ in range(3):   # una passata del costo stimato dopo l'altra
+                _, personali = prezzi.carica_locali(tmp_path)
+        assert personali == {"claude-mio-1": (2.0, 0.2, 2.5, 10.0), "gpt-buono": (1.0, 0.1, 0.0, 4.0)}
+        assert prezzi.prezzo("claude-mio-1") == (2.0, 0.2, 2.5, 10.0)
+        righe = [r.getMessage() for r in caplog.records if "prezzi personali" in r.getMessage()]
+        assert len(righe) == 1 and "2 voci non valide" in righe[0] and "claude-rotto-1" in righe[0]
+        caplog.clear()
+        path.write_text("{non json", encoding="utf-8")   # contenuto nuovo: un'altra riga, una sola
+        with caplog.at_level(logging.WARNING, logger="usageai"):
+            prezzi.carica_locali(tmp_path)
+            _, personali = prezzi.carica_locali(tmp_path)
+        assert personali == {}
+        righe = [r.getMessage() for r in caplog.records if "prezzi personali" in r.getMessage()]
+        assert righe == [f"prezzi personali non validi: {prezzi.FILE_PERSONALI} ignorato"]
+        caplog.clear()
+        contenuto["prezzi"] = {"claude-mio-1": [2, 0.2, 2.5, 10]}   # tutto a posto: nessuna riga
+        path.write_text(json.dumps(contenuto), encoding="utf-8")
+        with caplog.at_level(logging.WARNING, logger="usageai"):
+            prezzi.carica_locali(tmp_path)
+        assert not [r for r in caplog.records if "prezzi personali" in r.getMessage()]
+        assert prezzi.valida({"prezzi": {"x": [1, 2]}}) is None   # pricing.json della repo: tutto o niente
+        assert prezzi.valida({"prezzi": {"x": [1, 2]}}, scarta_voci=True) == \
+            {"aggiornato": None, "prezzi": {}, "scartate": ["x"]}
+    finally:
+        prezzi.carica_locali(tmp_path / "manca")

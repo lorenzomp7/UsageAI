@@ -15,6 +15,7 @@ Limiti noti (da rivedere se servono):
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -140,6 +141,7 @@ _remoti: dict[str, tuple[float, float, float, float]] = {}
 _remoti_data: str | None = None              # «aggiornato» del pricing.json scaricato
 _personali: dict[str, tuple[float, float, float, float]] = {}
 _tentativi: dict[str, datetime] = {}         # cartella → ultimo download provato (anche non riuscito)
+_segnalati: dict[str, str] = {}              # file dei prezzi personali → impronta del contenuto già segnalato
 
 NOTA_PERSONALI = (
     "Prezzi personali per il costo stimato di UsageAI, in USD per milione di token: [ingresso, ingresso letto "
@@ -160,11 +162,26 @@ def _numero(v) -> float | None:
     return f if math.isfinite(f) and 0 <= f <= PREZZO_MAX else None
 
 
-def valida(data) -> dict | None:
+def _voce(k, v) -> tuple[str, tuple[float, float, float, float]] | None:
+    """(nome normalizzato, 4 numeri) se la voce va: nome stringa fino a 200 caratteri, 4 numeri finiti fra 0 e
+    10000; altrimenti None."""
+    if not isinstance(k, str) or not k.strip() or len(k) > 200:
+        return None
+    if not isinstance(v, list) or len(v) != 4:
+        return None
+    nums = [_numero(x) for x in v]
+    if any(n is None for n in nums):
+        return None
+    return normalizza(k), tuple(nums)   # type: ignore[return-value]
+
+
+def valida(data, scarta_voci: bool = False) -> dict | None:
     """Convalida un pricing.json (o i prezzi personali): {"aggiornato": str | None, "prezzi": {nome: 4 numeri}}.
 
     «prezzi» deve avere al massimo 500 voci, nomi stringa (fino a 200 caratteri) e per ognuno 4 numeri finiti fra 0
     e 10000; altrimenti None (il file intero si scarta). Gli altri campi («fonte», «_nota»…) si ignorano.
+    Con scarta_voci (prezzi personali) una voce che non va si scarta da sola e il resto vale; il risultato ha in più
+    «scartate» (i nomi scartati).
     """
     if not isinstance(data, dict):
         return None
@@ -172,18 +189,21 @@ def valida(data) -> dict | None:
     if not isinstance(prezzi, dict) or len(prezzi) > VOCI_MAX:
         return None
     out: dict[str, tuple[float, float, float, float]] = {}
+    scartate: list[str] = []
     for k, v in prezzi.items():
-        if not isinstance(k, str) or not k.strip() or len(k) > 200:
-            return None
-        if not isinstance(v, list) or len(v) != 4:
-            return None
-        nums = [_numero(x) for x in v]
-        if any(n is None for n in nums):
-            return None
-        out[normalizza(k)] = tuple(nums)   # type: ignore[assignment]
+        voce = _voce(k, v)
+        if voce is None:
+            if not scarta_voci:
+                return None
+            scartate.append(str(k))
+            continue
+        out[voce[0]] = voce[1]
     agg = data.get("aggiornato")
     agg = agg.strip()[:40] if isinstance(agg, str) and agg.strip() else None
-    return {"aggiornato": agg, "prezzi": out}
+    risultato = {"aggiornato": agg, "prezzi": out}
+    if scarta_voci:
+        risultato["scartate"] = scartate
+    return risultato
 
 
 def _leggi(path: Path) -> dict | None:
@@ -193,16 +213,46 @@ def _leggi(path: Path) -> dict | None:
         return None
 
 
+def _leggi_personali(path: Path) -> dict | None:
+    """I prezzi personali: le voci che non vanno si scartano (il resto vale). Un file illeggibile o con la forma
+    sbagliata vale come vuoto. Ogni problema va nel registro una volta sola per contenuto del file (la lettura si
+    ripete a ogni passata del costo stimato)."""
+    try:
+        grezzo = path.read_bytes()
+    except OSError:
+        _segnalati.pop(str(path), None)
+        return None   # manca: nessun problema
+    try:
+        data = json.loads(grezzo.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        data = None
+    v = valida(data, scarta_voci=True)
+    if v is None:
+        problema = f"prezzi personali non validi: {FILE_PERSONALI} ignorato"
+    elif v["scartate"]:
+        n = len(v["scartate"])
+        nomi = ", ".join(x[:40] for x in v["scartate"][:3]) + (", …" if n > 3 else "")
+        problema = (f"prezzi personali: {n} {'voce non valida ignorata' if n == 1 else 'voci non valide ignorate'}"
+                    f" in {FILE_PERSONALI} ({nomi}); servono 4 numeri fra 0 e {PREZZO_MAX:g}")
+    else:
+        problema = None
+    impronta = hashlib.sha256(grezzo).hexdigest()
+    if problema is None:
+        _segnalati.pop(str(path), None)
+    elif _segnalati.get(str(path)) != impronta:
+        _segnalati[str(path)] = impronta
+        log.warning("%s", problema)
+    return v
+
+
 def carica_locali(folder) -> tuple[dict, dict]:
     """Legge la copia locale di pricing.json e i prezzi personali e li mette in uso: (remoti, personali).
-    Un file che manca o non è valido vale come vuoto (con una riga nel registro se non è valido)."""
+    Un file che manca o non è valido vale come vuoto; dei prezzi personali si scartano solo le voci che non vanno
+    (con una riga nel registro, una volta per contenuto)."""
     global _remoti, _remoti_data, _personali
     folder = Path(folder)
     remoti = _leggi(folder / FILE_REMOTI)
-    personali_path = folder / FILE_PERSONALI
-    personali = _leggi(personali_path)
-    if personali is None and personali_path.exists():
-        log.warning("prezzi personali non validi: %s ignorato", FILE_PERSONALI)
+    personali = _leggi_personali(folder / FILE_PERSONALI)
     with _lock:
         _remoti = dict(remoti["prezzi"]) if remoti else {}
         _remoti_data = remoti["aggiornato"] if remoti else None
@@ -223,7 +273,7 @@ def _ultimo_download(folder: Path) -> datetime | None:
 def aggiorna(folder, urlopen=None, now: datetime | None = None) -> bool:
     """Scarica pricing.json dalla repo, al massimo ogni 6 ore (anche dopo un tentativo non riuscito).
 
-    Solo HTTPS, al massimo 256 KB, timeout 10 s. Scrive la copia locale solo se il file è valido e lo mette in uso;
+    Solo HTTPS (anche dopo i redirect), al massimo 256 KB, timeout 10 s. Scrive la copia locale solo se il file è valido e lo mette in uso;
     altrimenti resta quella vecchia. True se ha scritto un file nuovo.
     """
     folder = Path(folder)
@@ -240,6 +290,10 @@ def aggiorna(folder, urlopen=None, now: datetime | None = None) -> bool:
     try:
         req = urllib.request.Request(URL_PREZZI, headers={"User-Agent": "UsageAI", "Accept": "application/json"})
         with urlopen(req, timeout=TIMEOUT_S) as r:
+            finale = str(getattr(r, "geturl", lambda: "")() or "")
+            if not finale.lower().startswith("https://"):   # urllib segue i redirect, anche verso http://
+                log.warning("pricing.json: redirect fuori da HTTPS, ignorato")
+                return False
             corpo = r.read(BYTE_MAX + 1)
     except Exception as e:
         log.info("pricing.json non scaricato (%s): restano i prezzi di prima", type(e).__name__)

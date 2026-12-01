@@ -313,7 +313,8 @@ curl http://127.0.0.1:8787/usage
 crediti) hanno `percent` vuoto e il testo in `info`. **Perché solo questo PC**: il server è legato a `127.0.0.1`
 (mai alla rete), accetta solo le richieste con `Host: 127.0.0.1:<porta>` o `localhost:<porta>` (così una pagina web
 non può leggerlo con un trucco DNS), non manda intestazioni CORS e non contiene credenziali: solo percentuali,
-reset ed errori come nel menu. Per questo non serve un token. Se la porta è occupata arriva una notifica: cambiala
+reset ed errori come nel menu. Per questo non serve un token. Una connessione che non manda niente si chiude dopo 10
+secondi. Se la porta è occupata arriva una notifica (se le notifiche sono accese) e una riga nel registro: cambiala
 nelle Impostazioni.
 
 **Riquadro sempre in primo piano** (menu dell'icona → «Riquadro sempre in primo piano»; spento di default; idea di
@@ -325,13 +326,15 @@ consumo di quel servizio. Se tkinter dà un errore il riquadro si spegne da solo
 
 **Prezzi del costo stimato** (idea di Token View): i prezzi stanno anche in `pricing.json` in cima a questa repo,
 con gli stessi valori di `windows/usageai/prezzi.py`. L'app lo scarica da
-`raw.githubusercontent.com/lorenzomp7/UsageAI/main/pricing.json` all'avvio e ogni 6 ore (solo HTTPS, al massimo
-256 KB, solo numeri convalidati: 4 numeri fra 0 e 10000 per modello, al massimo 500 modelli) e ne tiene una copia in
-`%APPDATA%\UsageAI\prezzi.json`; un file non valido si scarta e restano i prezzi di prima. Così un prezzo nuovo
-arriva senza aggiornare l'app. **Prezzi tuoi**: Impostazioni → Avvisi → «Prezzi personalizzati…» crea e apre
-`%APPDATA%\UsageAI\prezzi_personali.json` (stessa forma, con una nota e un esempio); valgono prima di quelli della
-repo, che valgono prima dei predefiniti. Per tornare ai predefiniti cancella il file. La finestra «Costo stimato»
-dice da dove vengono: «Prezzi: dalla repo, aggiornati al 30/11/2026 (+ 2 personali); cambio 1 $ = 0,92 €».
+`raw.githubusercontent.com/lorenzomp7/UsageAI/main/pricing.json` all'avvio e ogni 6 ore (solo HTTPS, anche dopo i
+redirect, al massimo 256 KB, solo numeri convalidati: 4 numeri fra 0 e 10000 per modello, al massimo 500 modelli) e
+ne tiene una copia in `%APPDATA%\UsageAI\prezzi.json`; un file non valido si scarta e restano i prezzi di prima. Così
+un prezzo nuovo arriva senza aggiornare l'app. **Prezzi tuoi**: Impostazioni → Avvisi → «Prezzi personalizzati…»
+crea e apre `%APPDATA%\UsageAI\prezzi_personali.json` (stessa forma, con una nota e un esempio); valgono prima di
+quelli della repo, che valgono prima dei predefiniti. Una voce scritta male (non 4 numeri fra 0 e 10000) si scarta da
+sola e le altre valgono; il registro lo dice una volta sola, finché il file non cambia. Per tornare ai predefiniti
+cancella il file. La finestra «Costo stimato» dice da dove vengono: «Prezzi: dalla repo, aggiornati al 30/11/2026
+(+ 2 personali); cambio 1 $ = 0,92 €».
 
 ## Registro diagnostico
 

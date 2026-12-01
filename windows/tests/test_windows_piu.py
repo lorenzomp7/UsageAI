@@ -332,8 +332,11 @@ def test_valida():
 
 
 class _Risposta:
-    def __init__(self, corpo: bytes):
-        self.corpo = corpo
+    def __init__(self, corpo: bytes, url: str = prezzi.URL_PREZZI):
+        self.corpo, self.url = corpo, url
+
+    def geturl(self):
+        return self.url
 
     def __enter__(self):
         return self

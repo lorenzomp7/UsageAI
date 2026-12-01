@@ -5,6 +5,7 @@ Codex Analytics parte A (45).
 Stessi casi di android/app/src/test/.../AvvisiPiuTest.kt.
 """
 import os
+from pathlib import Path
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
@@ -734,3 +735,42 @@ def test_sanitizer_knows_codex_analytics():
     assert sanifica.servizio_di("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits") == \
         ("codex", "wham-reset-credits")
     assert sanifica.servizio_di("https://chatgpt.com/backend-api/wham/usage") == ("codex", "wham-usage")
+
+
+def _analytics_body():
+    return {"rows": [
+        {"date": "2026-11-30", "user_display_name": "Mario Rossi", "display_name": "Mario",
+         "name": "mario", "email": "mario.rossi@gmail.com", "tokens": 1200},
+        {"date": "2026-11-30", "user_display_name": "Anna Bianchi", "display_name": "Anna",
+         "name": "anna", "email": "anna@azienda.it", "tokens": 300},
+        {"date": "2026-12-01", "user_display_name": "Mario Rossi", "display_name": "Mario", "tokens": 50},
+    ], "workspace": {"owner_name": "Mario Rossi", "plan": "team"}}
+
+
+def test_sanitizer_replaces_people_in_codex_analytics():
+    out = sanifica.pulisci_persone("analytics-usage-counts", _analytics_body())
+    r = out["rows"]
+    assert r[0]["user_display_name"] == r[2]["user_display_name"] != r[1]["user_display_name"]   # stabili
+    assert all(v.startswith("persona-") for row in r for k, v in row.items() if k not in ("date", "tokens"))
+    assert out["workspace"] == {"owner_name": out["workspace"]["owner_name"], "plan": "team"}
+    assert out["workspace"]["owner_name"].startswith("persona-") and r[0]["tokens"] == 1200
+    text = json.dumps(out)
+    assert "Mario" not in text and "Anna" not in text and "@" not in text
+    assert sanifica.pulisci_persone("wham-usage", _analytics_body()) == _analytics_body()   # altre fixture: come sono
+
+
+def test_sanitizer_script_and_app_clean_people_in_codex_analytics(tmp_path):
+    import sys
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+    import sanifica_registrazione
+    body = json.dumps(_analytics_body())
+    url = "https://chatgpt.com/backend-api/wham/analytics/daily-workspace-usage-counts"
+    har = {"log": {"entries": [{"request": {"url": url}, "response": {"status": 200, "content": {
+        "mimeType": "application/json", "text": body}}}]}}
+    (path, text), = sanifica_registrazione.estrai(har)
+    assert path.name.endswith("-analytics-usage-counts.json")
+    assert "Mario" not in text and "Anna" not in text and "gmail" not in text and '"tokens": 1200' in text
+    from usageai.registra import Registratore
+    saved = Registratore(tmp_path)(url, body)
+    text = saved.read_text(encoding="utf-8")
+    assert "Mario" not in text and "Anna" not in text and "gmail" not in text and '"tokens": 1200' in text

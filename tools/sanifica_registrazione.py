@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "windows"))
 from usageai.sanifica import (  # noqa: E402  (stessa pulizia usata dall'app)
     CHIAVI_ID, CHIAVI_SEGRETE, SERVIZI, pulisci, pulisci_testo, servizio_di,
 )
+from usageai.sanifica import FIXTURE_CON_PERSONE, pulisci_persone  # noqa: E402  (mod. 45)
 
 def corpo(entry: dict) -> tuple[str | None, bytes | None, str]:
     content = (entry.get("response") or {}).get("content") or {}
@@ -95,6 +96,8 @@ def estrai(har: dict) -> list[tuple[Path, str]]:
             continue
         servizio, nome = trovato
         testo, grezzo, mime = corpo(entry)
+        if testo is not None and testo.strip()[:1] in "{[" and nome.startswith(FIXTURE_CON_PERSONE):
+            testo = json.dumps(pulisci_persone(nome, json.loads(testo), ids))   # mod. 45: Codex Analytics
         n = contatori.get(trovato, 0) + 1
         contatori[trovato] = n
         base = f"{oggi}-{nome}" + (f"-{n}" if n > 1 else "")

@@ -79,6 +79,9 @@ vera della pagina Analytics di Codex: i nomi dei campi non sono documentati da n
    riconosce già `wham/analytics/daily-token-usage-breakdown` e `wham/analytics/daily-workspace-usage-counts` e li
    salva in `fixtures/codex/registrate/` come `…-analytics-token-breakdown.json` e `…-analytics-usage-counts.json`.
 3. Controlla i due file (`python tools\controlla_fixture.py`), cancella il `.har` e mandami i due file.
+   Queste risposte possono avere una riga per ogni persona del workspace: la pulizia sostituisce nomi, nomi
+   visibili (`display_name`, `user_display_name`) ed email con segnaposto («persona-1»), ma **controlla i nomi a
+   mano** prima di mandarli (un nome può stare anche in un campo con un altro nome).
 
 L'app non chiama ancora questi indirizzi: li leggerà una volta al giorno solo quando ci sarà una registrazione vera.
 

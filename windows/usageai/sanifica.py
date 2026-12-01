@@ -116,3 +116,28 @@ def forma(obj, prefisso: str = "", profondita: int = 6) -> set[str]:
         for v in obj[:50]:
             out |= forma(v, f"{prefisso}[]", profondita - 1)
     return out
+
+
+# ---------- mod. 45: persone nelle risposte di Codex Analytics ----------
+
+# Le risposte della pagina Analytics di Codex («analytics-*») possono avere una riga per ogni persona del workspace:
+# lì nomi, nomi visibili ed email diventano segnaposto stabili («persona-1»), anche display_name, che altrove è
+# un'etichetta tecnica e resta. I nomi vanno comunque controllati a mano (docs/registrare-risposte.md).
+FIXTURE_CON_PERSONE = "analytics-"
+CHIAVI_PERSONA = ("name", "email", "login", "username", "handle", "avatar", "picture", "phone", "author", "owner")
+
+
+def pulisci_persone(nome: str, obj, ids: dict[str, str] | None = None, chiave: str = ""):
+    """Per le fixture «analytics-*» (nome della fixture da servizio_di): copia di obj con i valori testuali delle chiavi
+    che contengono name, display_name, user_display_name, email e simili sostituiti da «persona-N» (stesso valore,
+    stesso segnaposto). Le altre fixture restano come sono. Da chiamare prima di pulisci()."""
+    if not nome.startswith(FIXTURE_CON_PERSONE):
+        return obj
+    ids = {} if ids is None else ids
+    if isinstance(obj, dict):
+        return {k: pulisci_persone(nome, v, ids, k) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [pulisci_persone(nome, v, ids, chiave) for v in obj]
+    if isinstance(obj, str) and any(k in chiave.lower() for k in CHIAVI_PERSONA):
+        return _segnaposto("persona:" + obj, ids, "persona")
+    return obj

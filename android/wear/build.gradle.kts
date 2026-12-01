@@ -14,7 +14,10 @@ android {
         applicationId = "io.github.lorenzomp7.usageai"   // uguale al telefono: lo vuole la Data Layer
         minSdk = 30        // Wear OS 3
         targetSdk = 35
-        versionCode = System.getenv("USAGEAI_VERSION_CODE")?.toIntOrNull() ?: 7
+        // Sempre 1, apposta: l'APK dell'orologio ha lo stesso applicationId del telefono, e se lo si apre per errore
+        // sul telefono Android lo rifiuta come versione più vecchia invece di sostituire l'app del telefono.
+        // Sull'orologio si reinstalla sopra la stessa versione senza problemi (adb install -r).
+        versionCode = 1
         versionName = "2.5"
     }
 
@@ -29,6 +32,7 @@ android {
 
     buildTypes {
         getByName("release") {
+            // Niente R8 sull'orologio: Tiles, ProtoLayout e Play Services non si possono provare qui su un orologio vero.
             isMinifyEnabled = false
             isShrinkResources = false
         }

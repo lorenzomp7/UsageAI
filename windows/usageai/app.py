@@ -391,6 +391,11 @@ class UsageApp:
     def quit(self, *_):
         self._stop.set()
         self._wake.set()
+        for ferma in (riquadro.ferma, server_locale.ferma):   # mod. 48 e 33: riquadro e porta chiusi subito
+            try:
+                ferma()
+            except Exception:
+                log.exception("chiusura non completa")
         if self.tray is not None:
             self.tray.stop()
 

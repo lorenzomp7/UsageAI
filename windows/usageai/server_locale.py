@@ -74,6 +74,7 @@ def corpo_usage(app, now: datetime) -> dict:
 class _Gestore(BaseHTTPRequestHandler):
     server_version = "UsageAI"
     sys_version = ""
+    timeout = 10   # secondi: una connessione muta (o lentissima) si chiude, non tiene un thread per sempre
 
     def log_message(self, format, *args):   # niente righe su stderr (l'app è senza console)
         pass

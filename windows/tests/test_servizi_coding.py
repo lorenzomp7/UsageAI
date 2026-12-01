@@ -14,7 +14,9 @@ from usageai import diag, grpcweb
 from usageai.core import PROVIDER_NAMES
 from usageai.grpcweb import PbField
 from usageai.providers import BY_ID, ApiError, AuthError
-from usageai.providers import base, windsurf
+from usageai.core import month_before
+from usageai.providers import base, opencode, windsurf
+from usageai import sanifica
 
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "fixtures"
@@ -103,6 +105,131 @@ def test_post_text_works_like_request(monkeypatch):
         base.post(Http(Resp(401, b"")), "https://esempio.test/x", {}, b"", binary=True)
     with pytest.raises(ApiError):
         base.post(Http(Resp(503, b"\x00")), "https://esempio.test/x", {}, b"", binary=True)
+
+
+# ---------------- OpenCode (mod. 16) ----------------
+
+NOW = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+
+
+def test_opencode_tells_key_from_cookie():
+    assert opencode.is_cookie("abc") is False
+    assert opencode.is_cookie("  sk-opencode-123  ") is False
+    assert opencode.is_cookie("auth=x; a=b") is True
+    assert opencode.is_cookie("Cookie: __Host-console_session=abc") is True
+
+
+def test_opencode_api_fixture():
+    ws = opencode.parse_usage(fixture("opencode/go-usage.costruita.json"), NOW)
+    assert [w.key for w in ws] == ["opencode:five_hour", "opencode:week", "opencode:month"]
+    five, week, month = ws
+    assert (five.label, five.utilization, five.resets_at, five.length) == (
+        "Sessione 5 ore", 1, NOW + timedelta(seconds=3600), timedelta(hours=5))   # 1 è l'1%, non il 100%
+    assert (week.label, week.utilization, week.resets_at) == ("Settimana", 35.5, NOW + timedelta(seconds=259_200))
+    reset = NOW + timedelta(seconds=1_209_600)
+    assert (month.label, month.utilization, month.resets_at) == ("Mese", 12, reset)
+    assert month.length == reset - month_before(reset)
+    assert all(w.provider == "opencode" and not w.is_info for w in ws)
+
+
+def test_opencode_api_variants():
+    data = {"usage": {"rolling": {"used_percent": "40", "resetAt": 1764597600000},
+                      "monthly": {"used": 5, "limit": 20}, "renew_at": "2026-12-15T00:00:00Z"}}
+    ws = opencode.parse_usage(data, NOW)
+    assert [w.key for w in ws] == ["opencode:five_hour", "opencode:month"]
+    assert (ws[0].utilization, ws[0].resets_at) == (40, ts(1_764_597_600))
+    assert (ws[1].utilization, ws[1].resets_at) == (25, datetime(2026, 12, 15, tzinfo=timezone.utc))
+    (only,) = opencode.parse_usage({"usage": {"rolling": {"usagePercent": 150}}}, NOW)
+    assert only.resets_at is None and only.utilization == 100
+    for bad in ({"usage": {"weekly": {"usagePercent": 3}}}, []):
+        with pytest.raises(ApiError, match="Risposta di OpenCode cambiata."):
+            opencode.parse_usage(bad, NOW)
+
+
+def test_opencode_org_id_picks_workspace():
+    assert opencode.org_id(fixture("opencode/console-orgs.costruita.json")) == "wrk_01JEXAMPLEWORK"
+    assert opencode.org_id({"data": [{"id": "x"}, {"id": "org_abc"}]}) == "org_abc"
+    assert opencode.org_id([{"id": "usr_1"}]) is None
+    assert opencode.org_id("non json") is None
+
+
+def test_opencode_console_fixture():
+    ws = opencode.parse_console(fixture("opencode/console-go-status.costruita.json"), NOW)
+    assert [w.key for w in ws] == ["opencode:five_hour", "opencode:week", "opencode:month"]
+    five, week, month = ws
+    assert five.utilization == pytest.approx(41.6667, abs=1e-3)
+    assert five.resets_at == datetime(2026, 12, 1, 15, tzinfo=timezone.utc)
+    assert (week.utilization, week.resets_at, week.length) == (25, None, timedelta(days=7))
+    end = datetime(2026, 12, 20, tzinfo=timezone.utc)
+    assert (month.utilization, month.resets_at, month.length) == (25, end, end - month_before(end))
+
+
+def test_opencode_console_without_go():
+    for data in (None, {"access": None}):
+        with pytest.raises(ApiError, match="Nessun abbonamento OpenCode Go su questo account."):
+            opencode.parse_console(data, NOW)
+    with pytest.raises(ApiError, match="cambiata"):
+        opencode.parse_console({"access": {"meters": {}}}, NOW)
+
+
+def test_opencode_zen_balance():
+    w = opencode.zen_balance(fixture("opencode/billing-status.costruita.json"))
+    assert (w.key, w.label, w.note, w.amount, w.is_info) == ("opencode:zen", "Saldo Zen", "4,20 $", 4.2, True)
+    neg = opencode.zen_balance({"billingMode": "prepaid", "mode": "pay-as-you-go", "balanceMicroCents": "-100000000"})
+    assert (neg.note, neg.amount) == ("-1,00 $", -1.0)
+    for data in ({"billingMode": "seat", "mode": "pay-as-you-go", "balanceMicroCents": "420000000"},
+                 {"billingMode": "prepaid", "mode": "invoiceable", "balanceMicroCents": "420000000"},
+                 {"billingMode": "prepaid", "mode": "pay-as-you-go", "balanceMicroCents": "4.2"}):
+        assert opencode.zen_balance(data) is None
+
+
+def test_opencode_fetch_with_key(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    http = Http(Resp(200, fixture("opencode/go-usage.costruita.json")))
+    ws = BY_ID["opencode"].fetch(" chiave ", http, {})
+    assert [w.key for w in ws] == ["opencode:five_hour", "opencode:week", "opencode:month"]
+    assert http.calls[0][1] == opencode.API_URL and http.calls[0][2]["Authorization"] == "Bearer chiave"
+    with pytest.raises(AuthError, match="La chiave di OpenCode Go non è valida."):
+        BY_ID["opencode"].fetch("chiave", Http(Resp(401, "{}")), {})
+
+
+def test_opencode_fetch_with_cookie_uses_workspace_header(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    cache = {}
+    http = Http(Resp(200, fixture("opencode/console-orgs.costruita.json")),
+                Resp(200, fixture("opencode/console-go-status.costruita.json")),
+                Resp(200, fixture("opencode/billing-status.costruita.json")))
+    ws = BY_ID["opencode"].fetch("__Host-console_session=abc", http, cache)
+    assert [w.key for w in ws] == ["opencode:five_hour", "opencode:week", "opencode:month", "opencode:zen"]
+    assert cache["org_id"] == "wrk_01JEXAMPLEWORK"
+    assert "x-org-id" not in http.calls[0][2]
+    assert [c[2].get("x-org-id") for c in http.calls[1:]] == ["wrk_01JEXAMPLEWORK"] * 2
+    assert http.calls[1][2]["Cookie"] == "__Host-console_session=abc"
+    # id in cache rifiutato (400): lo dimentico e lo rileggo una volta; un errore del saldo non toglie le finestre
+    http = Http(Resp(400, "{}"), Resp(200, fixture("opencode/console-orgs.costruita.json")),
+                Resp(200, fixture("opencode/console-go-status.costruita.json")), Resp(500, ""))
+    cache = {"org_id": "wrk_vecchio"}
+    ws = BY_ID["opencode"].fetch("auth=x", http, cache)
+    assert [w.key for w in ws] == ["opencode:five_hour", "opencode:week", "opencode:month"]
+    assert cache["org_id"] == "wrk_01JEXAMPLEWORK"
+
+
+def test_opencode_fetch_zen_only_and_expired(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    http = Http(Resp(200, '{"access": null}'), Resp(200, fixture("opencode/billing-status.costruita.json")))
+    (zen,) = BY_ID["opencode"].fetch("auth=x", http, {"org_id": "wrk_1"})
+    assert zen.key == "opencode:zen"
+    with pytest.raises(ApiError, match="Nessun abbonamento"):
+        BY_ID["opencode"].fetch("auth=x", Http(Resp(200, "null"), Resp(200, "{}")), {"org_id": "wrk_1"})
+    with pytest.raises(AuthError, match="Accesso a opencode.ai scaduto"):
+        BY_ID["opencode"].fetch("auth=x", Http(Resp(401, "{}")), {"org_id": "wrk_1"})
+
+
+def test_opencode_name_diagnosis_and_recordings():
+    assert PROVIDER_NAMES["opencode"] == "OpenCode" and BY_ID["opencode"].name == "OpenCode"
+    assert diag.servizio("https://opencode.ai/console/api/go/status") == "opencode"
+    nomi = {nome for servizio, nome, rx in sanifica.SERVIZI if servizio == "opencode"}
+    assert nomi == {"go-usage", "console-go-status", "console-billing"}
 
 
 # ---------------- Windsurf (mod. 18) ----------------

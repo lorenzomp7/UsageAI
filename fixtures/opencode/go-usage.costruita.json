@@ -1,0 +1,8 @@
+{
+  "usage": {
+    "rolling": {"usagePercent": 1, "resetInSec": 3600},
+    "weekly": {"usagePercent": 35.5, "resetInSec": 259200},
+    "monthly": {"usagePercent": 12, "resetInSec": 1209600}
+  },
+  "renewAt": "2026-12-15T00:00:00Z"
+}

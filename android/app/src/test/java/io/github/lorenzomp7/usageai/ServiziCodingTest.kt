@@ -66,6 +66,102 @@ class ServiziCodingTest {
         assertEquals("08 ac 02", hex(pbEncodeField(1, PbValue.Varint(300))))
     }
 
+    // ---------------- OpenCode (mod. 16) ----------------
+
+    @Test fun openCodeTellsKeyFromCookie() {
+        assertEquals(false, openCodeIsCookie("abc"))
+        assertEquals(false, openCodeIsCookie("  sk-opencode-123  "))
+        assertEquals(true, openCodeIsCookie("auth=x; a=b"))
+        assertEquals(true, openCodeIsCookie("Cookie: __Host-console_session=abc"))
+    }
+
+    @Test fun openCodeApiFixture() {
+        val now = Instant.parse("2026-12-01T10:00:00Z")
+        val ws = openCodeUsage(fixture("opencode/go-usage.costruita.json"), now)
+        assertEquals(listOf("opencode:five_hour", "opencode:week", "opencode:month"), ws.map { it.key })
+        val (five, week, month) = ws
+        assertEquals("Sessione 5 ore", five.label)
+        assertEquals(1.0, five.utilization, 1e-9)   // l'API dà già 0-100: 1 è l'1%, non il 100%
+        assertEquals(now.plusSeconds(3600), five.resetsAt)
+        assertEquals(Duration.ofHours(5), five.length)
+        assertEquals("Settimana", week.label)
+        assertEquals(35.5, week.utilization, 1e-9)
+        assertEquals(now.plusSeconds(259_200), week.resetsAt)
+        assertEquals("Mese", month.label)
+        assertEquals(12.0, month.utilization, 1e-9)
+        assertEquals(now.plusSeconds(1_209_600), month.resetsAt)
+        assertEquals(monthLengthEndingAt(now.plusSeconds(1_209_600)), month.length)
+        assertTrue(ws.all { it.provider == "opencode" && !it.isInfo })
+    }
+
+    @Test fun openCodeApiVariants() {
+        val now = Instant.parse("2026-12-01T10:00:00Z")
+        // senza weekly niente riga; reset in millisecondi e ISO; mese senza reset → renewAt
+        val ws = openCodeUsage("""{"usage":{"rolling":{"used_percent":"40","resetAt":1764597600000},
+            "monthly":{"used":5,"limit":20},"renew_at":"2026-12-15T00:00:00Z"}}""", now)
+        assertEquals(listOf("opencode:five_hour", "opencode:month"), ws.map { it.key })
+        assertEquals(40.0, ws[0].utilization, 1e-9)
+        assertEquals(Instant.ofEpochMilli(1_764_597_600_000), ws[0].resetsAt)
+        assertEquals(25.0, ws[1].utilization, 1e-9)
+        assertEquals(Instant.parse("2026-12-15T00:00:00Z"), ws[1].resetsAt)
+        // senza reset da nessuna parte: resetsAt null
+        val noReset = openCodeUsage("""{"usage":{"rolling":{"usagePercent":150}}}""", now).single()
+        assertNull(noReset.resetsAt)
+        assertEquals(100.0, noReset.utilization, 1e-9)
+        val e = assertThrows<ApiException> { openCodeUsage("""{"usage":{"weekly":{"usagePercent":3}}}""", now) }
+        assertEquals("Risposta di OpenCode cambiata.", e.message)
+        assertTrue(e.formatChanged)
+        assertTrue(assertThrows<ApiException> { openCodeUsage("[]", now) }.formatChanged)
+    }
+
+    @Test fun openCodeOrgIdPicksWorkspace() {
+        assertEquals("wrk_01JEXAMPLEWORK", openCodeOrgId(fixture("opencode/console-orgs.costruita.json")))
+        assertEquals("org_abc", openCodeOrgId("""{"data":[{"id":"x"},{"id":"org_abc"}]}"""))
+        assertNull(openCodeOrgId("""[{"id":"usr_1"}]"""))
+        assertNull(openCodeOrgId("non json"))
+    }
+
+    @Test fun openCodeConsoleFixture() {
+        val now = Instant.parse("2026-12-01T10:00:00Z")
+        val ws = openCodeConsole(fixture("opencode/console-go-status.costruita.json"), now)
+        assertEquals(listOf("opencode:five_hour", "opencode:week", "opencode:month"), ws.map { it.key })
+        val (five, week, month) = ws
+        assertEquals(41.6667, five.utilization, 1e-3)
+        assertEquals(Instant.parse("2026-12-01T15:00:00Z"), five.resetsAt)
+        assertEquals(25.0, week.utilization, 1e-9)
+        assertNull(week.resetsAt)
+        assertEquals(Duration.ofDays(7), week.length)
+        assertEquals(25.0, month.utilization, 1e-9)
+        assertEquals(Instant.parse("2026-12-20T00:00:00Z"), month.resetsAt)   // da access.endsAt
+        assertEquals(monthLengthEndingAt(Instant.parse("2026-12-20T00:00:00Z")), month.length)
+    }
+
+    @Test fun openCodeConsoleWithoutGo() {
+        val now = Instant.EPOCH
+        for (body in listOf("null", """{"access":null}""")) {
+            val e = assertThrows<ApiException> { openCodeConsole(body, now) }
+            assertEquals("Nessun abbonamento OpenCode Go su questo account.", e.message)
+            assertEquals(false, e.formatChanged)
+        }
+        assertTrue(assertThrows<ApiException> { openCodeConsole("""{"access":{"meters":{}}}""", now) }.formatChanged)
+    }
+
+    @Test fun openCodeZenBalanceRow() {
+        val w = openCodeZenBalance(fixture("opencode/billing-status.costruita.json"))!!
+        assertEquals("opencode:zen", w.key)
+        assertEquals("Saldo Zen", w.label)
+        assertEquals("4,20 $", w.note)
+        assertEquals(4.2, w.amount!!, 1e-9)
+        assertTrue(w.isInfo)
+        val neg = openCodeZenBalance("""{"billingMode":"prepaid","mode":"pay-as-you-go","balanceMicroCents":"-100000000"}""")!!
+        assertEquals("-1,00 $", neg.note)
+        assertEquals(-1.0, neg.amount!!, 1e-9)
+        assertNull(openCodeZenBalance("""{"billingMode":"seat","mode":"pay-as-you-go","balanceMicroCents":"420000000"}"""))
+        assertNull(openCodeZenBalance("""{"billingMode":"prepaid","mode":"invoiceable","balanceMicroCents":"420000000"}"""))
+        assertNull(openCodeZenBalance("""{"billingMode":"prepaid","mode":"pay-as-you-go","balanceMicroCents":"4.2"}"""))
+        assertEquals("OpenCode", PROVIDER_NAMES["opencode"])
+    }
+
     // ---------------- Windsurf (mod. 18) ----------------
 
     @Test fun windsurfRequestBytes() {

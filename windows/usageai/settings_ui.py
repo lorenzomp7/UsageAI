@@ -264,7 +264,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                       "lun-ven = 20%)",
                       settings.daily_enabled)
     auth_var = check("Avviso quando l'accesso a un servizio scade", settings.auth_alerts_enabled)
-    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex)",
+    expiry_var = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex e Grok)",
                        settings.expiry_alerts_enabled)   # mod. 52 e 46
     balance_low = entry("Saldo prepagato basso sotto", f"{settings.balance_low:g}".replace(".", ","))   # mod. 14
     # mod. 43: riserva dei periodi lunghi, una per tutti i servizi

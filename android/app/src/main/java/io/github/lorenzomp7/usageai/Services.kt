@@ -531,7 +531,24 @@ object GrokService : Service(
         if (r.status == 401 || r.status == 403) throw AuthException(
             if (oauth != null) "Accesso a Grok scaduto: rifai «Codice»."
             else "Il token di Grok è scaduto: esegui «grok login» e ricopialo, oppure usa «Codice».")
-        return Parsers.grok(Http.require(r))
+        // mod. 53: reset dei limiti da grok.com
+        val body: String = Http.require(r)
+        val token: String = oauth?.access ?: credential.trim()
+        return Parsers.grok(body) + listOfNotNull(remainingResets(http, token, Instant.now()))
+    }
+
+    /**
+     * Reset dei limiti disponibili (D3) da GetRemainingResets di grok.com, in sola lettura (RedeemReset non si chiama
+     * mai), 5 s di tempo. Best-effort: un errore toglie solo questa riga.
+     */
+    private suspend fun remainingResets(http: Http, token: String, now: Instant): UsageWindow? = try {
+        val r = http.postGrpcWeb(GROK_RESETS_URL, grokWebHeaders(token), GROK_RESETS_BODY, 5_000)
+        if (r.status != 200 || (r.grpcStatus != null && r.grpcStatus.trim() != "0")) null
+        else grokResetsWindow(grokResetExpiries(r.body, now))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 }
 

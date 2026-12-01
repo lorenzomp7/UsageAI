@@ -1,0 +1,145 @@
+package io.github.lorenzomp7.usageai
+
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
+
+/**
+ * Mod. 53, parte B: Grok oltre ai crediti della CLI (reset dei limiti, uso per prodotto, saldo acquistato, percentuale
+ * da grok.com). Stessi casi di windows/tests/test_grok_web.py, tranne quelli del servizio (GrokService usa Http, che
+ * ha bisogno di Android: lì provano i test di Windows e la prova a mano). Fixture dai test di CodexBar (MIT, a26ca57);
+ * le «costruita» vanno confermate con una registrazione vera.
+ */
+class GrokWebTest {
+
+    private fun fixtureFile(path: String): File =
+        listOf(File("../../fixtures/$path"), File("../fixtures/$path"), File("fixtures/$path")).first { it.exists() }
+
+    private fun fixture(path: String): String = fixtureFile(path).readText()
+
+    /** Fixture .hex: righe con # = commenti, gli spazi non contano. */
+    private fun hexFixture(path: String): ByteArray = hex(
+        fixture(path).lines().filterNot { it.trimStart().startsWith("#") }.joinToString(""))
+
+    private fun hex(s: String): ByteArray {
+        val h = s.filterNot { it.isWhitespace() }
+        return ByteArray(h.length / 2) { h.substring(2 * it, 2 * it + 2).toInt(16).toByte() }
+    }
+
+    private fun hexOf(b: ByteArray): String = b.joinToString(" ") { "%02x".format(it.toInt() and 0xFF) }
+
+    private fun ts(s: Long): Instant = Instant.ofEpochSecond(s)
+
+    private fun frame(msg: ByteArray): ByteArray =
+        byteArrayOf(0, (msg.size ushr 24).toByte(), (msg.size ushr 16).toByte(), (msg.size ushr 8).toByte(), msg.size.toByte()) + msg
+
+    private fun trailer(text: String): ByteArray {
+        val b = text.toByteArray()
+        return byteArrayOf(0x80.toByte(), 0, 0, 0, b.size.toByte()) + b
+    }
+
+    private fun f32(v: Float): ByteArray {
+        val bits = java.lang.Float.floatToRawIntBits(v)
+        return ByteArray(4) { ((bits ushr (8 * it)) and 0xFF).toByte() }
+    }
+
+    private fun timestampMsg(sec: Long): ByteArray = pbEncode(listOf(PbField(1, PbValue.Varint(sec))))
+
+    private inline fun <reified T : Throwable> assertThrows(block: () -> Unit): T {
+        try { block() } catch (e: Throwable) {
+            if (e is T) return e
+            throw e
+        }
+        fail("doveva lanciare ${T::class.simpleName}")
+        throw IllegalStateException()
+    }
+
+    private val resets = "grok/remaining-resets.GrokRemainingResetsFetcherTests_swift.hex"
+    private val resetsEmpty = "grok/remaining-resets-vuota.GrokRemainingResetsFetcherTests_swift.hex"
+    private val config = "grok/credits-config.GrokWebBillingProductUsageTests_swift.hex"
+    private val configRaw = "grok/credits-config-grezza.GrokWebBillingFetcherTests_swift.hex"
+    private val configZero = "grok/credits-config-zero.GrokWebBillingFetcherTests_swift.hex"
+    private val configNoPeriod = "grok/credits-config-senza-periodo.GrokWebBillingFetcherTests_swift.hex"
+    private val cliProducts = "grok/cli-billing-prodotti.GrokProductUsageTests_swift.json"
+    private val cliPeriodOnly = "grok/cli-billing-solo-periodo.costruita.json"
+    private val cliBalance = "grok/cli-billing-saldo.costruita.json"
+
+    // ---------------- richieste ----------------
+
+    @Test fun requestBodiesAndHeaders() {
+        assertEquals("00 00 00 00 00", hexOf(GROK_RESETS_BODY))
+        val h = grokWebHeaders("t")
+        assertFalse(h.keys.any { it.equals("cookie", ignoreCase = true) })
+        assertEquals("Bearer t", h["Authorization"])
+        assertEquals("1", h["x-grpc-web"])
+        assertEquals("application/grpc-web+proto", h["Content-Type"])
+        assertEquals("https://grok.com", h["Origin"])
+        assertFalse(h.containsKey("User-Agent"))
+    }
+
+    // ---------------- reset dei limiti ----------------
+
+    @Test fun resetsFromFixture() {
+        val exp = grokResetExpiries(hexFixture(resets), ts(1_787_647_576))
+        assertEquals(listOf(ts(1_789_238_940)), exp)
+        val w = grokResetsWindow(exp, ZoneOffset.UTC)!!
+        assertEquals("grok:resets", w.key)
+        assertEquals("Reset dei limiti disponibili", w.label)
+        assertEquals("1 (il primo scade il 12/09)", w.note)
+        assertEquals(ts(1_789_238_940), w.expiresAt)
+        assertFalse(w.note!!.contains("restok"))
+        assertTrue(w.isInfo)
+        assertEquals("1 (il primo scade il 12/09)", grokResetsWindow(exp, ZoneId.of("Europe/Rome"))!!.note)
+    }
+
+    @Test fun resetsExpiredOrEmptyGiveNoRow() {
+        assertEquals(emptyList<Instant>(), grokResetExpiries(hexFixture(resets), ts(1_789_238_941)))
+        assertNull(grokResetsWindow(emptyList()))
+        assertEquals(emptyList<Instant>(), grokResetExpiries(hexFixture(resetsEmpty), ts(1_787_647_576)))
+    }
+
+    @Test fun resetsMalformedAreErrors() {
+        for (body in listOf("<html>upstream error</html>".toByteArray(), hex("00 00 00 00 04 52"), hex("00 00 00 00 02 08 01"))) {
+            assertThrows<ApiException> { grokResetExpiries(body, ts(1_787_647_576)) }
+        }
+    }
+
+    @Test fun resetsTrailerErrorAndBadSeconds() {
+        assertThrows<ApiException> { grokResetExpiries(hex("00 00 00 00 00") + trailer("grpc-status:16\r\n"), ts(1_787_647_576)) }
+        // secondi fuori campo (1 000): il reset si scarta, niente errore
+        val bad = pbEncode(listOf(PbField(10, PbValue.Bytes("r".toByteArray())), PbField(30, PbValue.Bytes(timestampMsg(1_000)))))
+        assertEquals(emptyList<Instant>(), grokResetExpiries(frame(pbEncode(listOf(PbField(10, PbValue.Bytes(bad))))), ts(1_787_647_576)))
+        // id vuoto: scartato
+        val noId = pbEncode(listOf(PbField(10, PbValue.Bytes(ByteArray(0))), PbField(30, PbValue.Bytes(timestampMsg(1_789_238_940)))))
+        assertEquals(emptyList<Instant>(), grokResetExpiries(frame(pbEncode(listOf(PbField(10, PbValue.Bytes(noId))))), ts(1_787_647_576)))
+    }
+
+    @Test fun twoResetsCountAndFirst() {
+        fun rec(sec: Long) = PbField(10, PbValue.Bytes(pbEncode(listOf(
+            PbField(10, PbValue.Bytes("x".toByteArray())), PbField(30, PbValue.Bytes(timestampMsg(sec)))))))
+        val body = frame(pbEncode(listOf(rec(1_789_500_000), rec(1_789_238_940))))
+        val exp = grokResetExpiries(body, ts(1_787_647_576))
+        assertEquals(listOf(ts(1_789_238_940), ts(1_789_500_000)), exp)
+        assertEquals("2 (il primo scade il 12/09)", grokResetsWindow(exp, ZoneOffset.UTC)!!.note)
+    }
+
+    @Test fun resetsRowEntersExpiryAlert() {
+        val exp = ts(1_789_238_940)
+        val w = grokResetsWindow(listOf(exp), ZoneOffset.UTC)!!
+        val now = exp.minus(Duration.ofHours(70))
+        val (alerts, _) = expiryAlerts(listOf(w), now, true, emptySet())
+        assertEquals(listOf("Grok: reset dei limiti disponibili"), alerts.map { it.title })
+        assertEquals("1 (il primo scade il 12/09) (tra 2 g 22 h). Usali prima che scadano.", alerts[0].text)
+        assertTrue(expiryAlerts(listOf(w), now, false, emptySet()).first.isEmpty())
+    }
+}

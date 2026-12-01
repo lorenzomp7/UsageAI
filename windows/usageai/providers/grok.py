@@ -2,18 +2,32 @@
 
 Usa il login della CLI ufficiale di Grok (%USERPROFILE%\\.grok\\auth.json), letto da solo se c'è,
 oppure il token incollato a mano (il valore «key» dello stesso file).
+
+Mod. 53, parte B: dalla stessa risposta anche l'uso per prodotto e il saldo acquistato; da grok.com, con lo stesso
+token (mai cookie), i reset dei limiti disponibili (GetRemainingResets, in sola lettura: UsageAI non riscatta mai un
+reset) e, solo se i crediti hanno il periodo ma non la percentuale, la percentuale (GetGrokCreditsConfig).
+Fonti: CodexBar (MIT, commit a26ca57), GrokRemainingResetsFetcher.swift, GrokWebBillingFetcher.swift,
+GrokCreditsProxyFetcher.swift, docs/grok.md e i loro test; solo indirizzi, intestazioni e numeri dei campi.
+È la stessa logica dell'app Android: GrokWebLogic.kt (stessi nomi in camelCase).
 """
 from __future__ import annotations
 
 import json
 import os
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
+from .. import grpcweb
 from ..core import Window, parse_datetime, window_label
+from . import base
 from .base import ApiError, AuthError, Provider, number, parse_json, request
 
 URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
 AUTO = "auto:grok-cli"
+
+RESETS_URL = "https://grok.com/prod_mc_billing.ConsumerUiSvc/GetRemainingResets"
+RESETS_BODY = bytes([0, 0, 0, 0, 0])                             # frame vuoto: nessun parametro
+ERRORE = "Risposta di Grok non leggibile."
 
 
 def _amount(v):
@@ -43,6 +57,121 @@ def parse(data: dict) -> list[Window]:
         raise ApiError("Grok non riporta la percentuale di consumo per questo periodo.")
     return [Window("grok", "grok:credits", f"Crediti · {window_label(length)}" if length else "Crediti",
                    max(0.0, min(100.0, percent)), end, length)]
+
+
+# ---------------- mod. 53: grok.com (gRPC-web) e campi in più della risposta dei crediti ----------------
+
+def web_headers(token: str) -> dict:
+    """Intestazioni delle chiamate a grok.com (come CodexBar): Bearer della CLI, mai Cookie. Lo User-Agent resta
+    quello di UsageAI."""
+    return {
+        "Authorization": f"Bearer {token}",
+        "Origin": "https://grok.com",
+        "Referer": "https://grok.com/?_s=usage",
+        "Accept": "*/*",
+        "Content-Type": "application/grpc-web+proto",
+        "x-grpc-web": "1",
+        "x-user-agent": "connect-es/2.1.1",
+    }
+
+
+def grpc_messages(body: bytes) -> list[bytes]:
+    """Messaggi di una risposta gRPC-web come CodexBar: frame con flag 0x00 (dati) e 0x80 (trailer) e lunghezze
+    valide; un trailer con grpc-status ≠ 0 → ApiError. Senza frame di dati, se il primo byte è un tag protobuf valido
+    (campo > 0, tipo 0/1/2/5) il corpo intero vale come messaggio grezzo; altrimenti ApiError. Un frame di dati vuoto
+    resta nella lista (vuoto). Come grokGrpcMessages in GrokWebLogic.kt."""
+    try:
+        frames = grpcweb.grpc_web_frames(body)
+    except ApiError:
+        frames = []
+    if any(flag not in (0x00, 0x80) for flag, _ in frames):
+        frames = []
+    for flag, payload in frames:
+        if flag != 0x80:
+            continue
+        raw = grpcweb.grpc_trailers(payload).get("grpc-status")
+        try:
+            status = int(raw) if raw is not None else None
+        except ValueError:
+            status = None
+        if status is not None and status != 0:
+            raise ApiError(f"Grok ha risposto con un errore (gRPC {status}).")
+    data = [payload for flag, payload in frames if flag == 0x00]
+    if data:
+        return data
+    if body and body[0] >> 3 > 0 and body[0] & 7 in (0, 1, 2, 5):
+        return [bytes(body)]
+    raise ApiError(ERRORE)
+
+
+def _seconds(message: bytes) -> int | None:
+    """Secondi di un Timestamp protobuf (campo 1), solo nel campo valido di CodexBar (fra il 2023 e il 2036)."""
+    try:
+        fields = grpcweb.pb_decode(message)
+    except ApiError:
+        return None
+    v = next((f.value for f in fields if f.number == 1 and f.kind == "varint"), None)
+    return v if v is not None and 1_700_000_000 <= v <= 2_100_000_000 else None
+
+
+def reset_expiries(body: bytes, now: datetime) -> list[datetime]:
+    """Scadenze dei reset dei limiti ancora validi (dopo now), in ordine. Ogni messaggio non vuoto deve avere almeno
+    un campo 10 (un reset), altrimenti ApiError. Un reset senza id o senza una scadenza leggibile si scarta, come uno
+    già scaduto. Gli id non escono mai da qui. Come grokResetExpiries in GrokWebLogic.kt."""
+    out = []
+    for message in grpc_messages(body):
+        if not message:
+            continue   # frame di dati vuoto = nessun reset
+        records = [f.value for f in grpcweb.pb_decode(message) if f.number == 10 and f.kind == "bytes"]
+        if not records:
+            raise ApiError(ERRORE)
+        for record in records:
+            has_id, expires = False, None
+            for f in grpcweb.pb_decode(record):
+                if f.kind != "bytes":
+                    continue
+                if f.number == 10:
+                    has_id = len(f.value) > 0
+                elif f.number == 30:
+                    expires = _seconds(f.value)
+            if expires is None:
+                continue
+            exp = datetime.fromtimestamp(expires, tz=timezone.utc)
+            if has_id and exp > now:
+                out.append(exp)
+    return sorted(out)
+
+
+def resets_window(expiries: list[datetime], tz: tzinfo | None = None) -> Window | None:
+    """Riga «Reset dei limiti disponibili: N (il primo scade il gg/mm)», come «codex:resets»: con expires_at entra
+    nell'avviso «Crediti in scadenza» (72 ore prima, interruttore esistente). Nessun reset → None.
+    tz None = fuso del PC. Come grokResetsWindow in GrokWebLogic.kt."""
+    if not expiries:
+        return None
+    first = min(expiries)
+    return Window("grok", "grok:resets", "Reset dei limiti disponibili", 0.0, None, None,
+                  note=f"{len(expiries)} (il primo scade il {first.astimezone(tz):%d/%m})", expires_at=first)
+
+
+def _post_grpc(http, url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, bytes, str | None] | None:
+    """POST gRPC-web a grok.com: (stato HTTP, corpo, grpc-status delle intestazioni) o None se la rete non risponde.
+    Alla diagnosi solo «(binario, N byte)»; agli osservatori niente (le risposte binarie non si salvano)."""
+    try:
+        r = http.post(url, headers=headers, data=body, timeout=timeout)
+    except Exception as e:
+        base._diagnosi(url, 0, type(e).__name__)
+        return None
+    status = getattr(r, "status_code", 0)
+    content = getattr(r, "content", b"") or b""
+    base._diagnosi(url, status, f"(binario, {len(content)} byte)")
+    grpc_status = None
+    try:
+        for k, v in dict(getattr(r, "headers", None) or {}).items():
+            if str(k).strip().lower() == "grpc-status":
+                grpc_status = str(v).strip()
+    except Exception:
+        grpc_status = None
+    return status, bytes(content), grpc_status
 
 
 def grok_auth_file() -> Path:
@@ -91,4 +220,19 @@ class GrokProvider(Provider):
             _, text = request(http, URL, headers)
         except AuthError as e:
             raise AuthError("Il login di Grok è scaduto: esegui «grok login».") from e
-        return parse(parse_json(text))
+        # mod. 53: reset dei limiti da grok.com
+        windows = parse(parse_json(text))
+        resets = self._remaining_resets(http, token, datetime.now(timezone.utc))
+        return windows + ([resets] if resets is not None else [])
+
+    @staticmethod
+    def _remaining_resets(http, token: str, now: datetime) -> Window | None:
+        """Reset dei limiti disponibili (D3) da GetRemainingResets, in sola lettura (RedeemReset non si chiama mai),
+        5 s. Best-effort: un errore toglie solo questa riga."""
+        r = _post_grpc(http, RESETS_URL, web_headers(token), RESETS_BODY, 5)
+        if r is None or r[0] != 200 or (r[2] is not None and r[2] != "0"):
+            return None
+        try:
+            return resets_window(reset_expiries(r[1], now))
+        except Exception:
+            return None

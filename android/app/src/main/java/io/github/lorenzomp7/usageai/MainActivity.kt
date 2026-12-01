@@ -229,7 +229,7 @@ class MainActivity : Activity() {
         col.addView(indent(text("Alle ore (0-23)", 14f)))
         quietEndField = field("7").apply { inputType = InputType.TYPE_CLASS_NUMBER }.also { col.addView(indent(it)) }
         col.addView(indent(text("Gli avvisi della notte arrivano tutti insieme alla fine.", 12f, dim = 0.6f)))
-        expiryBox = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex)")   // mod. 52 e 46
+        expiryBox = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex e Grok)")   // mod. 52, 46 e 53
         col.addView(indent(text("Saldo prepagato basso sotto (nella valuta del saldo)", 14f)))
         balanceLowField = field("5").apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }.also { col.addView(indent(it)) }
         // mod. 43: riserva dei periodi lunghi, una per tutti i servizi

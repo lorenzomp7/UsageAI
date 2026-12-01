@@ -66,6 +66,8 @@ jobs:
           path: |
             android/app/build/reports/
             android/app/build/intermediates/lint_vital*/
+            android/wear/build/reports/
+            android/wear/build/intermediates/lint_vital*/
             android/build.log
 
       - name: Strumenti di Android (zipalign, apksigner)
@@ -79,6 +81,9 @@ jobs:
         run: |
           "$BUILD_TOOLS/zipalign" -p -f 4 app/build/outputs/apk/release/app-release-unsigned.apk UsageAI-non-firmato.apk
           "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-non-firmato.apk
+          # mod. 30: APK dell'orologio (Wear OS), stesso applicationId: va firmato con la stessa chiave
+          "$BUILD_TOOLS/zipalign" -p -f 4 wear/build/outputs/apk/release/wear-release-unsigned.apk UsageAI-Wear-non-firmato.apk
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-Wear-non-firmato.apk
 
       # Mod. 30: i permessi dell'APK del telefono sono fissati in app/permessi-attesi.txt (uno per riga, in ordine):
       # se una libreria nuova ne aggiunge uno, la build si ferma qui. Le dimensioni degli APK restano nel log.
@@ -98,6 +103,10 @@ jobs:
             exit 1
           }
           ls -l UsageAI-non-firmato.apk UsageAI-Wear-non-firmato.apk 2>/dev/null || true
+          if [ -f UsageAI-Wear-non-firmato.apk ]; then   # mod. 30: solo da leggere (l'orologio non chiede permessi)
+            echo "Permessi dell'APK dell'orologio:"
+            "$BUILD_TOOLS/aapt2" dump permissions UsageAI-Wear-non-firmato.apk || true
+          fi
 
       # Fuori da main: APK di prova firmato con debug.keystore, installabile ma non pubblicabile.
       - name: Firma di prova (debug.keystore)
@@ -107,20 +116,29 @@ jobs:
             --ks-key-alias androiddebugkey --key-pass pass:android --out UsageAI.apk UsageAI-non-firmato.apk
           "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI.apk
           "$BUILD_TOOLS/apksigner" verify --print-certs UsageAI.apk | grep 'SHA-256 digest'
+          # mod. 30: l'orologio con la stessa chiave (la Data Layer vuole la stessa firma)
+          "$BUILD_TOOLS/apksigner" sign --ks app/debug.keystore --ks-pass pass:android \
+            --ks-key-alias androiddebugkey --key-pass pass:android --out UsageAI-Wear.apk UsageAI-Wear-non-firmato.apk
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-Wear.apk
+          "$BUILD_TOOLS/apksigner" verify --print-certs UsageAI-Wear.apk | grep 'SHA-256 digest'
 
       - name: Carica l'APK di prova
         if: env.PUBBLICA != 'true'
         uses: actions/upload-artifact@v4
         with:
           name: UsageAI-android
-          path: android/UsageAI.apk
+          path: |
+            android/UsageAI.apk
+            android/UsageAI-Wear.apk
 
       - name: Carica l'APK da firmare
         if: env.PUBBLICA == 'true'
         uses: actions/upload-artifact@v4
         with:
           name: UsageAI-android-non-firmato
-          path: android/UsageAI-non-firmato.apk
+          path: |
+            android/UsageAI-non-firmato.apk
+            android/UsageAI-Wear-non-firmato.apk
 
   # Firma con la chiave segreta e pubblica. Solo su main: i secret stanno nell'Environment «firma»,
   # limitato al branch main, e questo job non esegue Gradle né il codice dell'app.
@@ -177,25 +195,31 @@ jobs:
           export KEY_PASS="${KEY_PASSWORD:-$KS_PASS}"
           "$BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" \
             --key-pass env:KEY_PASS --out UsageAI.apk UsageAI-non-firmato.apk
+          # mod. 30: l'APK dell'orologio con la stessa chiave e lo stesso comando
+          "$BUILD_TOOLS/apksigner" sign --ks "$ks" --ks-pass env:KS_PASS --ks-key-alias "$KEY_ALIAS" \
+            --key-pass env:KEY_PASS --out UsageAI-Wear.apk UsageAI-Wear-non-firmato.apk
           rm -f "$ks"
           "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI.apk
+          "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-Wear.apk
 
       - name: Cancella il keystore subito dopo la firma
         if: always()
         run: rm -f "$RUNNER_TEMP/usageai-firma.keystore"
 
-      # Il certificato dell'APK deve essere quello fissato nell'app (UpdateLogic.kt).
+      # Il certificato dell'APK deve essere quello fissato nell'app (UpdateLogic.kt). Mod. 30: anche per l'orologio.
       - name: Controlla la firma dell'APK
         run: |
-          digest=$("$BUILD_TOOLS/apksigner" verify --print-certs UsageAI.apk \
-            | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
           expected=$(sed -n 's/.*const val SIGNING_CERT_SHA256 = "\([0-9a-f]\{64\}\)".*/\1/p' \
             app/src/main/java/io/github/lorenzomp7/usageai/UpdateLogic.kt)
-          echo "Certificato dell'APK: ${digest:-nessuno}"
-          if [ -z "$expected" ] || [ "$digest" != "$expected" ]; then
-            echo "::error::L'APK non è firmato con la chiave attesa (atteso $expected, trovato ${digest:-nessuno})"
-            exit 1
-          fi
+          for apk in UsageAI.apk UsageAI-Wear.apk; do
+            digest=$("$BUILD_TOOLS/apksigner" verify --print-certs "$apk" \
+              | sed -n 's/.*certificate SHA-256 digest: //p' | head -1)
+            echo "Certificato di $apk: ${digest:-nessuno}"
+            if [ -z "$expected" ] || [ "$digest" != "$expected" ]; then
+              echo "::error::$apk non è firmato con la chiave attesa (atteso $expected, trovato ${digest:-nessuno})"
+              exit 1
+            fi
+          done
 
       # Mod. 35: descrizione della build per l'aggiornamento dall'app (letta dall'app Android).
       - name: Scrivi update-android.json
@@ -228,6 +252,7 @@ jobs:
           name: UsageAI-android-firmato
           path: |
             android/UsageAI.apk
+            android/UsageAI-Wear.apk
             android/update-android.json
 
       - name: Pubblica nella release «ultima-build»
@@ -258,6 +283,7 @@ jobs:
           gh release upload ultima-build "UsageAI-${USAGEAI_VERSION_CODE}.apk" --clobber
           gh release upload ultima-build update-android.json --clobber
           gh release upload ultima-build UsageAI.apk --clobber     # link fisso per lo scaricamento a mano
+          gh release upload ultima-build UsageAI-Wear.apk --clobber   # mod. 30: APK dell'orologio (nome fisso)
           # Tiene l'APK appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
           gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
           python3 - <<'EOF' | tr -d '\r' > vecchi.txt

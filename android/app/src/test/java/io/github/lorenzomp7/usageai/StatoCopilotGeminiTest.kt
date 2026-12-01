@@ -141,8 +141,8 @@ class StatoCopilotGeminiTest {
     private val device = """{"device_code":"codice-dispositivo-finto","user_code":"WDJB-MJHT",""" +
         """"verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"""
 
-    @Test fun clientIdIsNotInvented() {
-        assertEquals("", COPILOT_CLIENT_ID)   // finché l'utente non registra l'OAuth App
+    @Test fun clientIdIsTheRegisteredOAuthApp() {
+        assertEquals("Ov23ct4SAz6ANexXR76Q", COPILOT_CLIENT_ID)   // OAuth App «UsageAI» registrata da Lorenzo (01/12/2026)
     }
 
     @Test fun deviceCodeValidAndChecks() {

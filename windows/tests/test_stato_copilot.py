@@ -236,10 +236,10 @@ DEVICE = json.dumps({"device_code": "codice-dispositivo-finto", "user_code": "WD
                      "verification_uri": "https://github.com/login/device", "expires_in": 900, "interval": 5})
 
 
-def test_client_id_is_not_invented():
-    assert cl.COPILOT_CLIENT_ID == ""   # finché l'utente non registra l'OAuth App
+def test_client_id_is_the_registered_oauth_app():
+    assert cl.COPILOT_CLIENT_ID == "Ov23ct4SAz6ANexXR76Q"   # OAuth App «UsageAI» registrata da Lorenzo (01/12/2026)
     from usageai.providers.copilot import CopilotProvider
-    assert "Accedi con GitHub" not in CopilotProvider.help   # senza client_id resta l'aiuto di prima
+    assert "Accedi con GitHub" in CopilotProvider.help   # con il client_id l'aiuto propone il pulsante
 
 
 def test_device_code_valid_and_checks():

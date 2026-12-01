@@ -17,9 +17,9 @@ import urllib.parse
 import urllib.request
 from dataclasses import dataclass
 
-# client_id dell'OAuth App «UsageAI» su GitHub (device flow attivo). Non è segreto, ma va registrato dall'utente:
-# finché è vuoto il pulsante «Accedi con GitHub» non compare e resta solo il token incollato.
-COPILOT_CLIENT_ID = ""
+# client_id dell'OAuth App «UsageAI» su GitHub (device flow attivo). Non è segreto. Se fosse vuoto, il pulsante
+# «Accedi con GitHub» non comparirebbe e resterebbe solo il token incollato.
+COPILOT_CLIENT_ID = "Ov23ct4SAz6ANexXR76Q"
 
 DEVICE_CODE_URL = "https://github.com/login/device/code"
 TOKEN_URL = "https://github.com/login/oauth/access_token"

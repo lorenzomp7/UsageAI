@@ -18,10 +18,10 @@ import kotlinx.serialization.json.doubleOrNull
  */
 
 /**
- * client_id dell'OAuth App «UsageAI» su GitHub (device flow attivo). Non è segreto, ma va registrato dall'utente:
- * finché è vuoto il pulsante «Accedi con GitHub» non compare e resta solo il token incollato.
+ * client_id dell'OAuth App «UsageAI» su GitHub (device flow attivo). Non è segreto. Se fosse vuoto, il pulsante
+ * «Accedi con GitHub» non comparirebbe e resterebbe solo il token incollato.
  */
-const val COPILOT_CLIENT_ID = ""   // client_id dell'OAuth App «UsageAI» su GitHub (device flow attivo)
+const val COPILOT_CLIENT_ID = "Ov23ct4SAz6ANexXR76Q"   // client_id dell'OAuth App «UsageAI» su GitHub (device flow attivo)
 
 data class GithubDeviceCode(val deviceCode: String, val userCode: String, val verificationUri: String, val interval: Long, val expiresIn: Long)
 

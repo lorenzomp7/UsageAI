@@ -506,7 +506,7 @@ object Parsers {
 
     // ---------------- Grok ----------------
 
-    fun grok(json: String): List<UsageWindow> {
+    fun grok(json: String, webPercent: Double? = null): List<UsageWindow> {
         val config = parseJson(json).obj()?.get("config").obj() ?: throw ApiException("Risposta di Grok cambiata.")
         fun amount(e: JsonElement?): Double? = e.obj()?.get("val").num() ?: e.num()
         var percent = config["creditUsagePercent"].num()
@@ -522,6 +522,7 @@ object Parsers {
         val start = if (end != null) parseInstant(period?.get("start").str()) else parseInstant(config["billingPeriodStart"].str())
         if (end == null) end = parseInstant(config["billingPeriodEnd"].str())
         val length = if (start != null && end != null && end.isAfter(start)) Duration.between(start, end) else null
+        if (percent == null) percent = webPercent   // mod. 53: da grok.com
         if (percent == null) throw ApiException("Grok non riporta la percentuale di consumo per questo periodo.")
         return listOf(UsageWindow("grok", "grok:credits", if (length != null) "Crediti · ${windowLabel(length)}" else "Crediti",
             percent.coerceIn(0.0, 100.0), end, length))

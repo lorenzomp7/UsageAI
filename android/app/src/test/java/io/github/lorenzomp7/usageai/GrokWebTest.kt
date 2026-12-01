@@ -80,6 +80,8 @@ class GrokWebTest {
 
     @Test fun requestBodiesAndHeaders() {
         assertEquals("00 00 00 00 00", hexOf(GROK_RESETS_BODY))
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0, 2) + pbEncode(listOf(PbField(1, PbValue.Varint(0)))), GROK_CREDITS_CONFIG_BODY)
+        assertEquals("00 00 00 00 02 08 00", hexOf(GROK_CREDITS_CONFIG_BODY))
         val h = grokWebHeaders("t")
         assertFalse(h.keys.any { it.equals("cookie", ignoreCase = true) })
         assertEquals("Bearer t", h["Authorization"])
@@ -206,5 +208,52 @@ class GrokWebTest {
         for (j in listOf("", "x", "null", "[]", """{"config":null}""", """{"config":[]}""", "{}", "<html>")) {
             assertEquals(GrokProxyExtra(false, false, null, null), grokProxyExtra(j))
         }
+    }
+
+    // ---------------- ripiego GetGrokCreditsConfig ----------------
+
+    @Test fun percentMissingAndPeriod() {
+        val p = grokProxyExtra(fixture(cliPeriodOnly))
+        assertTrue(p.percentMissing && p.hasPeriod)
+        val b = grokProxyExtra(fixture(cliBalance))
+        assertFalse(b.percentMissing)
+        assertTrue(b.hasPeriod)
+        assertEquals("14,46 $", b.prepaid!!.note)
+        extra("""{"billingPeriodEnd":"2026-12-01T00:00:00Z"}""").let { assertTrue(it.percentMissing && it.hasPeriod) }
+        extra("""{"onDemandCap":{"val":2000},"onDemandUsed":{"val":500}}""").let { assertFalse(it.percentMissing || it.hasPeriod) }
+        extra("{}").let { assertTrue(it.percentMissing); assertFalse(it.hasPeriod) }
+    }
+
+    @Test fun creditsConfigPercentFixtures() {
+        assertEquals(6.0, grokCreditsConfigPercent(hexFixture(config), ts(1_790_456_400))!!, 0.0)
+        assertEquals(1.222000002861023, grokCreditsConfigPercent(hexFixture(configRaw), ts(1_780_000_000))!!, 0.0)
+        assertEquals(0.0, grokCreditsConfigPercent(hexFixture(configZero), ts(1_781_000_000))!!, 0.0)
+        assertNull(grokCreditsConfigPercent(hexFixture(configZero), ts(1_790_000_000)))   // periodo finito
+        assertNull(grokCreditsConfigPercent(hexFixture(configNoPeriod), ts(1_768_000_000)))
+    }
+
+    @Test fun creditsConfigPercentEdgeCases() {
+        val now = ts(1_790_000_000)
+        val v = pbEncode(listOf(PbField(2, PbValue.Varint(1_800_000_001))))
+        assertNull(grokCreditsConfigPercent(hex("00 00 00 00 0a"), now))
+        assertNull(grokCreditsConfigPercent(v, now))
+        assertEquals(42.0, grokCreditsConfigPercent(byteArrayOf(0x0d) + f32(42f) + v, now)!!, 0.0)
+        assertNull(grokCreditsConfigPercent(byteArrayOf(0x0d) + f32(Float.NaN), now))
+        assertNull(grokCreditsConfigPercent(byteArrayOf(0x0d) + f32(120f), now))
+        val good = hexFixture(config)
+        assertNotNull(grokCreditsConfigPercent(good, ts(1_790_456_400)))
+        assertNull(grokCreditsConfigPercent(good.copyOfRange(0, good.size - 20) + trailer("grpc-status:7\r\n"), ts(1_790_456_400)))
+    }
+
+    // ---------------- Parsers.grok con la percentuale da grok.com ----------------
+
+    @Test fun parsersGrokUsesWebPercentOnlyWhenMissing() {
+        val periodOnly = fixture(cliPeriodOnly)
+        assertThrows<ApiException> { Parsers.grok(periodOnly) }
+        val w = Parsers.grok(periodOnly, 6.0).single()
+        assertEquals(6.0, w.utilization, 0.0)
+        assertEquals("Crediti · Settimana", w.label)
+        assertEquals(Instant.parse("2026-09-27T18:42:45Z"), w.resetsAt)
+        assertEquals(29.0, Parsers.grok(fixture(cliBalance), 6.0).single().utilization, 0.0)   // la CLI vince
     }
 }

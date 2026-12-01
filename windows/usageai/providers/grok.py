@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import struct
 from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
@@ -28,7 +29,9 @@ URL = "https://cli-chat-proxy.grok.com/v1/billing?format=credits"
 AUTO = "auto:grok-cli"
 
 RESETS_URL = "https://grok.com/prod_mc_billing.ConsumerUiSvc/GetRemainingResets"
+CREDITS_CONFIG_URL = "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig"
 RESETS_BODY = bytes([0, 0, 0, 0, 0])                             # frame vuoto: nessun parametro
+CREDITS_CONFIG_BODY = bytes([0, 0, 0, 0, 2, 0x08, 0x00])         # exclude_legacy_monthly_usage = false
 ERRORE = "Risposta di Grok non leggibile."
 
 
@@ -49,7 +52,7 @@ def _percent(config: dict) -> float | None:
     return percent
 
 
-def parse(data: dict) -> list[Window]:
+def parse(data: dict, web_percent: float | None = None) -> list[Window]:
     config = data.get("config") if isinstance(data, dict) else None
     if not isinstance(config, dict):
         raise ApiError("Risposta di Grok cambiata.")
@@ -60,6 +63,8 @@ def parse(data: dict) -> list[Window]:
     if end is None:
         end = parse_datetime(config.get("billingPeriodEnd"))
     length = (end - start) if start and end and end > start else None
+    if percent is None:
+        percent = web_percent   # mod. 53: da grok.com
     if percent is None:
         raise ApiError("Grok non riporta la percentuale di consumo per questo periodo.")
     return [Window("grok", "grok:credits", f"Crediti · {window_label(length)}" if length else "Crediti",
@@ -242,6 +247,49 @@ def proxy_extra(data) -> tuple[bool, bool, Window | None, Window | None]:
     return _percent(config) is None, has_period, products, prepaid
 
 
+def credits_config_percent(body: bytes, now: datetime) -> float | None:
+    """Percentuale dei crediti da GetGrokCreditsConfig (ripiego, D6), o None. Si adotta solo una percentuale scritta
+    nella risposta (campo 1 fixed32 della config, 0-100) o lo «zero implicito» di un periodo corrente attivo (un solo
+    messaggio, nessun fixed32, campo 8.1 = 1 o 2, 8.2.1 ≤ adesso < 8.3.1). Mai eccezioni.
+    Come grokCreditsConfigPercent in GrokWebLogic.kt."""
+    try:
+        messages = grpc_messages(body)
+        message = next((m for m in messages if m), None)
+        if message is None:
+            return None
+        root = grpcweb.pb_decode(message)
+        wrapped = next((f for f in root if f.number == 1), None)
+        config = grpcweb.pb_decode(wrapped.value) if wrapped is not None and wrapped.kind == "bytes" else root
+        field = next((f for f in config if f.number == 1 and f.kind == "fixed32"), None)
+        if field is not None:
+            v = struct.unpack("<f", struct.pack("<i", field.value))[0]
+            return float(v) if math.isfinite(v) and 0 <= v <= 100 else None
+        # zero implicito: proto3 non scrive lo zero, ma solo con un periodo corrente attivo
+        if len(messages) != 1 or any(f.kind == "fixed32" for f in config):
+            return None
+        for f in config:
+            if f.number == 7 and f.kind == "bytes" and any(g.kind == "fixed32" for g in grpcweb.pb_decode(f.value)):
+                return None
+        period_field = next((f for f in config if f.number == 8), None)
+        if period_field is None or period_field.kind != "bytes":
+            return None
+        period = grpcweb.pb_decode(period_field.value)
+
+        def first(n: int):
+            return next((f for f in period if f.number == n), None)
+        kind, start_f, end_f = first(1), first(2), first(3)
+        if kind is None or kind.kind != "varint" or kind.value not in (1, 2):
+            return None
+        start = _seconds(start_f.value) if start_f is not None and start_f.kind == "bytes" else None
+        end = _seconds(end_f.value) if end_f is not None and end_f.kind == "bytes" else None
+        if start is None or end is None:
+            return None
+        t = now.timestamp()
+        return 0.0 if start <= t < end else None
+    except Exception:
+        return None
+
+
 def _post_grpc(http, url: str, headers: dict, body: bytes, timeout: float) -> tuple[int, bytes, str | None] | None:
     """POST gRPC-web a grok.com: (stato HTTP, corpo, grpc-status delle intestazioni) o None se la rete non risponde.
     Alla diagnosi solo «(binario, N byte)»; agli osservatori niente (le risposte binarie non si salvano)."""
@@ -309,12 +357,25 @@ class GrokProvider(Provider):
             _, text = request(http, URL, headers)
         except AuthError as e:
             raise AuthError("Il login di Grok è scaduto: esegui «grok login».") from e
-        # mod. 53: uso per prodotto, saldo acquistato, reset dei limiti
+        # mod. 53: uso per prodotto, saldo acquistato, percentuale da grok.com se manca, reset dei limiti
         data = parse_json(text)
         now = datetime.now(timezone.utc)
-        percent_missing, _, products, prepaid = proxy_extra(data)
-        credits = [] if percent_missing and prepaid is not None else parse(data)   # solo saldo: va bene
+        percent_missing, has_period, products, prepaid = proxy_extra(data)
+        web = self._web_percent(http, token, now) if percent_missing and has_period else None
+        if percent_missing and web is None and prepaid is not None:
+            credits = []                  # solo saldo: va bene
+        else:
+            credits = parse(data, web)    # senza niente: errore di sempre
         return credits + [w for w in (products, prepaid, self._remaining_resets(http, token, now)) if w is not None]
+
+    @staticmethod
+    def _web_percent(http, token: str, now: datetime) -> float | None:
+        """Ripiego (D6): percentuale da GetGrokCreditsConfig, 6 s. Best-effort: un errore dà None, mai «accesso
+        scaduto» (lo decide solo la risposta della CLI)."""
+        r = _post_grpc(http, CREDITS_CONFIG_URL, web_headers(token), CREDITS_CONFIG_BODY, 6)
+        if r is None or r[0] != 200 or (r[2] is not None and r[2] != "0"):
+            return None
+        return credits_config_percent(r[1], now)
 
     @staticmethod
     def _remaining_resets(http, token: str, now: datetime) -> Window | None:

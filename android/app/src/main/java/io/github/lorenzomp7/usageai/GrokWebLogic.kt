@@ -29,9 +29,13 @@ import java.time.ZoneId
 data class GrpcWebResp(val status: Int, val body: ByteArray, val grpcStatus: String?, val grpcMessage: String?)
 
 const val GROK_RESETS_URL = "https://grok.com/prod_mc_billing.ConsumerUiSvc/GetRemainingResets"
+const val GROK_CREDITS_CONFIG_URL = "https://grok.com/grok_api_v2.GrokBuildBilling/GetGrokCreditsConfig"
 
 /** Frame gRPC-web vuoto: GetRemainingResets non ha parametri. */
 val GROK_RESETS_BODY: ByteArray = byteArrayOf(0, 0, 0, 0, 0)
+
+/** Frame con exclude_legacy_monthly_usage = false (campo 1 varint 0): 00 00 00 00 02 08 00. */
+val GROK_CREDITS_CONFIG_BODY: ByteArray = byteArrayOf(0, 0, 0, 0, 2, 0x08, 0x00)
 
 /** Intestazioni delle chiamate a grok.com (come CodexBar): Bearer della CLI, mai Cookie. Lo User-Agent lo mette [Http]. */
 fun grokWebHeaders(token: String): Map<String, String> = linkedMapOf(
@@ -202,3 +206,40 @@ fun grokProductLabel(product: String): String = when (product) {
 /** «4%» se il valore è (quasi) intero, altrimenti con un decimale: «1,2%». */
 fun grokShareText(v: Double): String =
     if (kotlin.math.abs(v - roundPct(v)) < 0.05) "${roundPct(v)}%" else "${fmtPct(v)}%"
+
+/**
+ * Percentuale dei crediti da GetGrokCreditsConfig (ripiego, D6), o null. Si adotta solo una percentuale scritta nella
+ * risposta (campo 1 fixed32 della config, 0-100) o lo «zero implicito» di un periodo corrente attivo (un solo
+ * messaggio, nessun fixed32, campo 8.1 = 1 o 2, 8.2.1 ≤ adesso < 8.3.1). Mai eccezioni.
+ */
+fun grokCreditsConfigPercent(body: ByteArray, now: Instant): Double? = runCatching {
+    // Secondi di un Timestamp protobuf (campo 1), solo nel campo valido di CodexBar (fra il 2023 e il 2036).
+    fun seconds(m: ByteArray): Long? = runCatching { pbDecode(m) }.getOrNull()
+        ?.firstOrNull { it.number == 1 && it.value is PbValue.Varint }
+        ?.let { (it.value as PbValue.Varint).v }
+        ?.takeIf { it in 1_700_000_000L..2_100_000_000L }
+    val messages: List<ByteArray> = grokGrpcMessages(body)
+    val message: ByteArray = messages.firstOrNull { it.isNotEmpty() } ?: return@runCatching null
+    val root: List<PbField> = pbDecode(message)
+    val wrapped: ByteArray? = (root.firstOrNull { it.number == 1 }?.value as? PbValue.Bytes)?.b
+    val config: List<PbField> = if (wrapped != null) pbDecode(wrapped) else root   // forma «piatta» senza la config intorno
+    val percentField: PbValue.Fixed32? = config.firstOrNull { it.number == 1 && it.value is PbValue.Fixed32 }?.value as? PbValue.Fixed32
+    if (percentField != null) {
+        val f: Float = java.lang.Float.intBitsToFloat(percentField.v)
+        return@runCatching if (f.isFinite() && f >= 0f && f <= 100f) f.toDouble() else null
+    }
+    // Zero implicito: proto3 non scrive lo zero, ma solo con un periodo corrente attivo.
+    if (messages.size != 1) return@runCatching null
+    if (config.any { it.value is PbValue.Fixed32 }) return@runCatching null
+    val entries = config.filter { it.number == 7 }.mapNotNull { (it.value as? PbValue.Bytes)?.b }
+    if (entries.any { e -> pbDecode(e).any { it.value is PbValue.Fixed32 } }) return@runCatching null
+    val period: List<PbField> = (config.firstOrNull { it.number == 8 }?.value as? PbValue.Bytes)?.b?.let { pbDecode(it) }
+        ?: return@runCatching null
+    val kind: Long? = (period.firstOrNull { it.number == 1 }?.value as? PbValue.Varint)?.v
+    if (kind != 1L && kind != 2L) return@runCatching null
+    val start: Long = (period.firstOrNull { it.number == 2 }?.value as? PbValue.Bytes)?.b?.let { seconds(it) }
+        ?: return@runCatching null
+    val end: Long = (period.firstOrNull { it.number == 3 }?.value as? PbValue.Bytes)?.b?.let { seconds(it) }
+        ?: return@runCatching null
+    if (start <= now.epochSecond && now.epochSecond < end) 0.0 else null
+}.getOrNull()

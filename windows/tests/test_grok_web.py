@@ -63,6 +63,8 @@ CLI_BALANCE = "grok/cli-billing-saldo.costruita.json"
 
 def test_request_bodies_and_headers():
     assert grok.RESETS_BODY.hex(" ") == "00 00 00 00 00"
+    assert grok.CREDITS_CONFIG_BODY == bytes([0, 0, 0, 0, 2]) + pb_encode([PbField(1, "varint", 0)])
+    assert grok.CREDITS_CONFIG_BODY.hex(" ") == "00 00 00 00 02 08 00"
     hd = grok.web_headers("t")
     assert "Cookie" not in hd and not any(k.lower() == "cookie" for k in hd)
     assert hd["Authorization"] == "Bearer t" and hd["x-grpc-web"] == "1"
@@ -196,6 +198,37 @@ def test_proxy_extra_never_raises():
         assert grok.proxy_extra(data) == (False, False, None, None)
 
 
+# ---------------- ripiego GetGrokCreditsConfig ----------------
+
+def test_percent_missing_and_period():
+    assert grok.proxy_extra(json.loads(fixture_text(CLI_PERIOD_ONLY)))[:2] == (True, True)
+    missing, has_period, _, prepaid = grok.proxy_extra(json.loads(fixture_text(CLI_BALANCE)))
+    assert (missing, has_period) == (False, True) and prepaid.note == "14,46 $"
+    assert extra({"billingPeriodEnd": "2026-12-01T00:00:00Z"})[:2] == (True, True)
+    assert extra({"onDemandCap": {"val": 2000}, "onDemandUsed": {"val": 500}})[:2] == (False, False)
+    assert extra({})[:2] == (True, False)
+
+
+def test_credits_config_percent_fixtures():
+    assert grok.credits_config_percent(hex_fixture(CONFIG), ts(1_790_456_400)) == 6.0
+    assert grok.credits_config_percent(hex_fixture(CONFIG_RAW), ts(1_780_000_000)) == 1.222000002861023
+    assert grok.credits_config_percent(hex_fixture(CONFIG_ZERO), ts(1_781_000_000)) == 0.0
+    assert grok.credits_config_percent(hex_fixture(CONFIG_ZERO), ts(1_790_000_000)) is None   # periodo finito
+    assert grok.credits_config_percent(hex_fixture(CONFIG_NO_PERIOD), ts(1_768_000_000)) is None
+
+
+def test_credits_config_percent_edge_cases():
+    now = ts(1_790_000_000)
+    assert grok.credits_config_percent(h("00 00 00 00 0a"), now) is None
+    assert grok.credits_config_percent(b"\x10" + varint(1_800_000_001), now) is None
+    assert grok.credits_config_percent(b"\x0d" + f32(42.0) + b"\x10" + varint(1_800_000_001), now) == 42.0
+    assert grok.credits_config_percent(b"\x0d" + f32(float("nan")), now) is None
+    assert grok.credits_config_percent(b"\x0d" + f32(120.0), now) is None
+    trailer = b"\x80" + len(b"grpc-status:7\r\n").to_bytes(4, "big") + b"grpc-status:7\r\n"
+    good = hex_fixture(CONFIG)
+    assert grok.credits_config_percent(good[:-20] + trailer, ts(1_790_456_400)) is None
+
+
 # ---------------- servizio con http finto ----------------
 
 class Resp:
@@ -248,7 +281,7 @@ def test_service_normal_response(diagnosi):
     http = Http(Resp(200, CLI_OK), {grok.RESETS_URL: Resp(200, hex_fixture(RESETS))})
     ws = BY_ID["grok"].fetch("tok", http, {})
     posts = [c for c in http.calls if c[0] == "POST"]
-    assert [c[1] for c in posts] == [grok.RESETS_URL]
+    assert [c[1] for c in posts] == [grok.RESETS_URL]          # nessun GetGrokCreditsConfig
     assert posts[0][3] == grok.RESETS_BODY and posts[0][4] == 5
     assert posts[0][2]["Authorization"] == "Bearer tok" and "Cookie" not in posts[0][2]
     keys = [w.key for w in ws]
@@ -280,10 +313,34 @@ class _Clock:
         return datetime.fromtimestamp(*a, **k)
 
 
+def test_service_fallback_adopts_grok_com_percent(monkeypatch):
+    monkeypatch.setattr(grok, "datetime", _Clock(ts(1_790_456_400)))
+    cli = json.loads(fixture_text(CLI_PERIOD_ONLY))
+    http = Http(Resp(200, cli), {grok.CREDITS_CONFIG_URL: Resp(200, hex_fixture(CONFIG)),
+                                 grok.RESETS_URL: ConnectionError("rete")})
+    ws = BY_ID["grok"].fetch("tok", http, {})
+    assert [w.key for w in ws] == ["grok:credits"]
+    w = ws[0]
+    assert w.utilization == 6.0 and w.label == "Crediti · Settimana"
+    assert w.resets_at == datetime(2026, 9, 27, 18, 42, 45, tzinfo=timezone.utc)   # il reset della CLI
+    cfg = [c for c in http.calls if c[1] == grok.CREDITS_CONFIG_URL][0]
+    assert cfg[3] == grok.CREDITS_CONFIG_BODY and cfg[4] == 6
+
+
+def test_service_fallback_failure_keeps_todays_error():
+    cli = json.loads(fixture_text(CLI_PERIOD_ONLY))
+    for posts in ({grok.CREDITS_CONFIG_URL: Resp(500, b"")},
+                  {grok.CREDITS_CONFIG_URL: Resp(200, b"", {"grpc-status": "16"})},
+                  {grok.CREDITS_CONFIG_URL: TimeoutError()}):
+        with pytest.raises(ApiError, match="non riporta la percentuale"):
+            BY_ID["grok"].fetch("tok", Http(Resp(200, cli), posts), {})
+
+
 def test_service_balance_only():
     http = Http(Resp(200, {"config": {"prepaidBalance": {"val": 1446}}}))
     ws = BY_ID["grok"].fetch("tok", http, {})
     assert [w.key for w in ws] == ["grok:prepaid"] and ws[0].note == "14,46 $"
+    assert not any(c[1] == grok.CREDITS_CONFIG_URL for c in http.calls)   # senza periodo niente ripiego
 
 
 def test_service_resets_errors_keep_credits():

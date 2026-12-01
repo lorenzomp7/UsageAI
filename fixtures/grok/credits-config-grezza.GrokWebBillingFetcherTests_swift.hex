@@ -1,0 +1,6 @@
+# Risposta di GetGrokCreditsConfig SENZA frame gRPC-web (messaggio protobuf grezzo).
+# Da CodexBar (MIT, commit a26ca57): Tests/CodexBarTests/GrokWebBillingFetcherTests.swift r. 107-110.
+# Campo 1 = config { 1 = fixed32 1.222 (%), 4 e 5 = periodo di fatturazione (giugno 2026), 7 = due quote per
+# prodotto, 8 = periodo corrente { 1 = 1 (mese, dedotto dalle fixture), 2 = { 1 = 1780272000 }, 3 = { 1 = 1782864000 } } }.
+0a3f0d7f6a9c3f12001a002206088097f3d0062a060880b191d2063a07080215a9389b3f3a07080115d6ea183c
+421208011206088097f3d0061a060880b191d206

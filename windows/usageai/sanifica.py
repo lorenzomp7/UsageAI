@@ -17,6 +17,7 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("opencode", "go-usage", re.compile(r"opencode\.ai/zen/go/v1/usage")),
     ("opencode", "console-go-status", re.compile(r"opencode\.ai/console/api/go/status")),
     ("opencode", "console-billing", re.compile(r"opencode\.ai/console/api/billing/status")),
+    ("amp", "balance-info", re.compile(r"ampcode\.com/api/internal\?userDisplayBalanceInfo")),
     ("perplexity", "billing-credits", re.compile(r"perplexity\.ai/rest/billing/credits(\?|$)")),
     ("perplexity", "billing-credits-balance", re.compile(r"perplexity\.ai/rest/billing/credits/balance")),
     ("perplexity", "billing-quota", re.compile(r"perplexity\.ai/rest/billing/quota")),

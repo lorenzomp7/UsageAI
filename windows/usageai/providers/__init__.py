@@ -4,6 +4,7 @@ from .claude import ClaudeProvider
 from .codex import CodexProvider
 from .copilot import CopilotProvider
 from .cursor import CursorProvider
+from .amp import AmpProvider
 from .opencode import OpenCodeProvider
 from .windsurf import WindsurfProvider
 from .deepseek import DeepSeekProvider
@@ -22,6 +23,7 @@ PROVIDERS: list[Provider] = [
     CursorProvider(),
     CopilotProvider(),
     OpenCodeProvider(),
+    AmpProvider(),
     WindsurfProvider(),
     PerplexityProvider(),
     GrokProvider(),

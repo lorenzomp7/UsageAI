@@ -31,6 +31,7 @@ USAGE_PAGES = {
     "cursor": "https://cursor.com/dashboard",
     "copilot": "https://github.com/settings/copilot",
     "opencode": "https://opencode.ai/console",
+    "amp": "https://ampcode.com/settings",
     "windsurf": "https://windsurf.com/subscription/usage",   # da confermare
     "perplexity": "https://www.perplexity.ai/account/usage",
     "grok": "https://grok.com",

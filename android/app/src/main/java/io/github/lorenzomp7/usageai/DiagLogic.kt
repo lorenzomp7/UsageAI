@@ -98,7 +98,7 @@ private val diagServices = listOf(
     "gemini.google.com" to "gemini",
     "cursor.com" to "cursor",
     "api.github.com" to "copilot", "github.com" to "copilot",
-    "opencode.ai" to "opencode",
+    "opencode.ai" to "opencode", "ampcode.com" to "amp",
     "windsurf.com" to "windsurf", "app.devin.ai" to "windsurf",
     "perplexity.ai" to "perplexity",
     "grok.com" to "grok", "x.ai" to "grok",

@@ -673,6 +673,31 @@ object OpenCodeService : Service(
 }
 
 /**
+ * Mod. 17: Amp. Token di accesso di Amp (D5): POST ampcode.com/api/internal?userDisplayBalanceInfo, che risponde
+ * con lo stesso testo di «amp usage» (Amp Free, piano, crediti personali e dei workspace). Indirizzo non
+ * documentato, lo stesso di CodexBar (Amp/AmpUsageFetcher.swift, MIT). Lettura in ServiziCodingLogic.kt.
+ */
+object AmpService : Service(
+    id = "amp",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Token di accesso di Amp",
+    pasteHelp = "Crea un access token su ampcode.com → Settings e incollalo qui.",
+    usagePage = "https://ampcode.com/settings",
+) {
+    private const val URL = "https://ampcode.com/api/internal?userDisplayBalanceInfo"
+    private const val BODY = """{"method":"userDisplayBalanceInfo","params":{}}"""
+
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val r = http.post(URL, mapOf("Authorization" to "Bearer ${credential.trim()}", "Accept" to "application/json"),
+            BODY, "application/json")
+        if (r.status == 401 || r.status == 403) throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
+        return ampWindows(ampDisplayText(Http.require(r)), Instant.now())
+    }
+}
+
+/**
  * Mod. 18: Windsurf. GetPlanStatus (protobuf su Connect) con la sessione del sito (4 valori del localStorage),
  * come CodexBar (Windsurf/WindsurfWebFetcher.swift, MIT). Indirizzo non documentato. «Accedi» legge i 4 valori
  * nella WebView (LoginActivity); la lettura della risposta sta in ServiziCodingLogic.kt.
@@ -709,6 +734,6 @@ object WindsurfService : Service(
 }
 
 val SERVICES: List<Service> = listOf(
-    ClaudeService, CodexService, GeminiService, CursorService, CopilotService, OpenCodeService, WindsurfService,
+    ClaudeService, CodexService, GeminiService, CursorService, CopilotService, OpenCodeService, AmpService, WindsurfService,
     PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService, DeepSeekService,
 )

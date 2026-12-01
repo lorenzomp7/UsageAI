@@ -47,6 +47,7 @@ val PROVIDER_NAMES = linkedMapOf(
     "cursor" to "Cursor",
     "copilot" to "Copilot",
     "opencode" to "OpenCode",
+    "amp" to "Amp",
     "windsurf" to "Windsurf",
     "perplexity" to "Perplexity",
     "grok" to "Grok",

@@ -6,10 +6,13 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 
 /**
@@ -168,6 +171,123 @@ fun openCodeZenBalance(json: String): UsageWindow? {
     val raw = str("balanceMicroCents")?.takeIf { Regex("-?[0-9]{1,30}").matches(it) } ?: return null
     val v: Double = raw.toBigDecimal().movePointLeft(8).toDouble()
     return UsageWindow("opencode", "opencode:zen", "Saldo Zen", 0.0, null, null, note = moneyText(v, "USD"), amount = v)
+}
+
+// ---------------- Amp (mod. 17) ----------------
+
+/**
+ * Risposta di POST ampcode.com/api/internal?userDisplayBalanceInfo (come CodexBar, Amp/AmpUsageFetcher.swift):
+ * `{"ok": true, "result": {"displayText": "…"}}`, lo stesso testo che stampa «amp usage». `ok: false` con
+ * `error.code` «auth-required» = token non valido.
+ */
+fun ampDisplayText(json: String): String {
+    val changed = "Risposta di Amp cambiata."
+    val text = json.trim()
+    if (text.startsWith("<")) throw ApiException("Amp ha risposto con una pagina web invece che con i dati " +
+        "(probabile blocco o accesso scaduto).")
+    val root = runCatching { Json.parseToJsonElement(text) }.getOrNull() as? JsonObject
+        ?: throw ApiException(changed, formatChanged = true)
+    val ok: Boolean? = (root["ok"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull
+    if (ok != true) {
+        val error = root["error"] as? JsonObject
+        fun field(k: String): String? = (error?.get(k) as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()
+        if (field("code") == "auth-required") throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
+        if (ok == false) throw ApiException("Amp ha risposto con un errore" +
+            (field("message")?.takeIf { it.isNotEmpty() }?.let { ": «${it.take(200)}»" } ?: "") + ".")
+        throw ApiException(changed, formatChanged = true)
+    }
+    return ((root["result"] as? JsonObject)?.get("displayText") as? JsonPrimitive)?.takeIf { it !is JsonNull }
+        ?.contentOrNull?.takeIf { it.isNotBlank() } ?: throw ApiException(changed, formatChanged = true)
+}
+
+/**
+ * Righe del testo di Amp (API o «amp usage»), tolti i codici ANSI e i «**». Frasi da CodexBar
+ * (Amp/AmpUsageParser.swift e i suoi test, MIT):
+ * - «Amp Free: $6/$10 remaining (replenishes +$0.5/hour)» → `amp:free`, usato = (quota − rimasti)/quota; durata =
+ *   quota / ricarica oraria (ore, almeno 1); reset = quando torna piena (now + usato / ricarica); senza ricarica
+ *   durata e reset ignoti;
+ * - «Amp Free: 80% remaining today (resets daily)» → usato 20%, durata 24 h, reset alle 20:00 di New York
+ *   ([ampNextFreeReset], docs/amp.md di CodexBar) se il testo dice «today» o «resets daily»;
+ * - «Amp <piano> Tier: agent usage $18.57 of $20 remaining … resets upon renewal in 27 days» (anche «period
+ *   AAAA-MM-GG to AAAA-MM-GG») → `amp:agent` «Agent del piano <piano>»: reset = fine del periodo (mezzanotte UTC)
+ *   o now + N giorni/mesi; durata = periodo o 30 giorni. Da confermare con un testo vero di un piano a pagamento;
+ * - «Individual credits: $20 remaining» → `amp:credits` (con [UsageWindow.amount]); «Workspace <nome>: $X
+ *   remaining» → `amp:ws:<nome>`; «Workspace <nome>: usage paid by your enterprise» → `amp:ent:<nome>`.
+ * Senza «Signed in as» e con «not logged in»/«log in»/«login»/«sign in» → accesso scaduto; nessuna riga
+ * riconosciuta → formato cambiato. [zone] serve solo per sommare i mesi.
+ */
+fun ampWindows(text: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<UsageWindow> {
+    val clean = text.replace(Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]"), "").replace("**", "")
+    val lower = clean.lowercase()
+    if (!Regex("(?im)^\\s*Signed in as\\s+\\S").containsMatchIn(clean) &&
+        listOf("not logged in", "log in", "login", "sign in").any { it in lower }) {
+        throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
+    }
+    val amt = "([0-9][0-9,]*(?:\\.[0-9]+)?)"
+    fun n(s: String): Double? = s.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }
+    val out = mutableListOf<UsageWindow>()
+
+    val free = Regex("(?im)^\\s*Amp Free:\\s*\\$?" + amt + "\\s*/\\s*\\$?" + amt +
+        "\\s+remaining(?:\\s*\\(replenishes\\s*\\+\\$?" + amt + "\\s*/\\s*hour\\))?").find(clean)
+    val freeRemaining = free?.let { n(it.groupValues[1]) }
+    val freeQuota = free?.let { n(it.groupValues[2]) }
+    if (freeRemaining != null && freeQuota != null && freeQuota > 0) {
+        val used = (freeQuota - freeRemaining).coerceAtLeast(0.0)
+        val rate: Double? = free.groupValues[3].takeIf { it.isNotEmpty() }?.let { n(it) }?.takeIf { it > 0 }
+        val length: Duration? = rate?.let { Duration.ofHours(maxOf(1L, Math.round(freeQuota / it))) }
+        val reset: Instant? = if (rate != null && used > 0) now.plusSeconds(Math.round(used / rate * 3600)) else null
+        out += UsageWindow("amp", "amp:free", "Amp Free", (used / freeQuota * 100).coerceIn(0.0, 100.0), reset, length)
+    } else {
+        Regex("(?im)^\\s*Amp Free:\\s*" + amt + "\\s*%\\s+remaining(\\s+today)?(?:\\s*(\\(resets\\s+daily\\)))?")
+            .find(clean)?.let { m ->
+                val remaining = n(m.groupValues[1]) ?: return@let
+                val daily = m.groupValues[2].isNotEmpty() || m.groupValues[3].isNotEmpty()
+                out += UsageWindow("amp", "amp:free", "Amp Free", 100.0 - remaining.coerceIn(0.0, 100.0),
+                    if (daily) ampNextFreeReset(now) else null, Duration.ofHours(24))
+            }
+    }
+
+    Regex("(?im)^\\s*Amp\\s+([^\\r\\n]+?)\\s+Tier:\\s*agent\\s+usage\\s+\\$" + amt + "\\s+of\\s+\\$" + amt +
+        "\\s+remaining\\b([^\\r\\n]*?)resets\\s+upon\\s+renewal\\s+in\\s+([0-9][0-9,]*)\\s+(days?|months?)\\b")
+        .find(clean)?.let { m ->
+            val remaining = n(m.groupValues[2]) ?: return@let
+            val limit = n(m.groupValues[3])?.takeIf { it > 0 } ?: return@let
+            val period = Regex("\\bperiod\\s+(\\d{4}-\\d{2}-\\d{2})\\s+to\\s+(\\d{4}-\\d{2}-\\d{2})\\b").find(m.groupValues[4])
+                ?.let { p -> runCatching { LocalDate.parse(p.groupValues[1]) to LocalDate.parse(p.groupValues[2]) }.getOrNull() }
+                ?.takeIf { (start, end) -> end.isAfter(start) }
+            val count: Long = m.groupValues[5].replace(",", "").toLongOrNull()?.takeIf { it in 0..1200 } ?: return@let
+            val reset: Instant = period?.second?.atStartOfDay(ZoneOffset.UTC)?.toInstant()
+                ?: if (m.groupValues[6].lowercase().startsWith("month")) now.atZone(zone).plusMonths(count).toInstant()
+                else now.plusSeconds(count * 86_400)
+            val length: Duration = period?.let { (start, end) -> Duration.ofDays(end.toEpochDay() - start.toEpochDay()) }
+                ?: Duration.ofDays(30)
+            out += UsageWindow("amp", "amp:agent", "Agent del piano ${m.groupValues[1].trim()}",
+                ((limit - remaining) / limit * 100).coerceIn(0.0, 100.0), reset, length)
+        }
+
+    Regex("(?im)^\\s*Individual credits:\\s*\\$?" + amt + "\\s+remaining").find(clean)?.let { m ->
+        val v = n(m.groupValues[1]) ?: return@let
+        out += UsageWindow("amp", "amp:credits", "Crediti personali", 0.0, null, null, note = moneyText(v, "USD"), amount = v)
+    }
+    Regex("(?im)^\\s*Workspace\\s+(.+?):\\s*\\$?" + amt + "\\s+remaining").findAll(clean).forEach { m ->
+        val name = m.groupValues[1].trim().takeIf { it.isNotEmpty() } ?: return@forEach
+        val v = n(m.groupValues[2]) ?: return@forEach
+        out += UsageWindow("amp", "amp:ws:$name", "Crediti workspace $name", 0.0, null, null, note = moneyText(v, "USD"))
+    }
+    Regex("(?im)^\\s*Workspace\\s+(.+?):\\s*usage\\s+paid\\s+by\\s+your\\s+enterprise\\b").findAll(clean).forEach { m ->
+        val name = m.groupValues[1].trim().takeIf { it.isNotEmpty() } ?: return@forEach
+        out += UsageWindow("amp", "amp:ent:$name", "Workspace $name", 0.0, null, null, note = "pagato dall'azienda")
+    }
+    if (out.isEmpty()) throw ApiException("Risposta di Amp cambiata.", formatChanged = true)
+    return out.distinctBy { it.key }
+}
+
+/** Prossime 20:00 di America/New_York dopo [now]: l'azzeramento giornaliero di Amp Free (docs/amp.md di CodexBar). */
+fun ampNextFreeReset(now: Instant): Instant {
+    val ny = ZoneId.of("America/New_York")
+    var t = now.atZone(ny).toLocalDate().atTime(20, 0).atZone(ny)
+    if (!t.toInstant().isAfter(now)) t = t.plusDays(1)
+    return t.toInstant()
 }
 
 // ---------------- Windsurf (mod. 18) ----------------

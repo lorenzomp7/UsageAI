@@ -162,6 +162,94 @@ class ServiziCodingTest {
         assertEquals("OpenCode", PROVIDER_NAMES["opencode"])
     }
 
+    // ---------------- Amp (mod. 17) ----------------
+
+    @Test fun ampFreeDisplayFixture() {
+        val now = Instant.ofEpochSecond(1_700_000_000)
+        val ws = ampWindows(fixture("amp/display-free.AmpUsageParserTests_swift.txt"), now, ZoneOffset.UTC)
+        assertEquals(listOf("amp:free", "amp:credits", "amp:ws:meow"), ws.map { it.key })
+        val (free, credits, meow) = ws
+        assertEquals("Amp Free", free.label)
+        assertEquals(52.9, free.utilization, 1e-9)
+        assertEquals(Duration.ofHours(24), free.length)
+        assertEquals(now.plusSeconds(Math.round(5.29 / 0.42 * 3600)), free.resetsAt)
+        assertEquals("Crediti personali", credits.label)
+        assertEquals("25,64 $", credits.note)
+        assertEquals(25.64, credits.amount!!, 1e-9)
+        assertEquals("Crediti workspace meow", meow.label)
+        assertEquals("10,22 $", meow.note)
+        assertNull(meow.amount)
+    }
+
+    @Test fun ampTierDisplayFixture() {
+        val now = Instant.parse("2026-09-16T12:00:00Z")
+        val ws = ampWindows(fixture("amp/display-tier.AmpUsageParserTests_swift.txt"), now, ZoneOffset.UTC)
+        assertEquals(listOf("amp:agent", "amp:credits"), ws.map { it.key })
+        val agent = ws[0]
+        assertEquals("Agent del piano Megawatt", agent.label)
+        assertEquals(7.15, agent.utilization, 1e-9)
+        assertEquals(Instant.parse("2026-10-13T00:00:00Z"), agent.resetsAt)
+        assertEquals(Duration.ofDays(30), agent.length)
+        assertEquals("20,00 $", ws[1].note)
+        // senza «period»: reset tra N giorni o mesi, durata 30 giorni
+        val days = ampWindows("Signed in as utente\nAmp Pro Tier: agent usage \$5 of \$10 remaining - resets upon renewal in 3 days", now, ZoneOffset.UTC).single()
+        assertEquals(50.0, days.utilization, 1e-9)
+        assertEquals(now.plusSeconds(3 * 86_400), days.resetsAt)
+        val months = ampWindows("Signed in as utente\nAmp Pro Tier: agent usage \$10 of \$10 remaining, resets upon renewal in 1 month", now, ZoneOffset.UTC).single()
+        assertEquals(Instant.parse("2026-10-16T12:00:00Z"), months.resetsAt)
+        assertEquals(Duration.ofDays(30), months.length)
+        // limite 0: niente riga
+        assertThrows<ApiException> { ampWindows("Signed in as utente\nAmp Pro Tier: agent usage \$0 of \$0 remaining - resets upon renewal in 3 days", now) }
+    }
+
+    @Test fun ampApiFixtureAndFreeDollars() {
+        val now = Instant.ofEpochSecond(1_700_005_000)
+        val ws = ampWindows(ampDisplayText(fixture("amp/balance-info.costruita.json")), now, ZoneOffset.UTC)
+        assertEquals(listOf("amp:free", "amp:credits", "amp:ws:Alpha Team", "amp:ws:Beta"), ws.map { it.key })
+        val free = ws[0]
+        assertEquals(40.0, free.utilization, 1e-9)
+        assertEquals(Duration.ofHours(20), free.length)
+        assertEquals(now.plusSeconds(8 * 3600), free.resetsAt)
+        assertEquals("12,50 $", ws[1].note)
+        assertEquals("1234,56 $", ws[2].note)
+        assertEquals("7,00 $", ws[3].note)
+    }
+
+    @Test fun ampFreePercentResetsAtEightPmNewYork() {
+        val winter = Instant.ofEpochSecond(1_700_000_000)   // 14/11/2023 17:13 a New York (EST)
+        val w = ampWindows("Signed in as utente\nAmp Free: 80% remaining today (resets daily) - https://ampcode.com/settings", winter).single()
+        assertEquals(20.0, w.utilization, 1e-9)
+        assertEquals(Instant.parse("2023-11-15T01:00:00Z"), w.resetsAt)
+        assertEquals(Duration.ofHours(24), w.length)
+        assertEquals(Instant.parse("2026-07-02T00:00:00Z"), ampNextFreeReset(Instant.parse("2026-07-01T12:00:00Z")))   // EDT
+        assertEquals(Instant.parse("2026-07-03T00:00:00Z"), ampNextFreeReset(Instant.parse("2026-07-02T00:00:00Z")))
+        assertNull(ampWindows("Signed in as utente\nAmp Free: 61% remaining", winter).single().resetsAt)
+    }
+
+    @Test fun ampCleansAnsiAndBoldAndEnterprise() {
+        val now = Instant.ofEpochSecond(1_700_000_000)
+        val ws = ampWindows("\u001B[2mSigned in as utente (team)\u001B[0m\n**Amp Free:** 0% remaining today (resets daily)\n" +
+            "**Workspace Acme Corp:** usage paid by your enterprise", now)
+        assertEquals(listOf("amp:free", "amp:ent:Acme Corp"), ws.map { it.key })
+        assertEquals(100.0, ws[0].utilization, 1e-9)
+        assertEquals("Workspace Acme Corp", ws[1].label)
+        assertEquals("pagato dall'azienda", ws[1].note)
+    }
+
+    @Test fun ampErrors() {
+        val now = Instant.EPOCH
+        assertTrue(assertThrows<ApiException> { ampWindows("", now) }.formatChanged)
+        assertTrue(assertThrows<ApiException> { ampWindows("Signed in as utente\nNiente da leggere", now) }.formatChanged)
+        assertEquals("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.",
+            assertThrows<AuthException> { ampWindows("You are not logged in. Run amp login.", now) }.message)
+        assertEquals("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.",
+            assertThrows<AuthException> { ampDisplayText(fixture("amp/balance-info-auth.costruita.json")) }.message)
+        assertEquals("Amp ha risposto con un errore: «boom».",
+            assertThrows<ApiException> { ampDisplayText("""{"ok":false,"error":{"code":"x","message":"boom"}}""") }.message)
+        assertTrue(assertThrows<ApiException> { ampDisplayText("""{"ok":true,"result":{}}""") }.formatChanged)
+        assertEquals("Amp", PROVIDER_NAMES["amp"])
+    }
+
     // ---------------- Windsurf (mod. 18) ----------------
 
     @Test fun windsurfRequestBytes() {

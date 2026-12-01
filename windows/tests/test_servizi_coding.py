@@ -15,7 +15,9 @@ from usageai.core import PROVIDER_NAMES
 from usageai.grpcweb import PbField
 from usageai.providers import BY_ID, ApiError, AuthError
 from usageai.core import month_before
-from usageai.providers import base, opencode, windsurf
+import subprocess
+
+from usageai.providers import amp, base, opencode, windsurf
 from usageai import sanifica
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -230,6 +232,151 @@ def test_opencode_name_diagnosis_and_recordings():
     assert diag.servizio("https://opencode.ai/console/api/go/status") == "opencode"
     nomi = {nome for servizio, nome, rx in sanifica.SERVIZI if servizio == "opencode"}
     assert nomi == {"go-usage", "console-go-status", "console-billing"}
+
+
+# ---------------- Amp (mod. 17) ----------------
+
+def test_amp_free_display_fixture():
+    now = ts(1_700_000_000)
+    ws = amp.parse(fixture_text("amp/display-free.AmpUsageParserTests_swift.txt"), now, timezone.utc)
+    assert [w.key for w in ws] == ["amp:free", "amp:credits", "amp:ws:meow"]
+    free, credits, meow = ws
+    assert free.label == "Amp Free" and free.utilization == pytest.approx(52.9)
+    assert free.length == timedelta(hours=24)
+    assert free.resets_at == now + timedelta(seconds=round(5.29 / 0.42 * 3600))
+    assert (credits.label, credits.note, credits.amount) == ("Crediti personali", "25,64 $", 25.64)
+    assert (meow.label, meow.note, meow.amount) == ("Crediti workspace meow", "10,22 $", None)
+
+
+def test_amp_tier_display_fixture():
+    now = datetime(2026, 9, 16, 12, tzinfo=timezone.utc)
+    ws = amp.parse(fixture_text("amp/display-tier.AmpUsageParserTests_swift.txt"), now, timezone.utc)
+    assert [w.key for w in ws] == ["amp:agent", "amp:credits"]
+    agent = ws[0]
+    assert agent.label == "Agent del piano Megawatt" and agent.utilization == pytest.approx(7.15)
+    assert (agent.resets_at, agent.length) == (datetime(2026, 10, 13, tzinfo=timezone.utc), timedelta(days=30))
+    assert ws[1].note == "20,00 $"
+    (days,) = amp.parse("Signed in as utente\nAmp Pro Tier: agent usage $5 of $10 remaining - resets upon renewal "
+                        "in 3 days", now, timezone.utc)
+    assert (days.utilization, days.resets_at) == (50, now + timedelta(days=3))
+    (months,) = amp.parse("Signed in as utente\nAmp Pro Tier: agent usage $10 of $10 remaining, resets upon renewal "
+                          "in 1 month", now, timezone.utc)
+    assert (months.resets_at, months.length) == (datetime(2026, 10, 16, 12, tzinfo=timezone.utc), timedelta(days=30))
+    with pytest.raises(ApiError):
+        amp.parse("Signed in as utente\nAmp Pro Tier: agent usage $0 of $0 remaining - resets upon renewal in 3 days",
+                  now)
+
+
+def test_amp_api_fixture_and_free_dollars():
+    now = ts(1_700_005_000)
+    ws = amp.parse(amp.display_text(fixture("amp/balance-info.costruita.json")), now, timezone.utc)
+    assert [w.key for w in ws] == ["amp:free", "amp:credits", "amp:ws:Alpha Team", "amp:ws:Beta"]
+    free = ws[0]
+    assert (free.utilization, free.length, free.resets_at) == (40, timedelta(hours=20), now + timedelta(hours=8))
+    assert [w.note for w in ws[1:]] == ["12,50 $", "1234,56 $", "7,00 $"]
+
+
+@pytest.mark.parametrize("zone", [None, "manuale"])
+def test_amp_free_percent_resets_at_eight_pm_new_york(monkeypatch, zone):
+    if zone == "manuale":   # come su Windows senza tzdata: regole USA scritte a mano
+        monkeypatch.setattr(amp, "_new_york", lambda: None)
+    else:
+        try:
+            from zoneinfo import ZoneInfo
+            ZoneInfo("America/New_York")
+        except Exception:
+            pytest.fail("fuso America/New_York non disponibile: in CI serve il pacchetto tzdata")
+    winter = ts(1_700_000_000)   # 14/11/2023 17:13 a New York (EST)
+    (w,) = amp.parse("Signed in as utente\nAmp Free: 80% remaining today (resets daily) - https://ampcode.com/settings",
+                     winter)
+    assert (w.utilization, w.resets_at, w.length) == (20, datetime(2023, 11, 15, 1, tzinfo=timezone.utc),
+                                                      timedelta(hours=24))
+    summer = datetime(2026, 7, 1, 12, tzinfo=timezone.utc)   # EDT
+    assert amp.next_free_reset(summer) == datetime(2026, 7, 2, 0, tzinfo=timezone.utc)
+    assert amp.next_free_reset(datetime(2026, 7, 2, tzinfo=timezone.utc)) == datetime(2026, 7, 3, tzinfo=timezone.utc)
+    # giorni del cambio d'ora: 8/3/2026 (inizia l'ora legale) e 1/11/2026 (finisce)
+    assert amp.next_free_reset(datetime(2026, 3, 8, 12, tzinfo=timezone.utc)) == datetime(2026, 3, 9, 0, tzinfo=timezone.utc)
+    assert amp.next_free_reset(datetime(2026, 11, 1, 12, tzinfo=timezone.utc)) == datetime(2026, 11, 2, 1, tzinfo=timezone.utc)
+    (no_reset,) = amp.parse("Signed in as utente\nAmp Free: 61% remaining", winter)
+    assert no_reset.resets_at is None
+
+
+def test_amp_cleans_ansi_bold_and_enterprise():
+    ws = amp.parse("\x1b[2mSigned in as utente (team)\x1b[0m\n**Amp Free:** 0% remaining today (resets daily)\n"
+                   "**Workspace Acme Corp:** usage paid by your enterprise", ts(1_700_000_000))
+    assert [w.key for w in ws] == ["amp:free", "amp:ent:Acme Corp"]
+    assert ws[0].utilization == 100
+    assert (ws[1].label, ws[1].note) == ("Workspace Acme Corp", "pagato dall'azienda")
+
+
+def test_amp_errors():
+    for text in ("", "Signed in as utente\nNiente da leggere"):
+        with pytest.raises(ApiError, match="Risposta di Amp cambiata."):
+            amp.parse(text, ts(0))
+    with pytest.raises(AuthError, match="Accesso ad Amp scaduto"):
+        amp.parse("You are not logged in. Run amp login.", ts(0))
+    with pytest.raises(AuthError, match="Accesso ad Amp scaduto"):
+        amp.display_text(fixture("amp/balance-info-auth.costruita.json"))
+    with pytest.raises(ApiError, match="Amp ha risposto con un errore: «boom»."):
+        amp.display_text({"ok": False, "error": {"code": "x", "message": "boom"}})
+    with pytest.raises(ApiError, match="cambiata"):
+        amp.display_text({"ok": True, "result": {}})
+
+
+def test_amp_fetch_with_token(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    monkeypatch.setattr(base, "OSSERVATORI", [])
+    http = Http(Resp(200, fixture("amp/balance-info.costruita.json")))
+    provider = amp.AmpProvider(find_exe=lambda: None)
+    assert provider.auto_credential() is None
+    ws = provider.fetch(" tok ", http, {})
+    assert [w.key for w in ws][:2] == ["amp:free", "amp:credits"]
+    method, url, headers, data = http.calls[0]
+    assert (method, url, data) == ("POST", amp.URL, '{"method":"userDisplayBalanceInfo","params":{}}')
+    assert headers["Authorization"] == "Bearer tok" and headers["Content-Type"] == "application/json"
+    with pytest.raises(AuthError, match="Accesso ad Amp scaduto"):
+        provider.fetch("tok", Http(Resp(401, "{}")), {})
+
+
+def test_amp_fetch_with_cli():
+    text = fixture_text("amp/display-free.AmpUsageParserTests_swift.txt")
+    provider = amp.AmpProvider(find_exe=lambda: "amp", cli=lambda exe: text)
+    assert provider.auto_credential() == amp.AUTO
+    cache = {}
+    ws = provider.fetch(amp.AUTO, Http(), cache)
+    assert [w.key for w in ws] == ["amp:free", "amp:credits", "amp:ws:meow"] and cache["source"] == "cli"
+
+
+def test_amp_read_with_cli_uses_fixed_arguments_and_limits_output():
+    calls = []
+
+    class Done:
+        def __init__(self, code, out, err=b""):
+            self.returncode, self.stdout, self.stderr = code, out, err
+
+    def run(args, **kw):
+        calls.append((args, kw))
+        return Done(0, b"Signed in as utente\n" + b"x" * (amp.MAX_OUTPUT + 10))
+
+    out = amp.read_with_cli("C:/amp.cmd", run=run)
+    assert calls[0][0] == ["C:/amp.cmd", "usage"]
+    assert calls[0][1]["timeout"] == amp.CLI_TIMEOUT and calls[0][1]["stdin"] == subprocess.DEVNULL
+    assert len(out) == amp.MAX_OUTPUT
+    with pytest.raises(AuthError):
+        amp.read_with_cli("amp", run=lambda a, **k: Done(1, b"", b"Not logged in. Run amp login"))
+    with pytest.raises(ApiError, match="codice 2"):
+        amp.read_with_cli("amp", run=lambda a, **k: Done(2, b"", b"boom"))
+
+    def slow(a, **k):
+        raise subprocess.TimeoutExpired(a, 20)
+    with pytest.raises(ApiError, match="in tempo"):
+        amp.read_with_cli("amp", run=slow)
+
+
+def test_amp_name_diagnosis_and_recordings():
+    assert PROVIDER_NAMES["amp"] == "Amp" and BY_ID["amp"].name == "Amp"
+    assert diag.servizio("https://ampcode.com/api/internal?userDisplayBalanceInfo") == "amp"
+    assert sanifica.servizio_di("https://ampcode.com/api/internal?userDisplayBalanceInfo") == ("amp", "balance-info")
 
 
 # ---------------- Windsurf (mod. 18) ----------------

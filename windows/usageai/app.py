@@ -33,6 +33,7 @@ USAGE_PAGES = {
     "codex": "https://chatgpt.com/codex/settings/usage",
     "gemini": "https://gemini.google.com/usage",
     "geminicli": "https://developers.google.com/gemini-code-assist/resources/quotas",   # mod. 10
+    "antigravity": "https://antigravity.google",   # mod. 19, da confermare
     "cursor": "https://cursor.com/dashboard",
     "copilot": "https://github.com/settings/copilot",
     "opencode": "https://opencode.ai/console",

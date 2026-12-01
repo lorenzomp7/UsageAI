@@ -39,6 +39,7 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("fal", "billing", re.compile(r"api\.fal\.ai/v1/account/billing")),
     # mod. 10: solo le quote; loadCodeAssist no (contiene l'id del progetto)
     ("geminicli", "retrieveUserQuota", re.compile(r"cloudcode-pa\.googleapis\.com/v1internal:retrieveUserQuota")),
+    ("antigravity", "quota-summary", re.compile(r"127\.0\.0\.1:\d+/exa\.language_server_pb\.LanguageServerService/RetrieveUserQuotaSummary")),
     ("openrouter", "key", re.compile(r"openrouter\.ai/api/v1/key")),
     ("openrouter", "credits", re.compile(r"openrouter\.ai/api/v1/credits")),
 ]

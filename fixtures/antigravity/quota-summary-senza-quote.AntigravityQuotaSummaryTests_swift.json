@@ -1,0 +1,24 @@
+{
+  "response": {
+    "groups": [
+      {
+        "displayName": "Gemini Models",
+        "buckets": [
+          {
+            "bucketId": "gemini-weekly",
+            "displayName": "Weekly Limit",
+            "description": "Refreshes later."
+          },
+          {
+            "bucketId": "gemini-5h",
+            "displayName": "Five Hour Limit",
+            "disabled": true,
+            "remaining": {
+              "remainingFraction": 0.5
+            }
+          }
+        ]
+      }
+    ]
+  }
+}

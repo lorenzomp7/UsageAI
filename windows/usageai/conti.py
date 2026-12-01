@@ -15,7 +15,7 @@ from .providers.base import AuthError, Provider
 
 MAX_ACCOUNTS = 3   # compreso il principale (mod. 60)
 # Servizi letti solo dal login del PC (nessuna credenziale da incollare): un account in più vedrebbe gli stessi dati.
-SENZA_ACCOUNT = frozenset({"geminicli"})
+SENZA_ACCOUNT = frozenset({"geminicli", "antigravity"})
 FORBIDDEN = ":;,="
 
 

@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mod. 27: testi delle scorciatoie (pressione lunga sull'icona), in un file a parte da strings.xml. -->
+<resources>
+    <string name="shortcut_refresh_short">Aggiorna ora</string>
+    <string name="shortcut_refresh_long">Aggiorna ora i consumi</string>
+    <string name="shortcut_activity">UsageAI · scorciatoie</string>
+    <string name="shortcut_disabled">Scorciatoia non più disponibile</string>
+</resources>

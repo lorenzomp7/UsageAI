@@ -81,6 +81,7 @@ object LiveSurfaces {
         runCatching { updateLive(context, windows, now) }.onFailure { logError(context, "notifica fissa", it) }
         runCatching { updatePins(context, windows, now) }.onFailure { logError(context, "icone nella barra di stato", it) }
         runCatching { sendTasker(context, windows, now) }.onFailure { logError(context, "Tasker e Automate", it) }
+        runCatching { Scorciatoie.aggiorna(context, windows, now) }.onFailure { logError(context, "scorciatoie", it) }   // mod. 27
     }
 
     /** Una riga nel registro diagnostico (mod. 41): solo superficie e classe dell'errore, mai il messaggio. */

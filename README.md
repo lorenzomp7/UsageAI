@@ -154,6 +154,13 @@ si salvano con «Salva».
   secondo (le richieste ripetute ricevono la stessa risposta) e ogni servizio al massimo 8 volte al secondo: oltre,
   la risposta è «sconosciuta».
 
+## Scorciatoie, mini-grafico e più account
+
+- **Scorciatoie (solo Android)**: tieni premuta l'icona di UsageAI. C'è sempre «Aggiorna ora» (avvia un controllo) e,
+  dopo il primo controllo, fino a 3 scorciatoie con il nome dei servizi più critici: aprono la pagina del consumo del
+  servizio nel browser. Le etichette non hanno percentuali né credenziali; l'elenco si riscrive solo quando cambiano
+  i servizi più critici (Android limita le riscritture fatte in background).
+
 ## Scaricare le app
 
 Ogni push su `main` che tocca `android/` o `windows/` compila l'app corrispondente con GitHub Actions e aggiorna la release **[Ultima build](../../releases/tag/ultima-build)**. I push su `main_claude` compilano e provano le app allo stesso modo, ma non toccano la release. Se un push non fa partire la build (capita con alcuni push fatti da integrazioni), il workflow **Sentinella build** se ne accorge e la avvia da solo entro mezz'ora. Tutto gratis: le repo pubbliche non pagano i minuti di Actions.

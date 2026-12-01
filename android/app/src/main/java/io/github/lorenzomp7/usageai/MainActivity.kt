@@ -95,6 +95,12 @@ class MainActivity : Activity() {
         super.onDestroy()
     }
 
+    /** Mod. 29: lo sblocco delle credenziali vale solo finché l'app resta in primo piano. */
+    override fun onStop() {
+        CredenzialiProtette.unlockedUntil = 0L
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
@@ -225,6 +231,11 @@ class MainActivity : Activity() {
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
         col.addView(button("Barra di stato, notifica fissa e Tasker…") { startActivity(Intent(this, BarraStatoActivity::class.java)) })   // mod. 25, 28, 39
+        col.addView(CheckBox(this).apply {   // mod. 29: subito, senza «Salva»
+            text = "Proteggi le credenziali con impronta o PIN del telefono"
+            isChecked = CredenzialiProtette.on(this@MainActivity)
+            setOnCheckedChangeListener { box, on -> cambiaProtezione(box as CheckBox, on) }
+        })
 
         col.addView(section("Aggiornamenti"))   // mod. 35
         updateText = text("", 13f, dim = 0.7f)
@@ -306,14 +317,14 @@ class MainActivity : Activity() {
             if (enabled) errors[s.id]?.let { servicesBox.addView(text("⚠ $it", 13f).apply { setPadding(0, dp(6), 0, 0) }) }
 
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
-            if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { openLogin(s, null) })
-            s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { deviceLogin(s, login) }) }   // mod. 11
-            buttons.addView(smallButton("Incolla") { askCredential(s) })
-            if (credential != null) buttons.addView(smallButton("Cancella") { remove(s) })
+            if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { protetto { openLogin(s, null) } })   // mod. 29
+            s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { protetto { deviceLogin(s, login) } }) }   // mod. 11, 29
+            buttons.addView(smallButton("Incolla") { protetto { askCredential(s) } })
+            if (credential != null) buttons.addView(smallButton("Cancella") { protetto { remove(s) } })
             servicesBox.addView(buttons)
             val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             links.addView(smallButton("Pagina consumo") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(s.usagePage))) })
-            if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { askLoginLink(s) })
+            if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { protetto { askLoginLink(s) } })   // mod. 29: è un accesso
             links.addView(smallButton("Storico") { startActivity(Intent(this, StoricoActivity::class.java).putExtra(StoricoActivity.EXTRA_PROVIDER, s.id)) })   // mod. 21
             servicesBox.addView(links)
         }
@@ -558,6 +569,48 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    // ---------- credenziali protette (mod. 29) ----------
+
+    /**
+     * Esegue [azione] se la protezione è spenta o già sbloccata; altrimenti chiede impronta o PIN. Senza blocco
+     * schermo (tolto dopo averla accesa) la protezione non può funzionare: l'azione parte e lo si dice.
+     */
+    private fun protetto(azione: () -> Unit) {
+        if (!CredenzialiProtette.on(this) || CredenzialiProtette.unlocked()) {
+            azione()
+            return
+        }
+        if (!CredenzialiProtette.deviceSecure(this)) {
+            Toast.makeText(this, "Nessun blocco schermo: la protezione con impronta o PIN non è attiva", Toast.LENGTH_LONG).show()
+            azione()
+            return
+        }
+        CredenzialiProtette.richiedi(this) {
+            CredenzialiProtette.unlockedUntil = Long.MAX_VALUE   // fino a onStop
+            azione()
+        }
+    }
+
+    /** Accendere vuole un blocco schermo; spegnere chiede la conferma (altrimenti basterebbe togliere la spunta). */
+    private fun cambiaProtezione(box: CheckBox, on: Boolean) {
+        if (on == CredenzialiProtette.on(this)) return
+        if (on) {
+            if (!CredenzialiProtette.deviceSecure(this)) {
+                Toast.makeText(this, "Imposta un blocco schermo nel telefono per usare la protezione", Toast.LENGTH_LONG).show()
+                box.isChecked = false
+                return
+            }
+            CredenzialiProtette.setOn(this, true)
+            Toast.makeText(this, "Credenziali protette con impronta o PIN", Toast.LENGTH_SHORT).show()
+        } else {
+            box.isChecked = true   // resta accesa finché non arriva la conferma
+            protetto {
+                CredenzialiProtette.setOn(this, false)
+                box.isChecked = false
+            }
+        }
     }
 
     // ---------- aggiornamenti (mod. 35) ----------

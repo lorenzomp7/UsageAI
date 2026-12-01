@@ -20,6 +20,8 @@
         <package android:name="com.llamalab.automate" />
     </queries>
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- mod. 29: impronta o PIN prima di vedere o cambiare le credenziali (permesso normale, nessuna richiesta) -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
 
     <application
         android:allowBackup="false"

@@ -44,6 +44,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Notifica fissa (solo Android) | spento | La notifica in corso con la barra quando una sessione supera la soglia (80% di default) |
 | Percentuali nella barra di stato (solo Android) | spento | Le piccole icone con la % accanto all'orologio, per 1-3 servizi |
 | Tasker e Automate (solo Android) | spento | I valori mandati a Tasker e Automate a ogni controllo e la condizione «servizio oltre X%» |
+| Proteggi le credenziali (solo Android) | spento | Impronta o PIN prima di «Incolla», «Cancella», «Accedi» e «Codice» |
 | Soglie sessioni brevi | acceso | Gli avvisi sulle sessioni da 5 ore |
 | Soglie periodi lunghi | acceso | Gli avvisi su settimana e mese |
 | Ritmo | acceso | L'avviso «stai andando troppo veloce» |

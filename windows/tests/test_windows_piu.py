@@ -164,3 +164,126 @@ def test_impostazioni_adattivo_salvate(tmp_path, monkeypatch):
     assert storage.load_settings().interval_adaptive is True
     (tmp_path / "UsageAI" / "config.json").write_text('{"interval_adaptive": "sì"}', encoding="utf-8")
     assert storage.load_settings().interval_adaptive is False
+
+
+# ---------- mod. 33: server locale ----------
+
+import http.client   # noqa: E402
+import json   # noqa: E402
+import socket   # noqa: E402
+
+from usageai import server_locale   # noqa: E402
+
+
+@pytest.mark.parametrize("host, ok", [
+    ("127.0.0.1:8787", True), ("localhost:8787", True), ("LocalHost:8787", True),
+    ("evil.com", False), ("evil.com:8787", False), ("127.0.0.1:9999", False), ("192.168.1.5:8787", False),
+    ("127.0.0.1", False), ("", False), (None, False), ("localhost.evil.com:8787", False),
+])
+def test_host_valido(host, ok):
+    assert server_locale.host_valido(host, 8787) is ok
+
+
+def _porta_libera() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+SEGRETO = "sk-segreto-che-non-deve-uscire-1234567890"
+
+
+def _app_server(tmp_path, monkeypatch, porta):
+    now = datetime.now(timezone.utc)
+    claude = _Servizio("claude", "Claude")
+    deep = _Servizio("deepseek", "DeepSeek")
+    a = _app(tmp_path, monkeypatch, [claude, deep], {"claude": SEGRETO})
+    a.windows["claude"] = [Window("claude", "claude:five_hour", "Sessione 5 ore", 82.04, now + timedelta(hours=1),
+                                  timedelta(hours=5))]
+    a.windows["deepseek"] = [Window("deepseek", "deepseek:balance", "Saldo", 0.0, None, None, note="4,20 $",
+                                    amount=4.2)]
+    a.errors["codex"] = "Accesso scaduto o non valido: aggiorna la credenziale nelle impostazioni."
+    a.last_check = now
+    a.settings.server_enabled = True
+    a.settings.server_port = porta
+    return a
+
+
+def _get(porta, path="/usage", host=None, method="GET"):
+    c = http.client.HTTPConnection("127.0.0.1", porta, timeout=5)
+    try:
+        headers = {"Host": host} if host is not None else {}
+        c.request(method, path, headers=headers)
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read().decode("utf-8")
+    finally:
+        c.close()
+
+
+def test_server_vero(tmp_path, monkeypatch):
+    porta = _porta_libera()
+    a = _app_server(tmp_path, monkeypatch, porta)
+    server_locale.applica(a)
+    try:
+        assert server_locale.porta_attiva() == porta
+        assert server_locale._attivo["server"].server_address[0] == "127.0.0.1"
+        status, headers, body = _get(porta, host=f"127.0.0.1:{porta}")
+        assert status == 200
+        assert headers["Content-Type"].startswith("application/json")
+        assert not any(k.lower().startswith("access-control-") for k in headers)
+        data = json.loads(body)
+        assert data["app"] == "UsageAI" and data["updated_at"].endswith("Z")
+        assert data["windows"][0] == {
+            "service": "claude", "service_name": "Claude", "key": "claude:five_hour", "label": "Sessione 5 ore",
+            "percent": 82.0, "resets_at": data["windows"][0]["resets_at"], "info": None}
+        assert data["windows"][1]["percent"] is None and data["windows"][1]["info"] == "4,20 $"
+        assert data["errors"]["codex"].startswith("Accesso scaduto")
+        assert SEGRETO not in body
+        status, _, body = _get(porta, "/health", host=f"localhost:{porta}")
+        assert status == 200 and json.loads(body) == {"status": "ok"}
+        status, headers, _ = _get(porta, host="evil.com")
+        assert status == 403 and not any(k.lower().startswith("access-control-") for k in headers)
+        assert _get(porta, host=f"evil.com:{porta}")[0] == 403
+        assert _get(porta, "/x", host=f"127.0.0.1:{porta}")[0] == 404
+        status, headers, _ = _get(porta, host=f"127.0.0.1:{porta}", method="POST")
+        assert status == 405 and headers.get("Allow") == "GET"
+        assert _get(porta, host=f"127.0.0.1:{porta}", method="DELETE")[0] == 405
+        assert _get(porta, "/usage?x=1", host=f"127.0.0.1:{porta}")[0] == 200
+    finally:
+        a.settings.server_enabled = False
+        server_locale.applica(a)
+    assert server_locale.porta_attiva() is None
+
+
+def test_server_cambio_porta_e_porta_occupata(tmp_path, monkeypatch):
+    p1, p2 = _porta_libera(), _porta_libera()
+    a = _app_server(tmp_path, monkeypatch, p1)
+    tray = a.tray
+    try:
+        server_locale.applica(a)
+        assert server_locale.porta_attiva() == p1
+        a.settings.server_port = p2
+        server_locale.applica(a)              # riavvio sulla porta nuova
+        assert server_locale.porta_attiva() == p2
+        assert _get(p2, "/health", host=f"127.0.0.1:{p2}")[0] == 200
+        server_locale.ferma()
+        with socket.socket() as occupata:
+            occupata.bind(("127.0.0.1", 0))
+            occupata.listen(1)
+            p3 = occupata.getsockname()[1]
+            a.settings.server_port = p3
+            server_locale.applica(a)
+            assert server_locale.porta_attiva() is None
+            assert any(f"porta {p3} è occupata" in t for t, _ in tray.notes)
+    finally:
+        server_locale.ferma()
+
+
+def test_server_spento_di_default(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    s = Settings()
+    assert s.server_enabled is False and s.server_port == 8787
+    storage.save_settings(Settings(server_enabled=True, server_port=9000))
+    assert (storage.load_settings().server_enabled, storage.load_settings().server_port) == (True, 9000)
+    (tmp_path / "UsageAI" / "config.json").write_text('{"server_port": 80}', encoding="utf-8")
+    assert storage.load_settings().server_port == 8787

@@ -67,6 +67,11 @@ def load_settings() -> Settings:
         s.eur_per_usd = float(eur)
     if isinstance(raw.get("interval_adaptive"), bool):   # mod. 32
         s.interval_adaptive = raw["interval_adaptive"]
+    if isinstance(raw.get("server_enabled"), bool):   # mod. 33
+        s.server_enabled = raw["server_enabled"]
+    sp = raw.get("server_port")
+    if isinstance(sp, int) and not isinstance(sp, bool) and 1024 <= sp <= 65535:
+        s.server_port = sp
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})

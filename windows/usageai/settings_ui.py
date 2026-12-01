@@ -293,6 +293,10 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                          settings.interval_adaptive, pad=4)   # mod. 32
     note("2 min dopo un clic sull'icona o «Aggiorna ora», 5 min nell'ora dopo o se Claude Code o Codex stanno "
          "lavorando, 15 min fino a 4 ore, poi 30 min; 30 min anche a batteria o con il PC inattivo da più di un'ora.")
+    server_var = check(f"Server locale: valori in JSON su http://127.0.0.1:{settings.server_port}/usage "
+                       "(solo questo PC)", settings.server_enabled)   # mod. 33
+    server_port = entry("Porta", str(settings.server_port))
+    note("Nessuna credenziale nel JSON. Il server risponde solo a programmi su questo PC.")
     auto_var = check("Avvia con Windows", autostart)
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
@@ -388,6 +392,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),
                 interval_min=int(interval.get()),
                 interval_adaptive=adaptive_var.get(),   # mod. 32
+                server_enabled=server_var.get(),   # mod. 33
+                server_port=int(server_port.get()) if server_port.get().strip().isdigit() else 0,
                 record_responses=record_var.get(),
                 icon_style=next((k for k, v in icon_styles.items() if v == icon_var.get()), "numero"),
                 cost_enabled=cost_var.get(),   # mod. 12
@@ -397,6 +403,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 raise ValueError("Il margine sul ritmo va da 1 a 50 punti.")
             if not 1 <= new.interval_min <= 60:
                 raise ValueError("L'intervallo va da 1 a 60 minuti.")
+            if not 1024 <= new.server_port <= 65535:   # mod. 33
+                raise ValueError("Porta: un numero da 1024 a 65535")
             if not 0.5 <= new.eur_per_usd <= 2:   # mod. 12 (anche NaN e infinito)
                 raise ValueError("Cambio: un numero fra 0,5 e 2")
             if not 1 <= new.unused_long_hours <= 48:

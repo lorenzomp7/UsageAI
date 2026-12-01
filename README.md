@@ -63,6 +63,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
 | Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
 | Controllo adattivo (solo Windows) | spento | L'intervallo che cambia da solo fra 2 e 30 minuti secondo l'uso (vedi sotto) |
+| Server locale (solo Windows) | spento | I valori in JSON su `http://127.0.0.1:8787/usage`, solo per i programmi di questo PC |
 
 Come funzionano:
 
@@ -286,6 +287,23 @@ Dei log di Claude Code e Codex si guardano solo i nomi e le date dei file di ogg
 mai il contenuto. Il menu dell'icona non segnala quando si apre: conta il clic sull'icona (che fa «Aggiorna ora»).
 Con l'avviso di reset acceso vale sempre il controllo più vicino fra i due. Ogni scelta finisce in
 `%APPDATA%\UsageAI\usageai.log` («controllo adattivo: prossimo controllo fra 2 min»).
+
+**Server locale** (Impostazioni → Avvisi; spento di default; porta 8787, da 1024 a 65535): per una barra di stato,
+uno script o Rainmeter. Risponde solo a `GET`:
+
+```
+curl http://127.0.0.1:8787/usage
+{"app": "UsageAI", "updated_at": "2026-11-30T10:15:00Z", "windows": [{"service": "claude",
+ "service_name": "Claude", "key": "claude:five_hour", "label": "Sessione 5 ore", "percent": 82.0,
+ "resets_at": "2026-11-30T11:20:00Z", "info": null}, …], "errors": {"codex": "…"}}
+```
+
+`/health` risponde `{"status":"ok"}`; tutto il resto 404, gli altri metodi 405. Le righe informative (saldi,
+crediti) hanno `percent` vuoto e il testo in `info`. **Perché solo questo PC**: il server è legato a `127.0.0.1`
+(mai alla rete), accetta solo le richieste con `Host: 127.0.0.1:<porta>` o `localhost:<porta>` (così una pagina web
+non può leggerlo con un trucco DNS), non manda intestazioni CORS e non contiene credenziali: solo percentuali,
+reset ed errori come nel menu. Per questo non serve un token. Se la porta è occupata arriva una notifica: cambiala
+nelle Impostazioni.
 
 ## Registro diagnostico
 

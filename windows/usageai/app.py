@@ -23,7 +23,7 @@ from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
 from . import costi, storico   # mod. 12 e 21
-from . import adattivo   # mod. 32
+from . import adattivo, server_locale   # mod. 32 e 33
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -373,6 +373,7 @@ class UsageApp:
                 except OSError:
                     log.exception("avvio automatico non impostato")
                 self.refresh_tray()   # mod. 31: lo stile dell'icona cambia subito
+                server_locale.applica(self)   # mod. 33: acceso, spento o sulla porta nuova
                 self.refresh_now()
 
             configured = {p.id: storage.get_credential(p.id) is not None for p in self.providers}
@@ -502,5 +503,6 @@ def run():
         threading.Thread(target=statusline.watch, args=(app, storage.data_dir(), app._stop), daemon=True).start()
         threading.Thread(target=updater.loop, args=(app,), daemon=True).start()
         threading.Thread(target=costi.loop, args=(app,), daemon=True).start()   # mod. 12
+        server_locale.applica(app)   # mod. 33
 
     tray.run(setup=setup)

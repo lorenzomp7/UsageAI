@@ -118,6 +118,8 @@ class Settings:
     disabled_providers: list[str] = field(default_factory=list)   # servizi spenti (credenziale tenuta)
     interval_min: int = 5      # solo Windows
     interval_adaptive: bool = False   # mod. 32: controllo adattivo da 2 a 30 minuti (solo Windows)
+    server_enabled: bool = False      # mod. 33: valori in JSON su http://127.0.0.1:<porta>/usage (solo Windows)
+    server_port: int = 8787
     record_responses: bool = True   # solo Windows: salva (pulite) le risposte con campi nuovi
     icon_style: str = "numero"   # mod. 31: "numero" o "barrette" (solo Windows)
     cost_enabled: bool = True   # mod. 12: costo stimato dai log locali di Claude Code e Codex (solo Windows)

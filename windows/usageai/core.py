@@ -74,6 +74,7 @@ class Window:
     work_days: int = 7                     # mod. 3: giorni di uso a settimana (solo periodi lunghi)
     amount: float | None = None            # mod. 14: saldo prepagato (numero), solo righe informative
     expires_at: datetime | None = None     # mod. 52: scadenza dei crediti, solo righe informative
+    fetched_at: datetime | None = None     # mod. 7: ora della lettura (non viene salvata su disco)
 
     @property
     def is_info(self) -> bool:

@@ -15,6 +15,7 @@ from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from . import saldi   # mod. 14 e 52
+from . import dato_fermo   # mod. 7
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
@@ -147,7 +148,7 @@ class UsageApp:
 
         for p, cred in active:
             try:
-                ws = p.fetch(cred, self.http, self.caches.setdefault(p.id, {}))
+                ws = dato_fermo.timbra(p.fetch(cred, self.http, self.caches.setdefault(p.id, {})), now)   # mod. 7
                 self.windows[p.id] = ws
                 fresh.extend(ws)
                 self.errors.pop(p.id, None)
@@ -308,7 +309,10 @@ class UsageApp:
                     lines.append(f"   {'⚠ ' if saldi.is_low_balance(w, self.settings.balance_low) else ''}{w.label}: {w.note}")
                     continue
                 w = enrich(w, self.state.get(w.key), self.settings.work_days, now)   # mod. 3 e 54
-                lines.append(f"   {w.label}: {round_pct(w.utilization)}% · {format_reset(w.resets_at, now)}")
+                fermo = dato_fermo.testo(w.fetched_at, now, dato_fermo.min_age(self.settings.interval_min)) \
+                    if dato_fermo.ha_errore(w, self.errors) else None   # mod. 7
+                lines.append(f"   {w.label}: {round_pct(w.utilization)}% · {format_reset(w.resets_at, now)}"
+                             + (f" ({fermo})" if fermo else ""))
                 ft = forecast_text(w, now)
                 if ft:
                     lines.append(f"      {ft}")

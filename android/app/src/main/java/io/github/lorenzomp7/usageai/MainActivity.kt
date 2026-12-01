@@ -301,6 +301,8 @@ class MainActivity : Activity() {
                 // mod. 2: riserva o deficit e budget, sempre per i periodi lunghi
                 if (w.isLong) paceLine(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
                 todayText(w, state[w.key])?.let { row.addView(text("Oggi: ${it.removePrefix("oggi ")}", 13f, dim = 0.7f)) }
+                // mod. 7: servizio in errore da più di 2 controlli, da quando il dato è fermo
+                if (windowHasError(w, errors.keys)) staleDataText(w.fetchedAt, now, 2 * CHECK_INTERVAL_MS)?.let { row.addView(text(it, 13f, dim = 0.5f)) }
                 servicesBox.addView(row)
             }
             if (enabled) errors[s.id]?.let { servicesBox.addView(text("⚠ $it", 13f).apply { setPadding(0, dp(6), 0, 0) }) }

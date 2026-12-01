@@ -45,7 +45,7 @@ object UsageChecker {
         for ((service, credential) in active) {
             try {
                 val ws = service.fetch(http, store, credential)
-                fresh += ws
+                fresh += ws.map { it.copy(fetchedAt = now) }   // mod. 7
                 errors.remove(service.id)
                 warned.remove(service.id)
             } catch (e: CancellationException) {

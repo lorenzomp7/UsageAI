@@ -108,6 +108,7 @@ class Settings:
     balance_low: float = 5.0             # mod. 14: sotto questa cifra il saldo è «basso»
     reserve_pct: int = 0                 # mod. 43: riserva dei periodi lunghi (0, 10, 20 o 30)
     roomy_alerts_enabled: bool = False   # mod. 58: «molto spazio nella sessione» (spento di default)
+    weekly_summary_enabled: bool = True  # mod. 44: riepilogo del lunedì (acceso di default)
     unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
     unused_long_hours: int = 12
     unused_long_pct: int = 40

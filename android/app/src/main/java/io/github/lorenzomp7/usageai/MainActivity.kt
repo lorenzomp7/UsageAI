@@ -55,6 +55,7 @@ class MainActivity : Activity() {
     private lateinit var prossimiBox: LinearLayout           // mod. 49
     private lateinit var reserveSpinner: android.widget.Spinner   // mod. 43
     private lateinit var roomyBox: CheckBox                  // mod. 58
+    private lateinit var mondayBox: CheckBox                 // mod. 44
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
@@ -230,6 +231,7 @@ class MainActivity : Activity() {
         col.addView(text("Avviso quando mancano 5 punti alla riserva e quando ci entri; la barra mostra la parte tenuta da parte.",
             12f, dim = 0.6f))
         roomyBox = check("Molto spazio nella sessione: avviso senza suono a metà sessione se sei sotto il 15%")   // mod. 58
+        mondayBox = check("Riepilogo del lunedì (fra le 8 e le 10, senza suono)")   // mod. 44
         col.addView(button("Salva impostazioni") { saveSettings() })
 
         col.addView(text(
@@ -386,6 +388,7 @@ class MainActivity : Activity() {
         balanceLowField.setText(SaldiPrefs.lowThresholdText(this))   // mod. 14
         reserveSpinner.setSelection(RESERVE_OPTIONS.indexOf(AvvisiPiuPrefs.reserve(this)).coerceAtLeast(0))   // mod. 43
         roomyBox.isChecked = AvvisiPiuPrefs.roomyOn(this)   // mod. 58
+        mondayBox.isChecked = AvvisiPiuPrefs.mondayOn(this)   // mod. 44
     }
 
     private fun saveSettings() {
@@ -438,6 +441,7 @@ class MainActivity : Activity() {
             SaldiPrefs.setExpiryAlertOn(this, expiryBox.isChecked)   // mod. 52
             AvvisiPiuPrefs.setReserve(this, RESERVE_OPTIONS[reserveSpinner.selectedItemPosition.coerceIn(0, RESERVE_OPTIONS.size - 1)])   // mod. 43
             AvvisiPiuPrefs.setRoomyOn(this, roomyBox.isChecked)   // mod. 58
+            AvvisiPiuPrefs.setMondayOn(this, mondayBox.isChecked)   // mod. 44
             UsageWorker.applySetting(this)
             ResetAlarm.update(this)
             // mod. 25 e 39: notifiche spente → notifica fissa e icone spariscono subito (riaccese: tornano subito)

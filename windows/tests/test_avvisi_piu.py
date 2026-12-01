@@ -413,3 +413,72 @@ def test_roomy_in_app_only_when_enabled(tmp_path, monkeypatch):
 def test_settings_window_keeps_roomy(monkeypatch):
     saved, errors = _save_settings_window(monkeypatch, Settings(roomy_alerts_enabled=True))
     assert errors == [] and [s.roomy_alerts_enabled for s in saved] == [True]
+
+
+# ---------- mod. 44: riepilogo del lunedì ----------
+
+from usageai.storico import Punto  # noqa: E402
+
+
+def _rome_at(tz, y, mo, d, h, mi=0):
+    return datetime(y, mo, d, h, mi, tzinfo=tz).astimezone(UTC)
+
+
+def test_weekly_summary_due():
+    rome = _rome()
+    s = Settings()
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 8, 30), None, s, rome) == "2026-W49"
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 9, 59), None, s, rome) == "2026-W49"
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 10, 1), None, s, rome) is None
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 7, 59), None, s, rome) is None
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 12, 1, 8, 30), None, s, rome) is None      # martedì
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 8, 30), "2026-W49", s, rome) is None   # già mandato
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 8, 30), "2026-W48", s, rome) == "2026-W49"
+    quiet = Settings(quiet_enabled=True, quiet_start=23, quiet_end=9)
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 8, 30), None, quiet, rome) is None
+
+
+def _week_points(tz):
+    def p(d, h, key, u):
+        return Punto(int(datetime(2026, 11, d, h, tzinfo=tz).timestamp()), key, u, None)
+    c = "claude:seven_day"
+    x = "codex:secondary_window"
+    return [p(22, 20, c, 20.0), p(23, 12, c, 30.0), p(24, 12, c, 50.0), p(25, 12, c, 60.0), p(26, 12, c, 76.0),
+            p(27, 12, c, 80.0), p(28, 12, c, 92.0), p(29, 12, c, 85.0), p(30, 8, c, 86.0),   # lunedì 30: settimana nuova
+            p(23, 10, x, 10.0), p(25, 10, x, 20.0),
+            p(24, 10, "claude:five_hour", 50.0)]
+
+
+def test_weekly_summary_text():
+    rome = _rome()
+    now = _rome_at(rome, 2026, 11, 30, 8, 30)
+    windows = [session(10.0, now + H5), week(86.0, now + timedelta(days=3)),
+               week(20.0, now + timedelta(days=3), key="codex:secondary_window", provider="codex"),
+               week(5.0, now + timedelta(days=3), key="cursor:week", provider="cursor")]   # senza storico
+    a = piu.weekly_summary(_week_points(rome), windows, now, rome)
+    assert a.key == "riepilogo:2026-W49:riepilogo" and a.title == "UsageAI: la tua settimana"
+    assert a.text == ("Claude · Settimana: picco 92%, fine 85%, 2 giorni sopra la quota; "
+                      "ChatGPT/Codex · Settimana: picco 20%, fine 20%, nessun giorno sopra la quota")
+    assert piu.weekly_summary([], windows, now, rome) is None
+
+
+def test_weekly_summary_in_app_once(tmp_path, monkeypatch):
+    rome = _rome()
+    now = _rome_at(rome, 2026, 11, 30, 8, 30)
+    p = _Flaky([week(86.0, now + timedelta(days=3))])
+    a = _app(tmp_path, monkeypatch, [p])
+    a.windows = {"claude": p.result}
+    monkeypatch.setattr(piu.storico, "punti", lambda folder: _week_points(rome))
+    monkeypatch.setattr(piu, "weekly_summary_due",
+                        lambda now_, last, settings, tz=None: None if last == "2026-W49" else "2026-W49")
+    got = [x for x in piu.avvisi(a, now) if x.key.startswith("riepilogo:")]
+    assert len(got) == 1 and a.caches["piu"]["monday_last"] == "2026-W49"
+    assert not [x for x in piu.avvisi(a, now) if x.key.startswith("riepilogo:")]
+    a.settings = replace(a.settings, weekly_summary_enabled=False)
+    a.caches["piu"].pop("monday_last")
+    assert not [x for x in piu.avvisi(a, now) if x.key.startswith("riepilogo:")]
+
+
+def test_settings_window_keeps_weekly_summary(monkeypatch):
+    saved, errors = _save_settings_window(monkeypatch, Settings(weekly_summary_enabled=False))
+    assert errors == [] and [s.weekly_summary_enabled for s in saved] == [False]

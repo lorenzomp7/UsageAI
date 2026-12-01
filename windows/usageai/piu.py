@@ -1,4 +1,5 @@
-"""Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58).
+"""Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58),
+riepilogo del lunedì (mod. 44).
 
 È la stessa logica di AvvisiPiuLogic.kt dell'app Android (stessi nomi in snake_case). Gli insiemi delle chiavi già
 avvisate stanno in caches["piu"] (state.json), che l'app salva subito dopo il controllo.
@@ -6,9 +7,10 @@ avvisate stanno in caches["piu"] (state.json), che l'app salva subito dopo il co
 from __future__ import annotations
 
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 
-from .core import Alert, Window, format_reset, pct_al, pct_articolo, round_pct
+from . import storage, storico
+from .core import Alert, Window, daily_quota, format_reset, pct_al, pct_articolo, round_pct
 from .quiet import is_quiet
 from .saldi import in_text
 
@@ -118,6 +120,66 @@ def roomy_alerts(windows: list[Window], notified: set[str], now: datetime, setti
     return alerts, kept
 
 
+# ---------- mod. 44: riepilogo del lunedì ----------
+
+def _same_reset(a: int | None, b: int | None) -> bool:
+    return a is None and b is None if a is None or b is None else abs(a - b) <= 1800
+
+
+def _iso_week(now: datetime, tz=None) -> str:
+    y, w, _ = now.astimezone(tz).date().isocalendar()
+    return f"{y}-W{w:02d}"
+
+
+def weekly_summary_due(now: datetime, last_week: str | None, settings, tz=None) -> str | None:
+    """La settimana del riepilogo («2026-W49») se è lunedì fra le 8:00 e le 9:59 (ora locale), fuori dalle ore di
+    silenzio e il riepilogo di questa settimana non è già partito; altrimenti None (come weeklySummaryDue)."""
+    t = now.astimezone(tz)
+    if t.weekday() != 0 or not 8 <= t.hour <= 9:
+        return None
+    if settings.quiet_enabled and is_quiet(now, settings.quiet_start, settings.quiet_end, tz):
+        return None
+    week = _iso_week(now, tz)
+    return None if week == last_week else week
+
+
+def weekly_summary(points: list, windows: list[Window], now: datetime, tz=None) -> Alert | None:
+    """Riepilogo della settimana passata (lunedì 00:00 → lunedì 00:00, ora locale): per ogni periodo lungo attuale
+    con misure dello storico, picco, ultimo valore e giorni sopra la quota giornaliera (come weeklySummary)."""
+    local = now.astimezone(tz)
+    this_monday = local.date() - timedelta(days=local.weekday())
+
+    def midnight(d):   # mezzanotte locale (con l'ora legale giusta anche con tz=None)
+        return datetime(d.year, d.month, d.day).astimezone() if tz is None else datetime(d.year, d.month, d.day, tzinfo=tz)
+    start = int(midnight(this_monday - timedelta(days=7)).timestamp())
+    end = int(midnight(this_monday).timestamp())
+    parts: list[str] = []
+    for w in windows:
+        if w.is_info or not w.is_long:
+            continue
+        mine = sorted((p for p in points if p.key == w.key and p.t < end), key=lambda p: p.t)
+        week = [p for p in mine if p.t >= start]
+        if not week:
+            continue
+        peak, last = round_pct(max(p.u for p in week)), round_pct(week[-1].u)
+        per_day: dict = {}
+        for a, b in zip(mine, mine[1:]):
+            if b.t < start or not _same_reset(a.reset, b.reset) or b.u < a.u:
+                continue
+            day = datetime.fromtimestamp(b.t, timezone.utc).astimezone(tz).date()
+            per_day[day] = per_day.get(day, 0.0) + (b.u - a.u)
+        quota = daily_quota(w, tz)
+        tail = ""
+        if quota is not None:
+            over = sum(1 for v in per_day.values() if v > quota + 1e-9)
+            tail = ", " + ("nessun giorno sopra la quota" if over == 0 else
+                           "1 giorno sopra la quota" if over == 1 else f"{over} giorni sopra la quota")
+        parts.append(f"{w.full_label}: picco {peak}%, fine {last}%{tail}")
+    if not parts:
+        return None
+    return Alert(f"riepilogo:{_iso_week(now, tz)}:riepilogo", "UsageAI: la tua settimana", "; ".join(parts))
+
+
 # ---------- tutto insieme, per l'app ----------
 
 # Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio).
@@ -134,6 +196,14 @@ def avvisi(app, now: datetime) -> list[Alert]:
     cache = app.caches.setdefault(PIU_CACHE, {})
     windows = [w for ws in app.windows.values() for w in ws]
     out: list[Alert] = []
+    points: list | None = None
+
+    def punti() -> list:
+        """Lo storico (mod. 21), letto al massimo una volta per controllo e solo se serve."""
+        nonlocal points
+        if points is None:
+            points = storico.punti(storage.data_dir())
+        return points
     try:   # mod. 43: riserva settimanale
         alerts, new = reserve_alerts(windows, app.settings.reserve_pct, _saved_set(cache, "reserve_notified"), now)
         if new or "reserve_notified" in cache:
@@ -149,4 +219,15 @@ def avvisi(app, now: datetime) -> list[Alert]:
         out += alerts
     except Exception:
         log.exception("avviso «molto spazio»")
+    try:   # mod. 44: riepilogo del lunedì (senza dati la settimana non si segna)
+        if app.settings.weekly_summary_enabled:
+            last = cache.get("monday_last") if isinstance(cache.get("monday_last"), str) else None
+            week = weekly_summary_due(now, last, app.settings)
+            if week is not None:
+                a = weekly_summary(punti(), windows, now)
+                if a is not None:
+                    cache["monday_last"] = week
+                    out.append(a)
+    except Exception:
+        log.exception("riepilogo del lunedì")
     return out

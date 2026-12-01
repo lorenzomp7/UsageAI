@@ -141,7 +141,7 @@ object AlertDelivery {
             nm.cancel(summaryId)
             return
         }
-        val name: String = PROVIDER_NAMES[provider] ?: provider
+        val name: String = PROVIDER_NAMES[provider] ?: if (provider == "riepilogo") "UsageAI" else provider   // mod. 44
         val inbox = Notification.InboxStyle()
         children.values.forEach { inbox.addLine(it.title) }
         val n = Notification.Builder(context, groupChannelOf(children.values.map { it.channel }))

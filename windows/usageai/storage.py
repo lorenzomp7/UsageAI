@@ -80,6 +80,8 @@ def load_settings() -> Settings:
         s.reserve_pct = int(raw["reserve_pct"])
     if isinstance(raw.get("roomy_alerts_enabled"), bool):   # mod. 58
         s.roomy_alerts_enabled = raw["roomy_alerts_enabled"]
+    if isinstance(raw.get("weekly_summary_enabled"), bool):   # mod. 44
+        s.weekly_summary_enabled = raw["weekly_summary_enabled"]
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:

@@ -17,6 +17,8 @@ object AvvisiPiuPrefs {
     private const val RESERVE_NOTIFIED = "reserve_notified"
     private const val ROOMY_ON = "roomy_on"
     private const val ROOMY_NOTIFIED = "roomy_notified"
+    private const val MONDAY_ON = "monday_on"
+    private const val MONDAY_LAST = "monday_last"
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("usageai", Context.MODE_PRIVATE)
 
@@ -51,6 +53,20 @@ object AvvisiPiuPrefs {
     fun roomyNotified(context: Context): Set<String> = readSet(context, ROOMY_NOTIFIED)
 
     fun setRoomyNotified(context: Context, keys: Set<String>) = writeSet(context, ROOMY_NOTIFIED, keys)
+
+    /** Mod. 44: riepilogo del lunedì (acceso di default, senza suono, D10). */
+    fun mondayOn(context: Context): Boolean = prefs(context).getBoolean(MONDAY_ON, true)
+
+    fun setMondayOn(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(MONDAY_ON, on).apply()
+    }
+
+    /** La settimana dell'ultimo riepilogo mandato («2026-W49»). */
+    fun mondayLast(context: Context): String? = prefs(context).getString(MONDAY_LAST, null)
+
+    fun setMondayLast(context: Context, week: String) {
+        prefs(context).edit().putString(MONDAY_LAST, week).apply()
+    }
 }
 
 /** Avvisi in più, aggiunti a quelli del controllo in UsageWorker. Un errore qui non ferma mai il controllo. */
@@ -58,6 +74,10 @@ object AvvisiPiu {
     @Synchronized
     fun check(context: Context, windows: List<UsageWindow>, state: Map<String, WindowState>, now: Instant): List<Alert> {
         val out = mutableListOf<Alert>()
+        val quiet: QuietHours = Store(context).quietHours
+        // Lo storico (mod. 21) si legge al massimo una volta per controllo, e solo se serve.
+        var points: List<Punto>? = null
+        fun punti(): List<Punto> = points ?: Storico.punti(context).also { points = it }
         runCatching {   // mod. 43: riserva settimanale
             val notified: Set<String> = AvvisiPiuPrefs.reserveNotified(context)
             val (alerts, next) = reserveAlerts(windows, AvvisiPiuPrefs.reserve(context), notified, now)
@@ -67,10 +87,20 @@ object AvvisiPiu {
         runCatching {   // mod. 58: molto spazio nella sessione (spento: solo pulizia delle chiavi)
             val notified: Set<String> = AvvisiPiuPrefs.roomyNotified(context)
             val on: Boolean = AvvisiPiuPrefs.roomyOn(context)
-            val (alerts, next) = roomyAlerts(if (on) windows else emptyList(), notified, now, Store(context).quietHours)
+            val (alerts, next) = roomyAlerts(if (on) windows else emptyList(), notified, now, quiet)
             if (next != notified) AvvisiPiuPrefs.setRoomyNotified(context, next)
             out += alerts
         }.onFailure { DiagLog.internal(context, "Avviso «molto spazio»: ${it.javaClass.simpleName}") }
+        runCatching {   // mod. 44: riepilogo del lunedì (senza dati la settimana non si segna)
+            if (AvvisiPiuPrefs.mondayOn(context)) {
+                weeklySummaryDue(now, AvvisiPiuPrefs.mondayLast(context), quiet)?.let { week ->
+                    weeklySummary(punti(), windows, now)?.let { a ->
+                        AvvisiPiuPrefs.setMondayLast(context, week)
+                        out += a
+                    }
+                }
+            }
+        }.onFailure { DiagLog.internal(context, "Riepilogo del lunedì: ${it.javaClass.simpleName}") }
         return out
     }
 }

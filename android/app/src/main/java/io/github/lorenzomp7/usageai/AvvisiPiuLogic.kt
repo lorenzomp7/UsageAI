@@ -1,12 +1,17 @@
 package io.github.lorenzomp7.usageai
 
+import java.time.DayOfWeek
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import java.time.temporal.IsoFields
+import java.time.temporal.TemporalAdjusters
+import kotlin.math.abs
 
 /*
- * Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58).
- * Logica pura, senza Android;
+ * Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58),
+ * riepilogo del lunedì (mod. 44). Logica pura, senza Android;
  * AvvisiPiu.kt legge le impostazioni e la chiama dal controllo. È la stessa di windows/usageai/piu.py.
  */
 
@@ -116,4 +121,69 @@ fun roomyAlerts(
         kept += key
     }
     return alerts to kept
+}
+
+// ---------- mod. 44: riepilogo del lunedì ----------
+
+/** Stesso reset di due misure dello storico (tolleranza di 30 minuti, come lo storico). */
+private fun sameResetS(a: Long?, b: Long?): Boolean = if (a == null || b == null) a == null && b == null else abs(a - b) <= 1800L
+
+/** «2026-W49»: settimana ISO (da lunedì) di [now] nell'ora locale. */
+private fun isoWeek(now: Instant, zone: ZoneId): String {
+    val d: LocalDate = now.atZone(zone).toLocalDate()
+    return "%d-W%02d".format(d.get(IsoFields.WEEK_BASED_YEAR), d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
+}
+
+/**
+ * La settimana del riepilogo («2026-W49») se è lunedì fra le 8:00 e le 9:59 (ora locale), fuori dalle ore di silenzio
+ * e il riepilogo di questa settimana non è già partito ([lastWeek]); altrimenti null.
+ */
+fun weeklySummaryDue(now: Instant, lastWeek: String?, quiet: QuietHours, zone: ZoneId = ZoneId.systemDefault()): String? {
+    val t = now.atZone(zone)
+    if (t.dayOfWeek != DayOfWeek.MONDAY || t.hour !in 8..9) return null
+    if (isQuiet(now, quiet, zone)) return null
+    val week: String = isoWeek(now, zone)
+    return if (week == lastWeek) null else week
+}
+
+/**
+ * Riepilogo della settimana passata (da lunedì 00:00 a lunedì 00:00, ora locale): per ogni periodo lungo attuale con
+ * misure dello storico in quella settimana, picco, ultimo valore e giorni in cui l'aumento ha superato la quota
+ * giornaliera. Titolo «UsageAI: la tua settimana», una parte per finestra separata da «; ». Null senza dati.
+ * La chiave «riepilogo:<settimana>:riepilogo» va sul canale senza suono «info».
+ */
+fun weeklySummary(points: List<Punto>, windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Alert? {
+    val thisMonday: LocalDate = now.atZone(zone).toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+    val from: Long = thisMonday.minusDays(7).atStartOfDay(zone).toEpochSecond()
+    val to: Long = thisMonday.atStartOfDay(zone).toEpochSecond()
+    val parts = mutableListOf<String>()
+    for (w in windows) {
+        if (w.isInfo || !w.isLong) continue
+        val mine: List<Punto> = points.filter { it.key == w.key && it.t < to }.sortedBy { it.t }
+        val week: List<Punto> = mine.filter { it.t >= from }
+        if (week.isEmpty()) continue
+        val peak: Int = roundPct(week.maxOf { it.u })
+        val end: Int = roundPct(week.last().u)
+        // aumento di ogni giorno: somma degli aumenti fra due misure consecutive con lo stesso reset, al giorno della più nuova
+        val perDay = HashMap<LocalDate, Double>()
+        for (i in 1 until mine.size) {
+            val a: Punto = mine[i - 1]
+            val b: Punto = mine[i]
+            if (b.t < from || !sameResetS(a.reset, b.reset) || b.u < a.u) continue
+            val day: LocalDate = Instant.ofEpochSecond(b.t).atZone(zone).toLocalDate()
+            perDay[day] = (perDay[day] ?: 0.0) + (b.u - a.u)
+        }
+        val quota: Double? = dailyQuota(w, zone)
+        val tail: String = if (quota == null) "" else {
+            val over: Int = perDay.values.count { it > quota + 1e-9 }
+            ", " + when (over) {
+                0 -> "nessun giorno sopra la quota"
+                1 -> "1 giorno sopra la quota"
+                else -> "$over giorni sopra la quota"
+            }
+        }
+        parts += "${w.fullLabel}: picco $peak%, fine $end%$tail"
+    }
+    if (parts.isEmpty()) return null
+    return Alert("riepilogo:${isoWeek(now, zone)}:riepilogo", "UsageAI: la tua settimana", parts.joinToString("; "))
 }

@@ -277,6 +277,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     note("Avviso quando mancano 5 punti alla riserva e quando ci entri.")
     roomy_var = check("Molto spazio nella sessione: avviso a metà sessione se sei sotto il 15%",
                       settings.roomy_alerts_enabled)   # mod. 58
+    weekly_var = check("Riepilogo del lunedì (fra le 8 e le 10)", settings.weekly_summary_enabled)   # mod. 44
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
     status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",
@@ -383,6 +384,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 balance_low=_decimal(balance_low.get()),   # mod. 14
                 reserve_pct=next((k for k, v in reserve_labels.items() if v == reserve_var.get()), -1),   # mod. 43
                 roomy_alerts_enabled=roomy_var.get(),   # mod. 58
+                weekly_summary_enabled=weekly_var.get(),   # mod. 44
                 reset_alerts_enabled=reset_var.get(),
                 status_enabled=status_var.get(),   # mod. 8
                 status_alerts_enabled=status_alert_var.get(),

@@ -8,6 +8,8 @@ import org.junit.Test
 import java.io.File
 import java.time.Duration
 import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.time.ZoneOffset
 
 /**
@@ -215,5 +217,47 @@ class AvvisiPiuTest {
         assertEquals("unused", groupChannelOf(listOf("unused")))
         assertEquals("alerts", groupChannelOf(listOf("info", "alerts")))
         assertEquals("alerts", groupChannelOf(emptyList()))
+    }
+
+    // ---------- mod. 44: riepilogo del lunedì ----------
+
+    private val rome: ZoneId = ZoneId.of("Europe/Rome")
+
+    private fun romeAt(y: Int, mo: Int, d: Int, hh: Int, mm: Int = 0): Instant = ZonedDateTime.of(y, mo, d, hh, mm, 0, 0, rome).toInstant()
+
+    @Test fun weeklySummaryDueOnlyMondayMorning() {
+        val q = QuietHours()
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 8, 30), null, q, rome))
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 9, 59), null, q, rome))
+        assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 10, 1), null, q, rome))
+        assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 7, 59), null, q, rome))
+        assertNull(weeklySummaryDue(romeAt(2026, 12, 1, 8, 30), null, q, rome))             // martedì
+        assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 8, 30), "2026-W49", q, rome))       // già mandato
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 8, 30), "2026-W48", q, rome))
+        assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 8, 30), null, QuietHours(true, 23, 9), rome))
+    }
+
+    private fun weekPoints(): List<Punto> {
+        fun p(d: Int, hh: Int, key: String, u: Double) = Punto(romeAt(2026, 11, d, hh).epochSecond, key, u, null)
+        val c = "claude:seven_day"
+        val x = "codex:secondary_window"
+        return listOf(p(22, 20, c, 20.0), p(23, 12, c, 30.0), p(24, 12, c, 50.0), p(25, 12, c, 60.0), p(26, 12, c, 76.0),
+            p(27, 12, c, 80.0), p(28, 12, c, 92.0), p(29, 12, c, 85.0), p(30, 8, c, 86.0),   // lunedì 30: settimana nuova
+            p(23, 10, x, 10.0), p(25, 10, x, 20.0),
+            p(24, 10, "claude:five_hour", 50.0))
+    }
+
+    @Test fun weeklySummaryText() {
+        val at = romeAt(2026, 11, 30, 8, 30)
+        val windows = listOf(session(10.0, at.plus(h(5))), week(86.0, at.plus(Duration.ofDays(3))),
+            week(20.0, at.plus(Duration.ofDays(3)), key = "codex:secondary_window", provider = "codex"),
+            week(5.0, at.plus(Duration.ofDays(3)), key = "cursor:week", provider = "cursor"))
+        val a = weeklySummary(weekPoints(), windows, at, rome)!!
+        assertEquals("riepilogo:2026-W49:riepilogo", a.key)
+        assertEquals("UsageAI: la tua settimana", a.title)
+        assertEquals("Claude · Settimana: picco 92%, fine 85%, 2 giorni sopra la quota; " +
+            "ChatGPT/Codex · Settimana: picco 20%, fine 20%, nessun giorno sopra la quota", a.text)
+        assertNull(weeklySummary(emptyList(), windows, at, rome))
+        assertEquals("info", alertChannelOf(a.key))
     }
 }

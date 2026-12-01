@@ -2,8 +2,15 @@
 
 Le date sono gli stessi casi di android/app/src/test/.../EpocaTest.kt.
 """
+import sys
+import threading
+import types
 from datetime import datetime, timezone
 
+import pytest
+
+from usageai import app as app_mod
+from usageai import storage
 from usageai.providers import codex, perplexity
 from usageai.providers.base import MAX_EPOCH, from_epoch
 
@@ -36,3 +43,43 @@ def test_perplexity_con_scadenza_enorme_non_lancia():
             "total_usage_cents": 100}
     ws = perplexity.parse(data, now=NOW)
     assert [w.key for w in ws] == ["perplexity:recurring", "perplexity:promo"]
+
+
+# ---------------- Tk liberato nel thread della finestra (D11) ----------------
+
+class _Tray:
+    def notify(self, text, title):
+        pass
+
+    def update_menu(self):
+        pass
+
+
+@pytest.mark.parametrize("finestra, modulo, funzione", [
+    ("settings", "settings_ui", "open_settings"),
+    ("storico", "storico_ui", "open_storico"),
+    ("costi", "costi_ui", "open_costi"),
+])
+def test_finestre_tk_raccolgono_i_rifiuti_nel_loro_thread(tmp_path, monkeypatch, finestra, modulo, funzione):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    app = app_mod.UsageApp(providers=[], http=object(), tray=_Tray())
+    lock = getattr(app, f"_{finestra}_open")
+    eventi = []
+
+    finta = types.ModuleType(f"usageai.{modulo}")   # niente tkinter: la finestra è una funzione finta
+    setattr(finta, funzione, lambda *a, **k: eventi.append(("finestra", threading.current_thread().name)))
+    monkeypatch.setitem(sys.modules, f"usageai.{modulo}", finta)
+    monkeypatch.setattr(storage, "autostart_enabled", lambda: False)
+    monkeypatch.setattr(app_mod.storico, "punti", lambda *_: [])
+    monkeypatch.setattr(app_mod.costi, "carica_stato", lambda *_: object())
+    monkeypatch.setattr(app_mod.costi, "rapporto", lambda *_: object())
+    monkeypatch.setattr(app_mod.gc, "collect",
+                        lambda *a: eventi.append(("gc", threading.current_thread().name, lock.locked())) or 0)
+
+    t = threading.Thread(target=getattr(app, f"_{finestra}_thread"), name=f"finestra-{finestra}")
+    t.start()
+    t.join(10)
+    assert not t.is_alive()
+    nome = f"finestra-{finestra}"
+    assert eventi == [("finestra", nome), ("gc", nome, True)]   # dopo la finestra, nel suo thread, lock ancora preso
+    assert not lock.locked()

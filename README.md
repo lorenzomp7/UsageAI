@@ -11,6 +11,7 @@ Servizi supportati:
 | **Gemini** | Sessione 5 ore e settimana del piano Google AI | Cookie (Google blocca il login nelle app); se la query interna cambia, legge la pagina dei consumi | Cookie |
 | **Cursor** | Uso incluso del mese, pool API e Auto, spesa extra | Login nell'app o `WorkosCursorSessionToken` | `WorkosCursorSessionToken` |
 | **GitHub Copilot** | Crediti AI del mese (o richieste premium), uso aggiuntivo oltre i compresi | **Accedi con GitHub** (codice, vedi sotto) o token GitHub | **Accedi con GitHub** (codice, vedi sotto) o token GitHub |
+| **Windsurf** | Quota del giorno e della settimana, piano | Login nell'app o sessione (JSON) | Sessione (JSON) |
 | **Perplexity** | Crediti del piano, acquistati e bonus, crediti in scadenza, ricerche del mese (se Perplexity le riporta) | Login nell'app (email) o cookie | Cookie / session-token |
 | **Grok** (SuperGrok) | Crediti del periodo (settimana o mese) | **Codice** (accesso dal browser) o token della CLI di Grok | Da solo, se usi la CLI di Grok; altrimenti token |
 | **Mistral** | Budget API incluso e Vibe del mese | Login nell'app (email) o cookie | Cookie di admin.mistral.ai |
@@ -192,6 +193,11 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **Gemini**: gemini.google.com/usage → `F12` → Network → ricarica → richiesta «usage» → tutto il valore di `cookie`. Google rinnova spesso questi cookie: quando l'app segnala l'accesso scaduto, ricopiali.
 - **Cursor**: cursor.com/dashboard → `F12` → Application → Cookies → `https://cursor.com` → valore di `WorkosCursorSessionToken`.
 - **Copilot**: il modo più semplice è **«Accedi con GitHub»** (Android: pulsante sotto Copilot; Windows: Impostazioni → scheda Copilot): l'app mostra un codice, apri github.com/login/device, accedi e lo inserisci; l'app controlla ogni 5 secondi e riceve un token che legge solo il profilo (permesso `read:user`), salvato cifrato come quello incollato (su Windows premi «Salva»). Funziona dal telefono senza PC. **Il pulsante compare solo quando UsageAI ha l'identificativo (`client_id`) della sua OAuth App su GitHub**, con il device flow attivo: finché manca (oggi è così) resta solo il token. In alternativa: installa GitHub CLI, `gh auth login`, poi `gh auth token` e incolla il token.
+- **Windsurf**: sul PC apri windsurf.com/profile già loggato → `F12` → Console → incolla questo comando (legge 4 valori del localStorage, `devin_session_token`, `devin_auth1_token`, `devin_account_id`, `devin_primary_org_id`, e li copia negli appunti come una riga di JSON) e incolla la riga nell'app:
+  ```
+  copy(JSON.stringify(Object.fromEntries(["devin_session_token","devin_auth1_token","devin_account_id","devin_primary_org_id"].map(k=>[k,(()=>{const v=localStorage.getItem(k);try{return JSON.parse(v)}catch{return v}})()]))))
+  ```
+  Su Android c'è anche **«Accedi»**: dopo l'accesso con email l'app legge da sola gli stessi 4 valori (da provare; l'accesso con Google non funziona nelle WebView). Se il sito ti porta su app.devin.ai, l'app li legge lì.
 - **Perplexity**: www.perplexity.ai → `F12` → Application → Cookies → valore di `__Secure-authjs.session-token` (o `__Secure-next-auth.session-token`). L'app prova da sola i nomi possibili.
 - **Grok**: non serve su Windows se usi la CLI ufficiale (`grok login`, legge `%USERPROFILE%\.grok\auth.json`). Su Android usa **«Codice»** (accesso dal browser del telefono, senza PC) oppure incolla il valore di `key` da quel file.
 - **Kimi Code**: crea una chiave API nella console di Kimi Code (kimi.com/code) e incollala. Su Windows non serve se usi la CLI di Kimi Code (legge `%USERPROFILE%\.kimi-code\credentials\kimi-code.json`; se il login è scaduto apri Kimi Code).
@@ -300,6 +306,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - «Codice» per Codex e Grok usa gli identificativi client delle CLI ufficiali: i produttori potrebbero cambiarli o limitarli. Per questo restano anche gli altri modi di accesso.
 - Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi.
 - Copilot: l'API `copilot_internal` non è garantito che accetti ogni tipo di token; il token di GitHub CLI è quello più probabile. Anche il token di «Accedi con GitHub» (permesso `read:user`) va ancora provato su un account vero. Se ricevi «token non accettato», dimmelo. GitHub concede al massimo 50 richieste di codice all'ora per app.
+- Windsurf usa un indirizzo non documentato (`GetPlanStatus`, lo stesso di CodexBar) con richiesta e risposta **binarie** (protobuf): i numeri dei campi vengono da CodexBar. Le durate «Giorno» (1 giorno) e «Settimana» (7 giorni) non le dà Windsurf: vanno confermate. Le risposte binarie non si salvano tra le risposte registrate e nel registro diagnostico compare solo «(binario, N byte)».
 - Le credenziali danno accesso ai tuoi account: restano sul dispositivo e vengono mandate solo al sito del rispettivo servizio.
 
 ## Aggiungere un servizio
@@ -309,7 +316,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - I test con risposte d'esempio stanno in `windows/tests/test_providers.py` e `android/app/src/test/.../UsageLogicTest.kt`.
 - Le risposte d'esempio condivise dalle due app stanno in `fixtures/`. Per registrarne di vere dal browser (con Proxelar) e pulirle da token e cookie: [docs/registrare-risposte.md](docs/registrare-risposte.md).
 
-Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar, il saldo di DeepSeek dalla documentazione ufficiale di DeepSeek. Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
+Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar, il saldo di DeepSeek dalla documentazione ufficiale di DeepSeek, Windsurf dal codice di CodexBar (indirizzi e numeri dei campi protobuf). Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
 
 ## Sviluppo
 

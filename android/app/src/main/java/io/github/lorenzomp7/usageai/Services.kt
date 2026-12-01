@@ -601,7 +601,43 @@ object DeepSeekService : Service(
     }
 }
 
+/**
+ * Mod. 18: Windsurf. GetPlanStatus (protobuf su Connect) con la sessione del sito (4 valori del localStorage),
+ * come CodexBar (Windsurf/WindsurfWebFetcher.swift, MIT). Indirizzo non documentato. «Accedi» legge i 4 valori
+ * nella WebView (LoginActivity); la lettura della risposta sta in ServiziCodingLogic.kt.
+ */
+object WindsurfService : Service(
+    id = "windsurf",
+    loginUrl = "https://windsurf.com/profile",
+    cookieUrl = "https://windsurf.com",
+    loginCookies = emptyList(),
+    pasteLabel = "Sessione di Windsurf (JSON)",
+    pasteHelp = "Sul PC apri windsurf.com/profile in Chrome → F12 → Console → incolla il comando del README (legge " +
+        "4 valori del localStorage e li copia negli appunti) → incolla qui la riga copiata. Oppure usa «Accedi».",
+    usagePage = "https://windsurf.com/subscription/usage",
+) {
+    private const val URL = "https://windsurf.com/_backend/exa.seat_management_pb.SeatManagementService/GetPlanStatus"
+
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val auth = windsurfAuth(credential)
+            ?: throw AuthException("Sessione di Windsurf non valida: incolla il JSON con i 4 valori.")
+        val (status, body) = http.postBytes(URL, mapOf(
+            "Connect-Protocol-Version" to "1",
+            "Origin" to "https://windsurf.com",
+            "Referer" to "https://windsurf.com/profile",
+            "x-auth-token" to auth.session,
+            "x-devin-session-token" to auth.session,
+            "x-devin-auth1-token" to auth.auth1,
+            "x-devin-account-id" to auth.account,
+            "x-devin-primary-org-id" to auth.org,
+        ), windsurfRequest(auth.session), "application/proto")
+        if (status == 401 || status == 403) throw AuthException("Accesso a Windsurf scaduto: copia di nuovo la sessione.")
+        Http.require(Http.Resp(status, ""))   // 429, 5xx e altri codici come gli altri servizi (corpo binario: non si tiene)
+        return windsurfWindows(body, Instant.now())
+    }
+}
+
 val SERVICES: List<Service> = listOf(
-    ClaudeService, CodexService, GeminiService, CursorService, CopilotService,
+    ClaudeService, CodexService, GeminiService, CursorService, CopilotService, WindsurfService,
     PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService, DeepSeekService,
 )

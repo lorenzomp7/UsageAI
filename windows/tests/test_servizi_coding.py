@@ -1,0 +1,180 @@
+"""Servizi per chi programma della quarta tornata (B1): OpenCode (mod. 16), Amp (mod. 17), Windsurf (mod. 18)
+e codifica protobuf.
+
+Stessi casi di android/app/src/test/.../ServiziCodingTest.kt. Le fixture «costruita» vanno confermate con una
+registrazione vera.
+"""
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from usageai import diag, grpcweb
+from usageai.core import PROVIDER_NAMES
+from usageai.grpcweb import PbField
+from usageai.providers import BY_ID, ApiError, AuthError
+from usageai.providers import base, windsurf
+
+ROOT = Path(__file__).resolve().parents[2]
+FIXTURES = ROOT / "fixtures"
+
+
+def fixture_text(path: str) -> str:
+    return (FIXTURES / path).read_text(encoding="utf-8")
+
+
+def fixture(path: str):
+    return json.loads(fixture_text(path))
+
+
+def hex_fixture(path: str) -> bytes:
+    """Fixture .hex: righe con # = commenti, gli spazi non contano."""
+    righe = [r for r in fixture_text(path).splitlines() if not r.lstrip().startswith("#")]
+    return bytes.fromhex("".join("".join(righe).split()))
+
+
+def ts(s: float) -> datetime:
+    return datetime.fromtimestamp(s, tz=timezone.utc)
+
+
+class Resp:
+    def __init__(self, status, body):
+        self.status_code = status
+        if isinstance(body, bytes):
+            self.content = body
+            self.text = body.decode("utf-8", errors="replace")
+        else:
+            self.text = body if isinstance(body, str) else json.dumps(body)
+            self.content = self.text.encode("utf-8")
+
+
+class Http:
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.calls = []
+
+    def get(self, url, headers=None, timeout=None):
+        self.calls.append(("GET", url, headers or {}, None))
+        return self.responses.pop(0)
+
+    def post(self, url, headers=None, data=None, timeout=None):
+        self.calls.append(("POST", url, headers or {}, data))
+        return self.responses.pop(0)
+
+
+# ---------------- Infrastruttura: codifica protobuf e POST ----------------
+
+def test_pb_encode_round_trips_through_pb_decode():
+    fields = [
+        PbField(1, "bytes", b"tok"),
+        PbField(2, "varint", 1),
+        PbField(3, "varint", -1),                  # 10 byte
+        PbField(4, "varint", -(2 ** 63)),          # 10 byte
+        PbField(5, "varint", 300),
+        PbField(6, "fixed64", -2),
+        PbField(7, "fixed32", 123_456),
+        PbField(536_870_911, "bytes", b""),
+    ]
+    assert grpcweb.pb_decode(grpcweb.pb_encode(fields)) == fields
+    assert len(grpcweb.pb_encode_field(3, "varint", -1)) == 1 + 10
+    assert grpcweb.pb_encode_field(1, "varint", 300).hex(" ") == "08 ac 02"
+
+
+def test_post_binary_skips_observers_and_logs_only_the_size(monkeypatch):
+    seen, logged = [], []
+    monkeypatch.setattr(base, "OSSERVATORI", [lambda url, text: seen.append(url)])
+    monkeypatch.setattr(base, "DIAGNOSI", [lambda url, status, text: logged.append((status, text))])
+    http = Http(Resp(200, b"\x0a\x01\x00\xff"))
+    status, body = base.post(http, "https://esempio.test/x", {"A": "b"}, b"\x01\x02", binary=True)
+    assert (status, body) == (200, b"\x0a\x01\x00\xff")
+    assert seen == []
+    assert logged == [(200, "(binario, 4 byte)")]
+    assert http.calls[0][3] == b"\x01\x02"
+
+
+def test_post_text_works_like_request(monkeypatch):
+    seen, logged = [], []
+    monkeypatch.setattr(base, "OSSERVATORI", [lambda url, text: seen.append(text)])
+    monkeypatch.setattr(base, "DIAGNOSI", [lambda url, status, text: logged.append((status, text))])
+    assert base.post(Http(Resp(200, '{"ok":true}')), "https://esempio.test/x", {}, "{}") == (200, '{"ok":true}')
+    assert seen == ['{"ok":true}'] and logged == [(200, '{"ok":true}')]
+    with pytest.raises(AuthError):
+        base.post(Http(Resp(401, b"")), "https://esempio.test/x", {}, b"", binary=True)
+    with pytest.raises(ApiError):
+        base.post(Http(Resp(503, b"\x00")), "https://esempio.test/x", {}, b"", binary=True)
+
+
+# ---------------- Windsurf (mod. 18) ----------------
+
+def test_windsurf_request_bytes():
+    assert windsurf.request_body("tok").hex(" ") == "0a 03 74 6f 6b 10 01"
+
+
+def test_windsurf_fixture_gives_day_week_and_plan():
+    ws = windsurf.parse(hex_fixture("windsurf/plan-status.costruita.hex"), ts(1_764_500_000), timezone.utc)
+    assert [w.key for w in ws] == ["windsurf:day", "windsurf:week", "windsurf:plan"]
+    day, week, plan = ws
+    assert (day.label, day.utilization, day.resets_at, day.length) == (
+        "Giorno", 28, ts(1_764_583_200), timedelta(days=1))
+    assert (week.label, week.utilization, week.resets_at, week.length) == (
+        "Settimana", 60, ts(1_764_928_800), timedelta(days=7))
+    assert plan.is_info and (plan.label, plan.note) == ("Piano", "Pro")
+    assert all(w.provider == "windsurf" for w in ws)
+
+
+def test_windsurf_plan_end_and_missing_zero():
+    info = grpcweb.pb_encode([PbField(2, "bytes", b"Teams")])
+    end = grpcweb.pb_encode([PbField(1, "varint", 1_798_675_200), PbField(2, "varint", 5)])
+    status = grpcweb.pb_encode([PbField(1, "bytes", info), PbField(3, "bytes", end),
+                                PbField(17, "varint", 1_764_583_200)])
+    ws = windsurf.parse(grpcweb.pb_encode([PbField(1, "bytes", status)]), ts(1_764_500_000), timezone.utc)
+    assert [w.key for w in ws] == ["windsurf:day", "windsurf:plan"]
+    assert ws[0].utilization == 100
+    assert ws[1].note == "Teams · fino al 31/12"
+
+
+def test_windsurf_auth_accepts_snake_and_camel_case():
+    snake = ('{"devin_session_token":"s","devin_auth1_token":"a","devin_account_id":"acc",'
+             '"devin_primary_org_id":"org"}')
+    expected = windsurf.WindsurfAuth("s", "a", "acc", "org")
+    assert windsurf.auth(snake) == expected
+    camel = '{\n  "devinSessionToken": "s",\n  "auth1Token": "a",\n  "accountId": "acc",\n  "primaryOrgId": "org"\n}'
+    assert windsurf.auth(camel) == expected
+    assert windsurf.auth(f"'{snake}'") == expected
+    assert windsurf.auth('{"devin_session_token":"s","devin_auth1_token":"a","devin_account_id":"acc"}') is None
+    assert windsurf.auth('{"devin_session_token":" ","devin_auth1_token":"a","devin_account_id":"acc",'
+                         '"devin_primary_org_id":"org"}') is None
+    assert windsurf.auth("non è json") is None
+
+
+def test_windsurf_truncated_bytes_are_unreadable():
+    good = hex_fixture("windsurf/plan-status.costruita.hex")
+    for body in (good[:-3], grpcweb.pb_encode([PbField(2, "varint", 1)]), b""):
+        with pytest.raises(ApiError, match="Risposta di Windsurf non leggibile."):
+            windsurf.parse(body, ts(0))
+
+
+def test_windsurf_fetch_sends_protobuf_and_headers(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    cred = ('{"devin_session_token":"s","devin_auth1_token":"a","devin_account_id":"acc",'
+            '"devin_primary_org_id":"org"}')
+    http = Http(Resp(200, hex_fixture("windsurf/plan-status.costruita.hex")))
+    ws = BY_ID["windsurf"].fetch(cred, http, {})
+    assert [w.key for w in ws] == ["windsurf:day", "windsurf:week", "windsurf:plan"]
+    method, url, headers, data = http.calls[0]
+    assert method == "POST" and url == windsurf.URL
+    assert data == windsurf.request_body("s")
+    assert headers["Content-Type"] == "application/proto" and headers["Connect-Protocol-Version"] == "1"
+    assert (headers["x-devin-auth1-token"], headers["x-devin-account-id"], headers["x-devin-primary-org-id"]) == (
+        "a", "acc", "org")
+    with pytest.raises(AuthError, match="Sessione di Windsurf non valida"):
+        BY_ID["windsurf"].fetch("{}", Http(), {})
+    with pytest.raises(AuthError, match="Accesso a Windsurf scaduto"):
+        BY_ID["windsurf"].fetch(cred, Http(Resp(401, b"")), {})
+
+
+def test_windsurf_name_and_diagnosis():
+    assert PROVIDER_NAMES["windsurf"] == "Windsurf" and BY_ID["windsurf"].name == "Windsurf"
+    assert diag.servizio("https://windsurf.com/_backend/x") == "windsurf"
+    assert diag.servizio("https://app.devin.ai/x") == "windsurf"

@@ -7,6 +7,9 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.contentOrNull
 
 /**
  * Accesso a un servizio dentro una WebView. Appena compare il cookie di sessione salva la
@@ -19,6 +22,8 @@ class LoginActivity : Activity() {
     private lateinit var service: Service
     private var done = false
     private var initialCookie: String? = null   // cookie già presente prima del login (forse scaduto)
+    private var windsurfPending = false   // mod. 18: lettura del localStorage in corso (una alla volta)
+    private val windsurfRetry = Runnable { if (!done && !isFinishing && ::web.isInitialized) readWindsurfBundle(web) }
 
     @SuppressLint("SetJavaScriptEnabled")
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -36,7 +41,8 @@ class LoginActivity : Activity() {
         web.settings.domStorageEnabled = true
         web.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView, url: String?) {
-                checkForSession(url ?: "")
+                // Windsurf non usa un cookie di sessione: i 4 valori stanno nel localStorage (mod. 18).
+                if (service.id == WindsurfService.id) readWindsurfBundle(view) else checkForSession(url ?: "")
             }
         }
 
@@ -78,13 +84,55 @@ class LoginActivity : Activity() {
         finish()
     }
 
+    /**
+     * Mod. 18: legge dal localStorage della pagina (windsurf.com o app.devin.ai, l'origine in cui si è fatto
+     * l'accesso) i 4 valori della sessione di Windsurf. Se ci sono tutti li salva come credenziale (JSON compatto,
+     * cifrato come gli altri), esattamente come checkForSession. La pagina è un'app che può scriverli dopo il
+     * caricamento: finché mancano riprovo ogni 3 secondi. Da provare su un account vero (D6).
+     */
+    private fun readWindsurfBundle(view: WebView) {
+        if (done || windsurfPending) return
+        val js = "(function(){try{var ks=['devin_session_token','devin_auth1_token','devin_account_id'," +
+            "'devin_primary_org_id'];var o={};for(var i=0;i<ks.length;i++){var v=localStorage.getItem(ks[i]);" +
+            "if(v===null||v==='')return '';try{var p=JSON.parse(v);if(typeof p==='string'||typeof p==='number')" +
+            "v=String(p);}catch(e){}o[ks[i]]=v;}return JSON.stringify(o);}catch(e){return '';}})()"
+        windsurfPending = true
+        view.evaluateJavascript(js) { raw ->
+            windsurfPending = false
+            if (done || isFinishing) return@evaluateJavascript
+            val text: String = runCatching {
+                (Json.parseToJsonElement(raw ?: "null") as? JsonPrimitive)?.contentOrNull
+            }.getOrNull() ?: ""
+            val auth = windsurfAuth(text)
+            if (auth == null) {
+                view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
+                view.postDelayed(windsurfRetry, 3_000)
+                return@evaluateJavascript
+            }
+            done = true
+            val compact = kotlinx.serialization.json.buildJsonObject {
+                put("devin_session_token", JsonPrimitive(auth.session))
+                put("devin_auth1_token", JsonPrimitive(auth.auth1))
+                put("devin_account_id", JsonPrimitive(auth.account))
+                put("devin_primary_org_id", JsonPrimitive(auth.org))
+            }.toString()
+            Store(this).setCredential(service.id, compact)
+            Toast.makeText(this, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
+            setResult(RESULT_OK)
+            finish()
+        }
+    }
+
     @Deprecated("Gestione del tasto Indietro dentro la WebView")
     override fun onBackPressed() {
         if (::web.isInitialized && web.canGoBack()) web.goBack() else super.onBackPressed()
     }
 
     override fun onDestroy() {
-        if (::web.isInitialized) web.destroy()
+        if (::web.isInitialized) {
+            web.removeCallbacks(windsurfRetry)
+            web.destroy()
+        }
         super.onDestroy()
     }
 

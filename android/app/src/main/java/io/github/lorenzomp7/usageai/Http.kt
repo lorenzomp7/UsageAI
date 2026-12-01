@@ -55,6 +55,36 @@ class Http(private val context: Context) {
     suspend fun post(url: String, headers: Map<String, String>, body: String, contentType: String): Resp =
         request("POST", url, headers + ("Content-Type" to contentType), body)
 
+    /** POST con corpo binario (protobuf). Risposta in byte; nel registro diagnostico solo «(binario, N byte)». */
+    suspend fun postBytes(url: String, headers: Map<String, String>, body: ByteArray, contentType: String): Pair<Int, ByteArray> {
+        val ua = userAgent()
+        return withContext(Dispatchers.IO) {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = 20_000
+                conn.readTimeout = 20_000
+                conn.instanceFollowRedirects = true
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("User-Agent", ua)
+                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                conn.setRequestProperty("Content-Type", contentType)
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body) }
+                val status = conn.responseCode
+                val stream = if (status >= 400) conn.errorStream else conn.inputStream
+                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                // Mai i byte nel registro: un corpo binario può contenere identificativi non mascherabili.
+                DiagLog.http(context, url, status, "(binario, ${bytes.size} byte)")
+                status to bytes
+            } catch (e: IOException) {
+                DiagLog.network(context, url, e.javaClass.simpleName)
+                throw ApiException("Rete non disponibile")
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
     private suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?,
                                 timeoutMs: Int = 20_000, diag: Boolean = true): Resp {
         val ua = userAgent()

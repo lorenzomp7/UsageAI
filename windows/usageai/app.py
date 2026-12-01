@@ -30,6 +30,7 @@ USAGE_PAGES = {
     "gemini": "https://gemini.google.com/usage",
     "cursor": "https://cursor.com/dashboard",
     "copilot": "https://github.com/settings/copilot",
+    "windsurf": "https://windsurf.com/subscription/usage",   # da confermare
     "perplexity": "https://www.perplexity.ai/account/usage",
     "grok": "https://grok.com",
     "mistral": "https://admin.mistral.ai/subscription",

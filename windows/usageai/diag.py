@@ -85,6 +85,7 @@ SERVIZI = (
     ("gemini.google.com", "gemini"),
     ("cursor.com", "cursor"),
     ("api.github.com", "copilot"), ("github.com", "copilot"),
+    ("windsurf.com", "windsurf"), ("app.devin.ai", "windsurf"),
     ("perplexity.ai", "perplexity"),
     ("grok.com", "grok"), ("x.ai", "grok"),
     ("mistral.ai", "mistral"),

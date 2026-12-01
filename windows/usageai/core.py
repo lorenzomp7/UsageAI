@@ -44,6 +44,7 @@ PROVIDER_NAMES = {
     "gemini": "Gemini",
     "cursor": "Cursor",
     "copilot": "Copilot",
+    "windsurf": "Windsurf",
     "perplexity": "Perplexity",
     "grok": "Grok",
     "mistral": "Mistral",

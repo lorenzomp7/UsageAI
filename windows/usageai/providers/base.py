@@ -74,6 +74,42 @@ def request(http, url: str, headers: dict, auth_codes=(401, 403)):
     return status, text
 
 
+def post(http, url: str, headers: dict, body: bytes | str, auth_codes=(401, 403), binary: bool = False):
+    """POST con la stessa gestione degli errori di request(). Restituisce (status, testo) o (status, byte).
+
+    Con binary=True (protobuf, mod. 18) la risposta resta in byte: agli osservatori non va niente (le risposte
+    binarie non si salvano) e alla diagnosi solo «(binario, N byte)», mai i byte.
+    """
+    try:
+        r = http.post(url, headers=headers, data=body, timeout=20)
+    except Exception as e:
+        _diagnosi(url, 0, type(e).__name__)
+        raise ApiError(f"Rete non raggiungibile: {e}") from e
+    status = getattr(r, "status_code", 0)
+    if binary:
+        payload = getattr(r, "content", b"") or b""
+        text = ""
+        _diagnosi(url, status, f"(binario, {len(payload)} byte)")
+    else:
+        payload = text = getattr(r, "text", "") or ""
+        _diagnosi(url, status, text)
+    if status in auth_codes:
+        raise AuthError("Accesso scaduto o non valido: aggiorna la credenziale nelle impostazioni.")
+    if status == 429:
+        raise ApiError("Troppe richieste (HTTP 429): riprovo al prossimo controllo.", status, text)
+    if status >= 500:
+        raise ApiError(f"Servizio non disponibile (HTTP {status}).", status, text)
+    if status != 200:
+        raise ApiError(f"Risposta inattesa (HTTP {status}).", status, text)
+    if not binary:
+        for osserva in list(OSSERVATORI):
+            try:
+                osserva(url, text)
+            except Exception:   # un problema di salvataggio non deve mai fermare il controllo
+                pass
+    return status, payload
+
+
 def parse_json(text: str):
     t = text.strip()
     if t.startswith("<"):
@@ -118,3 +154,18 @@ def cookie_header(credential: str, default_name: str) -> str:
     if c.lower().startswith("cookie:"):
         c = c[7:].strip()
     return c if "=" in c else f"{default_name}={c}"
+
+
+def has_control_chars(s: str) -> bool:
+    """Come Character.isISOControl in Kotlin: U+0000-U+001F e U+007F-U+009F."""
+    return any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in s)
+
+
+def bearer_token(credential: str, what: str) -> str:
+    """Token per «Authorization: Bearer», senza spazi ai lati. Con caratteri di controllo (a capo, tabulazioni…)
+    lo rifiuto prima della richiesta: l'errore della libreria HTTP conterrebbe il valore. Il messaggio non lo
+    ripete."""
+    token = (credential or "").strip()
+    if has_control_chars(token):
+        raise AuthError(f"{what} contiene caratteri non validi (a capo, tabulazioni o simili): incollalo di nuovo.")
+    return token

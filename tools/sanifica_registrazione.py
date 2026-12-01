@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = ROOT / "fixtures"
 sys.path.insert(0, str(ROOT / "windows"))
 from usageai.sanifica import (  # noqa: E402  (stessa pulizia usata dall'app)
-    CHIAVI_ID, CHIAVI_SEGRETE, SERVIZI, pulisci, pulisci_testo, servizio_di,
+    CHIAVI_ID, CHIAVI_SEGRETE, SERVIZI, pulisci, pulisci_risposta, pulisci_testo, servizio_di,
 )
 
 def corpo(entry: dict) -> tuple[str | None, bytes | None, str]:
@@ -100,7 +100,7 @@ def estrai(har: dict) -> list[tuple[Path, str]]:
         base = f"{oggi}-{nome}" + (f"-{n}" if n > 1 else "")
         cartella = FIXTURES / servizio / "registrate"
         if testo is not None and testo.strip()[:1] in "{[":
-            dati = pulisci(json.loads(testo), ids)
+            dati = pulisci_risposta(servizio, nome, json.loads(testo), ids)
             uscite.append((cartella / f"{base}.json", json.dumps(dati, indent=2, ensure_ascii=False) + "\n"))
         elif testo is not None and testo.lstrip().startswith(")]}'"):
             pulito = pulisci_testo(testo, ids)

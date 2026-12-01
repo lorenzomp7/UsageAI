@@ -601,7 +601,141 @@ object DeepSeekService : Service(
     }
 }
 
+/**
+ * Mod. 16: OpenCode (anche OpenCode Go). Una credenziale sola, riconosciuta dalla forma (D4): chiave API di
+ * OpenCode Go (senza «=») → zen/go/v1/usage; cookie (con «=») o «Accedi» → console (orgs, go/status e
+ * billing/status con l'intestazione x-org-id; senza quella la console risponde 400). Indirizzi non documentati,
+ * gli stessi di CodexBar (OpenCodeGo/OpenCodeGoUsageFetcher.swift, MIT). Lettura in ServiziCodingLogic.kt.
+ */
+object OpenCodeService : Service(
+    id = "opencode",
+    loginUrl = "https://opencode.ai/auth",
+    cookieUrl = "https://opencode.ai",
+    loginCookies = listOf("__Host-console_session=", "auth=", "__Host-auth="),   // con «=»: LoginActivity confronta per prefisso
+    pasteLabel = "Chiave API di OpenCode Go o cookie di opencode.ai",
+    pasteHelp = "Più semplice: crea una chiave API di OpenCode Go su opencode.ai (console → API keys) e incollala. " +
+        "In alternativa usa «Accedi» oppure, dal PC, apri opencode.ai/console in Chrome → F12 → Network → ricarica → " +
+        "una richiesta a opencode.ai → Request Headers → copia tutto il valore di «cookie».",
+    usagePage = "https://opencode.ai/console",
+) {
+    private const val API = "https://opencode.ai/zen/go/v1/usage"
+    private const val CONSOLE = "https://opencode.ai/console/api"
+    private const val NO_GO = "Nessun abbonamento OpenCode Go su questo account."   // come openCodeConsole
+    private const val EXPIRED = "Accesso a opencode.ai scaduto: rifai «Accedi» o incolla di nuovo il cookie."
+
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        if (credential != WEBVIEW_LOGIN && !openCodeIsCookie(credential)) {
+            val key = codingBearerToken(credential, "La chiave di OpenCode Go")
+            val r = http.get(API, mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"))
+            if (r.status == 401 || r.status == 403) throw AuthException("La chiave di OpenCode Go non è valida.")
+            return openCodeUsage(Http.require(r), Instant.now())
+        }
+        val headers = mapOf("Accept" to "application/json", "Cookie" to cookies(http, credential, "__Host-console_session"))
+        suspend fun console(path: String, org: String?): Http.Resp {
+            val r = http.get(CONSOLE + path, if (org == null) headers else headers + ("x-org-id" to org))
+            if (r.status == 401) throw AuthException(EXPIRED)
+            return r
+        }
+        suspend fun readOrg(): String {
+            val r = console("/orgs", null)
+            if (r.status == 403) throw AuthException(EXPIRED)
+            val org = openCodeOrgId(Http.require(r)) ?: throw ApiException("Nessun workspace trovato su opencode.ai.")
+            store.setCache(id, "org", org)
+            return org
+        }
+        // L'id del workspace resta in cache; se la console lo rifiuta lo dimentico e lo rileggo una volta.
+        val saved: String? = store.cache(id, "org")
+        var org: String = saved ?: readOrg()
+        var status = console("/go/status", org)
+        if (saved != null && status.status in setOf(400, 403, 404)) {
+            store.setCache(id, "org", null)
+            org = readOrg()
+            status = console("/go/status", org)
+        }
+        if (status.status == 403) throw AuthException(EXPIRED)
+        val body = Http.require(status)
+        val windows: List<UsageWindow>? = try {
+            openCodeConsole(body, Instant.now())
+        } catch (e: ApiException) {
+            if (e.formatChanged || e.message != NO_GO) throw e
+            null   // niente Go: resta il saldo Zen, se c'è
+        }
+        // Saldo Zen facoltativo: un errore qui non toglie le finestre di Go.
+        val zen: UsageWindow? = try {
+            console("/billing/status", org).takeIf { it.status == 200 }?.let { openCodeZenBalance(it.body) }
+        } catch (c: CancellationException) {
+            throw c
+        } catch (e: Exception) {
+            null
+        }
+        if (windows == null) return listOf(zen ?: throw ApiException(NO_GO))
+        return windows + listOfNotNull(zen)
+    }
+}
+
+/**
+ * Mod. 17: Amp. Token di accesso di Amp (D5): POST ampcode.com/api/internal?userDisplayBalanceInfo, che risponde
+ * con lo stesso testo di «amp usage» (Amp Free, piano, crediti personali e dei workspace). Indirizzo non
+ * documentato, lo stesso di CodexBar (Amp/AmpUsageFetcher.swift, MIT). Lettura in ServiziCodingLogic.kt.
+ */
+object AmpService : Service(
+    id = "amp",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Token di accesso di Amp",
+    pasteHelp = "Crea un access token su ampcode.com → Settings e incollalo qui.",
+    usagePage = "https://ampcode.com/settings",
+) {
+    private const val URL = "https://ampcode.com/api/internal?userDisplayBalanceInfo"
+    private const val BODY = """{"method":"userDisplayBalanceInfo","params":{}}"""
+
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val token = codingBearerToken(credential, "Il token di Amp")
+        val r = http.post(URL, mapOf("Authorization" to "Bearer $token", "Accept" to "application/json"),
+            BODY, "application/json")
+        if (r.status == 401 || r.status == 403) throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
+        return ampWindows(ampDisplayText(Http.require(r)), Instant.now())
+    }
+}
+
+/**
+ * Mod. 18: Windsurf. GetPlanStatus (protobuf su Connect) con la sessione del sito (4 valori del localStorage),
+ * come CodexBar (Windsurf/WindsurfWebFetcher.swift, MIT). Indirizzo non documentato. «Accedi» legge i 4 valori
+ * nella WebView (LoginActivity); la lettura della risposta sta in ServiziCodingLogic.kt.
+ */
+object WindsurfService : Service(
+    id = "windsurf",
+    loginUrl = "https://windsurf.com/profile",
+    cookieUrl = "https://windsurf.com",
+    loginCookies = emptyList(),
+    pasteLabel = "Sessione di Windsurf (JSON)",
+    pasteHelp = "Sul PC apri windsurf.com/profile in Chrome → F12 → Console → incolla il comando del README (legge " +
+        "4 valori del localStorage e li copia negli appunti) → incolla qui la riga copiata. Oppure usa «Accedi».",
+    usagePage = "https://windsurf.com/subscription/usage",
+) {
+    private const val URL = "https://windsurf.com/_backend/exa.seat_management_pb.SeatManagementService/GetPlanStatus"
+
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val auth = windsurfAuth(credential)
+            ?: throw AuthException("Sessione di Windsurf non valida: incolla il JSON con i 4 valori.")
+        val (status, body) = http.postBytes(URL, mapOf(
+            "Connect-Protocol-Version" to "1",
+            "Origin" to "https://windsurf.com",
+            "Referer" to "https://windsurf.com/profile",
+            "x-auth-token" to auth.session,
+            "x-devin-session-token" to auth.session,
+            "x-devin-auth1-token" to auth.auth1,
+            "x-devin-account-id" to auth.account,
+            "x-devin-primary-org-id" to auth.org,
+        ), windsurfRequest(auth.session), "application/proto")
+        if (status == 401 || status == 403) throw AuthException("Accesso a Windsurf scaduto: copia di nuovo la sessione.")
+        Http.require(Http.Resp(status, ""))   // 429, 5xx e altri codici come gli altri servizi (corpo binario: non si tiene)
+        return windsurfWindows(body, Instant.now())
+    }
+}
+
 val SERVICES: List<Service> = listOf(
-    ClaudeService, CodexService, GeminiService, CursorService, CopilotService,
+    ClaudeService, CodexService, GeminiService, CursorService, CopilotService, OpenCodeService, AmpService, WindsurfService,
     PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService, DeepSeekService,
 )

@@ -117,3 +117,48 @@ fun pbDump(fields: List<PbField>, depth: Int = 0): String {
         }
     }
 }
+
+/**
+ * Mod. 18: un campo protobuf in byte (tag varint + valore). Varint come intero a 64 bit senza segno (un numero
+ * negativo occupa 10 byte, come in protobuf); fixed64 e fixed32 little-endian; byte con la lunghezza davanti.
+ * Serve per le richieste binarie (Windsurf, e in futuro Grok). Come pb_encode_field in grpcweb.py.
+ */
+fun pbEncodeField(number: Int, value: PbValue): ByteArray {
+    require(number in 1..536_870_911) { "numero di campo protobuf non valido: $number" }
+    val out = java.io.ByteArrayOutputStream()
+    fun varint(v: Long) {
+        var x = v
+        while (x and 0x7FL.inv() != 0L) {
+            out.write(((x and 0x7F) or 0x80).toInt())
+            x = x ushr 7
+        }
+        out.write(x.toInt())
+    }
+    fun little(v: Long, n: Int) {
+        for (k in 0 until n) out.write(((v ushr (8 * k)) and 0xFF).toInt())
+    }
+    val wire: Int = when (value) {
+        is PbValue.Varint -> 0
+        is PbValue.Fixed64 -> 1
+        is PbValue.Bytes -> 2
+        is PbValue.Fixed32 -> 5
+    }
+    varint((number.toLong() shl 3) or wire.toLong())
+    when (value) {
+        is PbValue.Varint -> varint(value.v)
+        is PbValue.Fixed64 -> little(value.v, 8)
+        is PbValue.Bytes -> {
+            varint(value.b.size.toLong())
+            out.write(value.b)
+        }
+        is PbValue.Fixed32 -> little(value.v.toLong(), 4)
+    }
+    return out.toByteArray()
+}
+
+/** Messaggio protobuf: i campi nell'ordine dato, uno dopo l'altro. Come pb_encode in grpcweb.py. */
+fun pbEncode(fields: List<PbField>): ByteArray {
+    val out = java.io.ByteArrayOutputStream()
+    fields.forEach { out.write(pbEncodeField(it.number, it.value)) }
+    return out.toByteArray()
+}

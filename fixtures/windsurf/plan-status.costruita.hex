@@ -1,0 +1,8 @@
+# Risposta di GetPlanStatus di Windsurf (protobuf), byte in esadecimale scritti a mano.
+# COSTRUITA, non registrata: da confermare con una registrazione vera.
+# Forma da CodexBar (Windsurf/WindsurfWebFetcher.swift, WindsurfPlanStatusProtoCodec, MIT, commit a26ca57):
+# campo 1 = PlanStatus { 1 = PlanInfo { 2 = "Pro" }, 14 = 72 (% del giorno rimasta),
+# 15 = 40 (% della settimana rimasta), 17 = 1764583200 (reset del giorno, secondi Unix),
+# 18 = 1764928800 (reset della settimana) }. Righe con # = commenti; gli spazi non contano.
+0a 19 0a 05 12 03 50 72 6f 70 48 78 28 88 01 a0 ce b5 c9 06 90 01 a0 da
+ca c9 06

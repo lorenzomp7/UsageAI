@@ -30,7 +30,7 @@ CONTROLLI: list[tuple[str, re.Pattern]] = [
                                       r"ory_session_[A-Za-z0-9]*)\s*[=:]\s*[\"']?[A-Za-z0-9%._-]{12,}")),
     ("email", re.compile(r"[A-Za-z0-9._%+-]+@(?!example\.(com|org|net)\b)[A-Za-z0-9.-]+\.[A-Za-z]{2,}")),
 ]
-ESTENSIONI = {".json", ".txt", ".har", ".html"}
+ESTENSIONI = {".json", ".txt", ".har", ".html", ".hex"}   # .hex: protobuf scritto in esadecimale (mod. 18)
 
 
 def campi_base64(dati, percorso: str = "") -> list[tuple[str, str]]:

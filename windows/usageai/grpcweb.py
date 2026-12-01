@@ -140,3 +140,36 @@ def pb_dump(fields: list[PbField], depth: int = 0) -> str:
             else:
                 lines.append(f"{pad}{f.number}: bytes {f.value.hex()}")
     return "\n".join(lines)
+
+
+def _varint_bytes(v: int) -> bytes:
+    v &= 0xFFFFFFFFFFFFFFFF   # come uint64: un numero negativo occupa 10 byte, come in protobuf
+    out = bytearray()
+    while v > 0x7F:
+        out.append((v & 0x7F) | 0x80)
+        v >>= 7
+    out.append(v)
+    return bytes(out)
+
+
+def pb_encode_field(number: int, kind: str, value) -> bytes:
+    """Mod. 18: un campo protobuf in byte (tag varint + valore). kind come in PbField: "varint" (intero a 64 bit),
+    "fixed64", "fixed32" (little-endian) o "bytes" (lunghezza davanti; una str va in UTF-8). Come pbEncodeField
+    in GrpcWeb.kt."""
+    if not 1 <= number <= 536_870_911:
+        raise ValueError(f"numero di campo protobuf non valido: {number}")
+    wire = {"varint": 0, "fixed64": 1, "bytes": 2, "fixed32": 5}[kind]
+    out = _varint_bytes(number << 3 | wire)
+    if kind == "varint":
+        return out + _varint_bytes(int(value))
+    if kind == "fixed64":
+        return out + (int(value) & 0xFFFFFFFFFFFFFFFF).to_bytes(8, "little")
+    if kind == "fixed32":
+        return out + (int(value) & 0xFFFFFFFF).to_bytes(4, "little")
+    data = value.encode("utf-8") if isinstance(value, str) else bytes(value)
+    return out + _varint_bytes(len(data)) + data
+
+
+def pb_encode(fields: list[PbField]) -> bytes:
+    """Messaggio protobuf: i campi nell'ordine dato. Come pbEncode in GrpcWeb.kt."""
+    return b"".join(pb_encode_field(f.number, f.kind, f.value) for f in fields)

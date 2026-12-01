@@ -14,6 +14,10 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("codex", "wham-usage", re.compile(r"chatgpt\.com/backend-api/wham/usage")),
     ("codex", "wham-reset-credits", re.compile(r"chatgpt\.com/backend-api/wham/rate-limit-reset-credits")),
     ("copilot", "copilot-internal-user", re.compile(r"api\.github\.com/copilot_internal/user")),
+    ("opencode", "go-usage", re.compile(r"opencode\.ai/zen/go/v1/usage")),
+    ("opencode", "console-go-status", re.compile(r"opencode\.ai/console/api/go/status")),
+    ("opencode", "console-billing", re.compile(r"opencode\.ai/console/api/billing/status")),
+    ("amp", "balance-info", re.compile(r"ampcode\.com/api/internal\?userDisplayBalanceInfo")),
     ("perplexity", "billing-credits", re.compile(r"perplexity\.ai/rest/billing/credits(\?|$)")),
     ("perplexity", "billing-credits-balance", re.compile(r"perplexity\.ai/rest/billing/credits/balance")),
     ("perplexity", "billing-quota", re.compile(r"perplexity\.ai/rest/billing/quota")),
@@ -34,7 +38,7 @@ CHIAVI_SEGRETE = ("token", "cookie", "secret", "password", "authorization", "api
                   "session_key", "sessionkey", "email", "phone", "refresh", "jwt", "signature")
 # Chiavi con identificativi personali: il valore resta ma diventa un segnaposto stabile.
 CHIAVI_ID = ("uuid", "user_id", "userid", "account_id", "accountid", "org_id", "organization_id",
-             "workspace_id", "customer_id", "subscription_id", "stripe", "name", "login", "avatar")
+             "workspace_id", "customer_id", "customerid", "subscription_id", "stripe", "name", "login", "avatar")
 
 RE_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
 RE_JWT = re.compile(r"eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]*")
@@ -83,6 +87,35 @@ def pulisci(obj, ids: dict[str, str], chiave: str = ""):
             return _segnaposto(obj, ids, "id")
         return pulisci_testo(obj, ids)
     return obj
+
+
+# Amp (balance-info): il testo libero dice chi ha fatto l'accesso («Signed in as email (organizzazione)») e i nomi
+# dei workspace («Workspace <nome>: …», anche in grassetto «**Workspace <nome>:**»).
+_AMP_ACCESSO = re.compile(r"^([ \t]*(?:\*\*)?[ \t]*Signed in as)\b[^\r\n]*", re.I | re.M)
+_AMP_WORKSPACE = re.compile(r"^([ \t]*(?:\*\*)?[ \t]*Workspace[ \t]+)([^\r\n]+?)([ \t]*:)", re.I | re.M)
+
+
+def _pulisci_amp(obj, ids: dict[str, str]):
+    if isinstance(obj, dict):
+        return {k: _pulisci_amp(v, ids) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_pulisci_amp(v, ids) for v in obj]
+    if isinstance(obj, str):
+        s = _AMP_ACCESSO.sub(lambda m: m.group(1) + " utente@example.com", obj)
+        return _AMP_WORKSPACE.sub(lambda m: m.group(1) + _segnaposto("ws:" + m.group(2).strip(), ids, "workspace")
+                                  + m.group(3), s)
+    return obj
+
+
+# Pulizie in più per una risposta precisa (servizio, nome della fixture), dopo quella generale.
+PULITORI = {("amp", "balance-info"): _pulisci_amp}
+
+
+def pulisci_risposta(servizio: str, nome: str, obj, ids: dict[str, str]):
+    """pulisci() più l'eventuale pulitore della risposta (PULITORI)."""
+    pulito = pulisci(obj, ids)
+    extra = PULITORI.get((servizio, nome))
+    return extra(pulito, ids) if extra else pulito
 
 
 def servizio_di(url: str) -> tuple[str, str] | None:

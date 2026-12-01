@@ -1,0 +1,21 @@
+[
+  {
+    "ProcessId": 4120,
+    "CommandLine": "\"C:\\Users\\utente\\AppData\\Local\\Programs\\Antigravity\\resources\\bin\\language_server_windows_x64.exe\" --app_data_dir antigravity --csrf_token csrf-finto-app --extension_server_port 52101 --extension_server_csrf_token csrf-finto-ext --random_port"
+  },
+  {
+    "ProcessId": 4388,
+    "CommandLine": "\"C:\\Users\\utente\\AppData\\Local\\Programs\\Antigravity IDE\\resources\\app\\extensions\\antigravity\\bin\\language_server_windows_x64.exe\" --app_data_dir antigravity-ide --csrf_token csrf-finto-ide --extension_server_port 52201"
+  },
+  {
+    "ProcessId": 5012,
+    "CommandLine": "\"C:\\Users\\utente\\AppData\\Local\\Programs\\Antigravity\\resources\\bin\\language_server_windows_x64.exe\" --app_data_dir antigravity --extension_server_port 52301"
+  },
+  {
+    "ProcessId": 6240,
+    "CommandLine": "\"C:\\Users\\utente\\AppData\\Local\\Programs\\Windsurf\\resources\\app\\extensions\\windsurf\\bin\\language_server_windows_x64.exe\" --api_server_url https://server.example.com --csrf_token csrf-finto-windsurf"
+  },
+  {
+    "_nota": "COSTRUITA, da confermare: uscita di «Get-CimInstance Win32_Process … | Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress» (qui indentata). Nome del processo su Windows, percorsi e forma della riga di comando inventati sulla base dei flag letti da CodexBar (AntigravityStatusProbe.swift r. 1156-1311, MIT); token finti. Voci: app con token e porta delle estensioni, IDE, app senza --csrf_token, language_server di Windsurf."
+  }
+]

@@ -10,6 +10,7 @@ from .windsurf import WindsurfProvider
 from .deepseek import DeepSeekProvider
 from .gemini import GeminiProvider
 from .gemini_cli import GeminiCliProvider   # mod. 10
+from .antigravity import AntigravityProvider   # mod. 19 (solo Windows)
 from .grok import GrokProvider
 from .kimi import KimiProvider
 from .mistral import MistralProvider
@@ -23,6 +24,7 @@ PROVIDERS: list[Provider] = [
     CodexProvider(),
     GeminiProvider(),
     GeminiCliProvider(),   # mod. 10 (solo Windows)
+    AntigravityProvider(),   # mod. 19 (solo Windows)
     CursorProvider(),
     CopilotProvider(),
     OpenCodeProvider(),

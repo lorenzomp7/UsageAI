@@ -84,6 +84,7 @@ SERVIZI = (
     ("chatgpt.com", "codex"), ("auth.openai.com", "codex"),
     ("gemini.google.com", "gemini"),
     ("cloudcode-pa.googleapis.com", "geminicli"),   # mod. 10
+    ("127.0.0.1", "antigravity"),   # mod. 19: l'unico servizio letto in locale
     ("cursor.com", "cursor"),
     ("api.github.com", "copilot"), ("github.com", "copilot"),
     ("opencode.ai", "opencode"), ("ampcode.com", "amp"),

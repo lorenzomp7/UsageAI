@@ -47,7 +47,7 @@ object Parsers {
         var n = v.num() ?: return null
         if (n <= 0) return null
         if (n > 1e12) n /= 1000
-        return Instant.ofEpochMilli((n * 1000).toLong())
+        return safeEpochSeconds(n)
     }
 
     // ---------------- Claude ----------------
@@ -468,7 +468,7 @@ object Parsers {
         if (out.isEmpty()) throw ApiException("Perplexity non riporta crediti per questo account.")
         val expiring = grants.mapNotNull { it.obj() }.mapNotNull { g ->
             val exp = (g["expires_at_ts"] ?: g["expiresAtTs"]).num(); val amount = (g["amount_cents"] ?: g["amountCents"]).num()
-            if (exp != null && exp > now.epochSecond && amount != null && amount > 0) exp to amount else null
+            if (exp != null && exp > now.epochSecond && exp <= EPOCH_MAX_SECONDS && amount != null && amount > 0) exp to amount else null
         }
         if (expiring.isNotEmpty()) {
             val exp = expiring.minOf { it.first }
@@ -863,7 +863,7 @@ object Parsers {
         }.getOrNull()
     }
 
-    fun jwtExpiry(token: String): Instant? = jwtClaims(token)?.get("exp").num()?.let { Instant.ofEpochSecond(it.toLong()) }
+    fun jwtExpiry(token: String): Instant? = jwtClaims(token)?.get("exp").num()?.let { safeEpochSeconds(it) }
 
     /** chatgpt_account_id dal token di OpenAI (claim "https://api.openai.com/auth"). */
     fun openAiAccountId(idToken: String?): String? {
@@ -926,7 +926,7 @@ object Parsers {
         val o = runCatching { Json.parseToJsonElement(t) as? JsonObject }.getOrNull() ?: return null
         if (o["type"].str() != "oauth") return null
         val access = o["access"].str() ?: return null
-        return OAuthToken(access, o["refresh"].str(), o["expires_at"].num()?.let { Instant.ofEpochSecond(it.toLong()) },
+        return OAuthToken(access, o["refresh"].str(), o["expires_at"].num()?.let { safeEpochSeconds(it) },
             o["account_id"].str(), o["user_id"].str())
     }
 

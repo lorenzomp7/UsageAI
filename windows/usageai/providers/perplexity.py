@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from ..core import Window, parse_datetime
-from .base import ApiError, AuthError, Provider, from_epoch, number, parse_json, request
+from .base import MAX_EPOCH, ApiError, AuthError, Provider, from_epoch, number, parse_json, request
 
 URL = "https://www.perplexity.ai/rest/billing/credits?version=2.18&source=default"
 QUOTA_URL = "https://www.perplexity.ai/rest/billing/quota"
@@ -78,7 +78,7 @@ def parse(data: dict, now: datetime | None = None) -> list[Window]:
             continue
         exp = number(_get(g, "expires_at_ts", "expiresAtTs"))
         amount = number(_get(g, "amount_cents", "amountCents"))
-        if exp and exp > now_ts and amount and amount > 0:
+        if exp and now_ts < exp <= MAX_EPOCH and amount and amount > 0:   # oltre l'anno 3000 non è una data
             expiring.append((exp, amount))
     if expiring:
         exp = min(e for e, _ in expiring)

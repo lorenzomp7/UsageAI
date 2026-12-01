@@ -141,13 +141,19 @@ def number(value) -> float | None:
     return n if n is not None and math.isfinite(n) else None
 
 
+MAX_EPOCH = 32_503_680_000   # 1/1/3000: oltre non è un'ora vera (come opencode.py e windsurf.py)
 def from_epoch(value) -> datetime | None:
     n = number(value)
     if n is None or n <= 0:
         return None
     if n > 1e12:          # millisecondi
         n /= 1000
-    return datetime.fromtimestamp(n, tz=timezone.utc)
+    if n > MAX_EPOCH:
+        return None
+    try:
+        return datetime.fromtimestamp(n, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
 
 
 def cookie_header(credential: str, default_name: str) -> str:

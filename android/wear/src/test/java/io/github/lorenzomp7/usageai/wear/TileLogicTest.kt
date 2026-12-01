@@ -1,7 +1,9 @@
 package io.github.lorenzomp7.usageai.wear
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
 import java.time.Instant
@@ -31,8 +33,8 @@ class TileLogicTest {
             d.righe,
         )
         assertEquals(
-            listOf("ChatGPT/Codex sett. · 100% · ven 10:00", "Claude 5 h · 82% · 1 h 00", "OpenRouter mese · 60%"),
-            d.righe.map { testoRigaTile(it, now, rome) },
+            listOf("100% · ven 10:00", "82% · 1 h 00", "60%"),
+            d.righe.map { valoreRigaTile(it, now, rome) },
         )
     }
 
@@ -81,16 +83,58 @@ class TileLogicTest {
     }
 
     @Test
-    fun piede() {
+    fun piedeCorto() {
         val d = DatiTile(now, emptyList())
-        assertEquals("Invio spento sul telefono", piedeTile(d, true, now, rome))
-        assertEquals("Invio spento sul telefono", piedeTile(null, true, now, rome))
-        assertEquals("Apri UsageAI sul telefono e premi Aggiorna", piedeTile(null, false, now, rome))
+        assertNull(piedeTile(d, true, now, rome))                       // spento: lo dice il messaggio
+        assertNull(piedeTile(null, true, now, rome))
+        assertNull(piedeTile(null, false, now, rome))                   // nessun dato: idem
         assertEquals("dati di 2 h fa", piedeTile(d, false, now.plus(Duration.ofMinutes(150)), rome))
         assertEquals("dati di 3 g fa", piedeTile(d, false, now.plus(Duration.ofDays(3)), rome))
+        assertEquals("dati di 47 h fa", piedeTile(d, false, now.plus(Duration.ofHours(47)), rome))
         val d1432 = DatiTile(Instant.parse("2026-12-01T13:32:00Z"), emptyList())   // 14:32 a Roma
         assertEquals("agg. 14:32", piedeTile(d1432, false, Instant.parse("2026-12-01T14:00:00Z"), rome))
         assertEquals("agg. 14:32", piedeTile(d1432, false, Instant.parse("2026-12-01T14:32:00Z"), rome))   // un'ora esatta
+        // una riga sola anche in fondo al cerchio di un orologio piccolo
+        assertTrue(piedeTile(d, false, now.plus(Duration.ofDays(999)), rome)!!.length <= 16)
+    }
+
+    @Test
+    fun messaggioAlPostoDelleRighe() {
+        val vuoto = DatiTile(now, emptyList())
+        val pieno: DatiTile = leggiDatiTile(dalTelefono)!!
+        assertEquals("Invio spento sul telefono", messaggioTile(pieno, true))
+        assertEquals("Invio spento sul telefono", messaggioTile(null, true))
+        assertEquals("Accendi l'invio in UsageAI sul telefono", messaggioTile(null, false))
+        assertEquals("Nessuna finestra da mostrare", messaggioTile(vuoto, false))
+        assertNull(messaggioTile(pieno, false))
+        // al massimo due righe dove il cerchio è largo
+        for (m in listOf(messaggioTile(null, true), messaggioTile(null, false), messaggioTile(vuoto, false))) {
+            assertTrue(m!!.length <= 40)
+        }
+    }
+
+    @Test
+    fun valoreSenzaReset() {
+        assertEquals("60%", valoreRigaTile(RigaTile("OpenRouter mese", 60, null), now, rome))
+        assertEquals("82% · reset in corso", valoreRigaTile(RigaTile("Claude 5 h", 82, now), now, rome))
+    }
+
+    @Test
+    fun letturaDallaDataLayerSoloSenzaDati() {
+        assertTrue(cercaNellaDataLayer(null, false))
+        assertTrue(cercaNellaDataLayer("rotto", false))
+        assertFalse(cercaNellaDataLayer(null, true))                    // il telefono ha spento l'invio
+        assertFalse(cercaNellaDataLayer(dalTelefono, false))            // dati già salvati
+    }
+
+    @Test
+    fun ilPiuRecenteFraITelefoni() {
+        val vecchio = dalTelefono.replace("1796115600000", "1796112000000")
+        assertEquals(dalTelefono, jsonPiuRecente(listOf(vecchio, null, "rotto", dalTelefono)))
+        assertEquals(dalTelefono, jsonPiuRecente(listOf(dalTelefono, vecchio)))
+        assertEquals(vecchio, jsonPiuRecente(listOf(vecchio)))
+        assertNull(jsonPiuRecente(listOf(null, "rotto")))
+        assertNull(jsonPiuRecente(emptyList()))
     }
 
     @Test

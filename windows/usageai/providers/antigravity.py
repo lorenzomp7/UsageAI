@@ -10,9 +10,13 @@ Fonte: CodexBar `a26ca57` (MIT), senza codice copiato: `docs/antigravity.md` r. 
 
 - Il `language_server` dell'app riceve sulla riga di comando `--csrf_token`, `--extension_server_port` e
   `--extension_server_csrf_token`. La riga di comando si legge con PowerShell (`Get-CimInstance Win32_Process`):
-  percorso assoluto, argomenti fissi, nessuna shell, nessuna finestra, `stdin` chiuso, 15 s, al massimo 1 MB.
-  CIM non dà le righe di comando dei processi di altri utenti senza diritti di amministratore: si leggono solo
-  quelli dell'utente, senza privilegi.
+  percorso assoluto, argomenti fissi, nessuna shell, nessuna finestra, `stdin` chiuso, 15 s, al massimo 1 MB
+  (letto a pezzi limitati, poi PowerShell si ferma). Si tengono solo i processi della sessione di Windows di chi usa
+  UsageAI (stesso `SessionId` di PowerShell): con i diritti di amministratore CIM darebbe anche le righe di comando
+  (e i token) dei processi di altri utenti connessi allo stesso PC.
+- Il bersaglio (pid, porta, token) resta in memoria solo dopo una risposta leggibile; prima di riusarlo si controlla
+  che il processo esista ancora (OpenProcess, senza avviare niente). Una risposta 200 illeggibile non ferma la
+  scoperta: si prova il bersaglio successivo.
 - Richiesta: POST http://127.0.0.1:<extension_server_port>/exa.language_server_pb.LanguageServerService/
   RetrieveUserQuotaSummary, JSON {"forceRefresh": true}, `Connect-Protocol-Version: 1`, `X-Codeium-Csrf-Token`
   (prima il token del server delle estensioni, poi `--csrf_token` se è diverso). Solo HTTP e solo 127.0.0.1 (D15):
@@ -32,6 +36,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass
@@ -47,6 +52,7 @@ CORPO = '{"forceRefresh": true}'
 
 SOLO_WINDOWS = "Antigravity si legge solo su Windows."
 NON_APERTA = "Antigravity non è aperta su questo PC: le quote si leggono solo con l'app aperta."
+NON_LEGGO = "Non riesco a leggere i processi di Windows per trovare Antigravity."
 SENZA_PORTA = ("Antigravity è aperta ma non indica la porta locale: serve una prova "
                "(vedi docs/registrare-risposte.md).")
 RIFIUTATA = "Antigravity ha rifiutato la richiesta locale: riprovo al prossimo controllo."
@@ -56,10 +62,13 @@ CAMBIATA = "Risposta di Antigravity cambiata."
 SENZA_QUOTE = "Antigravity non riporta quote misurate (limiti non disponibili)."
 
 # PowerShell di sistema, mai quello trovato in PATH o nella cartella corrente. Solo apici singoli nel comando:
-# nessuna virgoletta doppia da proteggere nella riga di comando di Windows.
+# nessuna virgoletta doppia da proteggere nella riga di comando di Windows. Solo i processi della sessione di Windows
+# corrente (quella di PowerShell, cioè di chi usa UsageAI), mai quelli di altri utenti.
 _COMANDO = ("[Console]::OutputEncoding = [Text.Encoding]::UTF8; "
+            "$sessione = (Get-Process -Id $PID).SessionId; "
             "Get-CimInstance -ClassName Win32_Process "
             "-Filter 'Name LIKE ''language_server%'' OR Name LIKE ''language-server%''' "
+            "| Where-Object SessionId -eq $sessione "
             "| Select-Object ProcessId,CommandLine | ConvertTo-Json -Compress")
 TIMEOUT_PROCESSI = 15        # secondi
 MAX_USCITA = 1024 * 1024     # byte
@@ -175,23 +184,87 @@ def _powershell() -> str:
     return os.path.join(radice, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
 
 
-def elenca_processi(run=subprocess.run) -> str:
-    """Uscita JSON di PowerShell con pid e riga di comando dei `language_server` dell'utente; "" se PowerShell
-    non c'è, va in errore, supera il tempo o scrive più di MAX_USCITA byte. Senza shell e senza finestra."""
+def _leggi(stream, sink: list, fatto: threading.Event) -> None:
+    """Thread daemon: al massimo MAX_USCITA + 1 byte (uno in più = uscita troppo lunga)."""
+    try:
+        sink.append(stream.read(MAX_USCITA + 1) or b"")
+    except Exception:
+        sink.append(b"")
+    finally:
+        fatto.set()
+
+
+def _ferma(proc) -> None:
+    try:
+        proc.kill()
+    except Exception:
+        pass
+
+
+def elenca_processi(popen=subprocess.Popen, timeout: float = TIMEOUT_PROCESSI) -> str | None:
+    """Uscita JSON di PowerShell con pid e riga di comando dei `language_server` della sessione corrente ("" o "[]"
+    se non ce ne sono). None se non si possono leggere: PowerShell manca o è bloccato, esce con un errore, supera
+    il tempo o scrive più di MAX_USCITA byte. Senza shell e senza finestra; l'uscita si legge in un thread daemon
+    con una scadenza unica, come amp.read_with_cli (niente communicate() senza limite); allo scadere o oltre il
+    limite PowerShell si ferma."""
     exe = _powershell()
     try:
-        r = run([exe, "-NoProfile", "-NonInteractive", "-Command", _COMANDO],
-                stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                timeout=TIMEOUT_PROCESSI, shell=False,
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32" else 0)
+        proc = popen([exe, "-NoProfile", "-NonInteractive", "-Command", _COMANDO],
+                     stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, shell=False,
+                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000) if sys.platform == "win32"
+                     else 0)
     except (OSError, ValueError, subprocess.SubprocessError):
-        return ""
-    if getattr(r, "returncode", 1) != 0:
-        return ""
-    out = getattr(r, "stdout", b"") or b""
+        return None
+    scadenza = time.monotonic() + timeout
+    buf: list = []
+    fatto = threading.Event()
+    threading.Thread(target=_leggi, args=(proc.stdout, buf, fatto), daemon=True).start()
+
+    def resta() -> float:
+        return max(0.0, scadenza - time.monotonic())
+
+    if not fatto.wait(resta()):
+        _ferma(proc)
+        return None
+    out = buf[0] if buf else b""
     if len(out) > MAX_USCITA:
-        return ""
+        _ferma(proc)
+        return None
+    try:
+        codice = proc.wait(timeout=resta())
+    except subprocess.TimeoutExpired:
+        _ferma(proc)
+        return None
+    if codice != 0:
+        return None
     return out.decode("utf-8", "replace") if isinstance(out, bytes) else str(out)
+
+
+def processo_vivo(pid: int, k32=None, ultimo_errore=None) -> bool:
+    """True se il processo `pid` esiste ancora, o se non si può sapere (non Windows, chiamata non riuscita). Solo
+    OpenProcess/GetExitCodeProcess di kernel32: nessun processo avviato. `k32` e `ultimo_errore` per i test."""
+    if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+        return False
+    try:
+        import ctypes
+        if k32 is None:
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)   # istanza propria: argtypes non condivisi
+            k32.OpenProcess.restype = ctypes.c_void_p
+            k32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+            k32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_ulong)]
+            k32.CloseHandle.argtypes = [ctypes.c_void_p]
+        h = k32.OpenProcess(0x1000, False, pid)            # PROCESS_QUERY_LIMITED_INFORMATION
+        if not h:                                          # ERROR_INVALID_PARAMETER: nessun processo con quel pid
+            return (ultimo_errore or ctypes.get_last_error)() != 87
+        try:
+            codice = ctypes.c_ulong()
+            if not k32.GetExitCodeProcess(h, ctypes.byref(codice)):
+                return True
+            return codice.value == 259                     # STILL_ACTIVE
+        finally:
+            k32.CloseHandle(h)
+    except Exception:   # niente kernel32 (non Windows) o chiamata non riuscita: si prova la richiesta
+        return True
 
 
 # ---------- risposta ----------
@@ -213,24 +286,47 @@ def _testo(v) -> str | None:
 
 
 def _famiglia(nome: str | None) -> str:
-    """«Gemini Models» → «Gemini», «Gemini 4 Argon Models» → «Gemini 4 Argon», Claude o GPT → «Claude e GPT»."""
+    """Come CodexBar: Gemini senza cifre nel nome («Gemini Models», «Gemini Pro») → «Gemini»; un gruppo con una
+    versione è una quota a sé e tiene il nome senza « Models» («Gemini 4 Argon Models» → «Gemini 4 Argon»); Claude o
+    GPT → «Claude e GPT»."""
     if not nome:
         return "Quota"
     basso = nome.lower()
-    if "gemini" in basso:
-        return re.sub(r"\s+models?$", "", nome, flags=re.I).strip() or "Gemini"
+    if "gemini" in basso and not re.search(r"\d", nome):
+        return "Gemini"
     if "claude" in basso or "gpt" in basso:
         return "Claude e GPT"
-    return nome
+    return re.sub(r"\s+models?$", "", nome, flags=re.I).strip() or nome
+
+
+_ALIAS_SESSIONE = frozenset({"session", "5h", "5-hour", "five hour", "five-hour"})
+_ALIAS = _ALIAS_SESSIONE | {"weekly"}
+
+
+def _candidati_cadenza(valori) -> set[str]:
+    """Come quotaCadenceCandidates di CodexBar: ogni valore minuscolo con «_» → «-» (e senza « limit» finale), più
+    l'alias che chiude il valore dopo un trattino («gemini-5h» → «5h», «3p-weekly» → «weekly»)."""
+    out: set[str] = set()
+    for v in valori:
+        s = v.strip().lower().replace("_", "-") if isinstance(v, str) else ""
+        if not s:
+            continue
+        forme = [s] + ([s[:-len(" limit")]] if s.endswith(" limit") else [])
+        for f in forme:
+            out.add(f)
+            out.update(a for a in _ALIAS if f.endswith("-" + a))
+    return out
 
 
 def _cadenza(bucket: dict, bid: str) -> tuple[str | None, timedelta | None]:
-    for v in (bucket.get("window"), bid, bucket.get("displayName"), bucket.get("name")):
-        s = v.lower() if isinstance(v, str) else ""
-        if "5h" in s or "five" in s or "5-hour" in s or "5 hour" in s:
-            return "Sessione 5 ore", timedelta(hours=5)
-        if "week" in s:
-            return "Settimana", timedelta(days=7)
+    """Sessione 5 ore o settimana. Un `window` esplicito prevale su bucketId e nome (come CodexBar)."""
+    finestra = _testo(bucket.get("window"))
+    valori = [finestra] if finestra else [bid, _testo(bucket.get("displayName")) or _testo(bucket.get("name"))]
+    c = _candidati_cadenza(valori)
+    if c & _ALIAS_SESSIONE:
+        return "Sessione 5 ore", timedelta(hours=5)
+    if "weekly" in c:
+        return "Settimana", timedelta(days=7)
     return None, None
 
 
@@ -376,23 +472,43 @@ def _righe(text: str, now: datetime) -> list[Window]:
     return parse(data, now)
 
 
-def _scopri(run, http, now: datetime) -> list[Window]:
-    """Cerca l'app con PowerShell e prova i bersagli in ordine. Il primo che risponde 200 resta in memoria (anche se
-    la risposta non ha quote: il server è quello giusto, non serve rifare la scoperta al prossimo controllo)."""
-    cands = candidati(elenca_processi(run))
+def _leggibile(text: str, now: datetime) -> tuple[list[Window] | None, ApiError | None]:
+    """(righe, None) o (None, errore). Un errore diverso da CAMBIATA (SENZA_QUOTE, ERRORE) viene comunque dal
+    server giusto: la risposta si è letta."""
+    try:
+        return _righe(text, now), None
+    except ApiError as e:
+        return None, e
+
+
+def _scopri(popen, http, now: datetime) -> list[Window]:
+    """Cerca l'app con PowerShell e prova i bersagli in ordine. Resta in memoria il primo che dà una risposta
+    leggibile: righe, oppure «senza quote» o «errore» (il server è quello giusto, non serve rifare la scoperta al
+    prossimo controllo). Un 200 illeggibile (JSON non valido o forma diversa: forse un altro programma sulla
+    porta) non ferma la ricerca."""
+    uscita = elenca_processi(popen)
+    if uscita is None:
+        raise ApiError(NON_LEGGO)
+    cands = candidati(uscita)
     if not cands:
         raise ApiError(NON_APERTA)
     prove = [(c.pid, porta, tok) for c in cands for porta, tok in bersagli(c)]
     if not prove:
         raise ApiError(SENZA_PORTA)
-    rifiutata = False
+    rifiutata = cambiata = False
     for pid, porta, tok in prove:
         status, text = _richiesta(http, porta, tok)
         if status == 200:
+            righe, errore = _leggibile(text, now)
+            if errore is not None and str(errore) == CAMBIATA:
+                cambiata = True
+                continue
             _BERSAGLIO.update({"pid": pid, "porta": porta, "token": tok})
-            return _righe(text, now)
+            if errore is not None:
+                raise errore
+            return righe
         rifiutata = rifiutata or status in (401, 403)
-    raise ApiError(RIFIUTATA if rifiutata else NON_RISPONDE)
+    raise ApiError(CAMBIATA if cambiata else RIFIUTATA if rifiutata else NON_RISPONDE)
 
 
 class AntigravityProvider(Provider):
@@ -410,18 +526,27 @@ class AntigravityProvider(Provider):
         return None   # mai da solo, anche se Antigravity è aperta
 
     def fetch(self, credential: str, http, cache: dict, now: datetime | None = None,
-              run=None, http_locale=None) -> list[Window]:
+              popen=None, http_locale=None, vivo=None) -> list[Window]:
         """`http` (la sessione dell'app) non si usa: le richieste passano solo da un client locale senza proxy.
-        Mai AuthError: con l'app chiusa o un token cambiato non c'è niente da rifare a mano."""
+        Mai AuthError: con l'app chiusa o un token cambiato non c'è niente da rifare a mano. `popen`, `http_locale`
+        e `vivo` sono sostituibili nei test."""
         if sys.platform != "win32":
             raise ApiError(SOLO_WINDOWS)
         now = now or datetime.now(timezone.utc)
-        run = run or subprocess.run
+        popen = popen or subprocess.Popen
+        vivo = vivo or processo_vivo
         loc = http_locale if http_locale is not None else _HttpLocale()
         with _LOCK:
+            if _BERSAGLIO and not vivo(_BERSAGLIO["pid"]):
+                _BERSAGLIO.clear()   # app chiusa: il token non va a un altro programma che usi quella porta
             if _BERSAGLIO:
                 status, text = _richiesta(loc, _BERSAGLIO["porta"], _BERSAGLIO["token"])
                 if status == 200:
-                    return _righe(text, now)
-                _BERSAGLIO.clear()   # app riavviata o token cambiato: una nuova scoperta, una volta sola
-            return _scopri(run, loc, now)
+                    righe, errore = _leggibile(text, now)
+                    if errore is None:
+                        return righe
+                    if str(errore) != CAMBIATA:
+                        raise errore
+                # app riavviata, token cambiato o risposta illeggibile: una nuova scoperta, una volta sola
+                _BERSAGLIO.clear()
+            return _scopri(popen, loc, now)

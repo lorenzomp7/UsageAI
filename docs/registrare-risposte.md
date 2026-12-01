@@ -109,16 +109,25 @@ porta sono stati ricavati da CodexBar (macOS): vanno confermati.
 Con Antigravity aperta (accesso fatto), esegui **una volta** in PowerShell:
 
 ```
-Get-CimInstance Win32_Process -Filter "Name LIKE 'language%'" | ForEach-Object { "$($_.Name)  porta=$($_.CommandLine -match '--extension_server_port')  token=$($_.CommandLine -match '--csrf_token')" }
+$s = (Get-Process -Id $PID).SessionId; Get-CimInstance Win32_Process -Filter "Name LIKE 'language%'" | ForEach-Object { $c = [string]$_.CommandLine; "$($_.Name)  sessione=$($_.SessionId -eq $s)  porta=$($c -match '--extension_server_port')  token=$($c -match '--csrf_token')  ext_token=$($c -match '--extension_server_csrf_token')  app=$($c -match '--app_data_dir[= ]antigravity(\s|$)')  ide=$($c -match 'antigravity-ide|[\\/]extensions[\\/]antigravity[\\/]')" }
 ```
 
 Stampa solo il nome del processo e «True/False», **mai** il token: mandami l'uscita così com'è. **Non** mandare la
-riga di comando completa (contiene il token).
+riga di comando completa (contiene il token). I campi:
+
+- `sessione`: il processo è nella tua sessione di Windows (UsageAI legge solo quelli);
+- `porta`: c'è `--extension_server_port`;
+- `token`: c'è `--csrf_token` (senza, UsageAI salta il processo);
+- `ext_token`: c'è `--extension_server_csrf_token` (il token provato per primo);
+- `app`: la riga dice `--app_data_dir antigravity` (il server dell'app desktop, quello che UsageAI legge);
+- `ide`: è il server dell'estensione dell'IDE (`antigravity-ide` o `\extensions\antigravity\`), che UsageAI ignora.
 
 Poi metti la spunta «Leggi le quote dall'app Antigravity aperta su questo PC» nella scheda Antigravity delle
 Impostazioni, premi «Aggiorna ora» e dimmi se compaiono le righe (Gemini e Claude/GPT, sessione 5 ore e settimana, come
 nel pannello «Model Quota» dell'app) o quale messaggio dà la scheda. Se dice «non indica la porta locale» (porta
-False), il passo successivo è la lettura in HTTPS sulle porte del `language_server`, come fa CodexBar.
+False), il passo successivo è la lettura in HTTPS sulle porte del `language_server`, come fa CodexBar. Se dice «Non
+riesco a leggere i processi di Windows per trovare Antigravity.», PowerShell manca, è bloccato (criteri aziendali) o
+non ha risposto entro 15 secondi: dimmelo insieme all'uscita del comando qui sopra.
 
 La risposta delle quote si salva da sola fra le risposte registrate (non contiene email); il registro diagnostico
 mostra solo `127.0.0.1/…/RetrieveUserQuotaSummary` e lo stato, mai il token.

@@ -3,10 +3,12 @@
 Fixture della risposta dai test di CodexBar (MIT); quella dei processi è costruita e da confermare.
 """
 import http.server
+import io
 import json
 import subprocess
 import sys
 import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -96,33 +98,134 @@ def test_bersagli():
     assert ag.bersagli(ag.Candidato(1, "a", None, "e")) == []                  # senza porta
 
 
-class _Run:
-    def __init__(self, stdout=b"", returncode=0, errore=None):
+class _Bloccato:
+    """stdout di un PowerShell che non finisce: read() aspetta finché il processo non viene fermato."""
+
+    def __init__(self):
+        self.via = threading.Event()
+
+    def read(self, n=-1):
+        self.via.wait(5)
+        return b""
+
+
+class _Proc:
+    pid = 4321
+
+    def __init__(self, fab):
+        self.fab = fab
+        self.stdout = _Bloccato() if fab.blocca else io.BytesIO(fab.stdout)
+
+    def wait(self, timeout=None):
+        if self.fab.attesa_scade:
+            raise subprocess.TimeoutExpired("powershell", timeout)
+        return self.fab.returncode
+
+    def kill(self):
+        self.fab.fermati += 1
+        if isinstance(self.stdout, _Bloccato):
+            self.stdout.via.set()
+
+
+class _Popen:
+    """subprocess.Popen finto per PowerShell."""
+
+    def __init__(self, stdout=b"", returncode=0, errore=None, blocca=False, attesa_scade=False):
         self.stdout, self.returncode, self.errore = stdout, returncode, errore
-        self.calls = []
+        self.blocca, self.attesa_scade = blocca, attesa_scade
+        self.calls, self.fermati = [], 0
 
     def __call__(self, args, **kw):
         self.calls.append((args, kw))
         if self.errore:
             raise self.errore
-        return subprocess.CompletedProcess(args, self.returncode, self.stdout, None)
+        return _Proc(self)
 
 
-def test_elenca_processi_senza_shell_con_timeout(monkeypatch):
+def test_elenca_processi_senza_shell_e_solo_la_sessione(monkeypatch):
     monkeypatch.setenv("SystemRoot", r"C:\Windows")
-    run = _Run(CIM.encode("utf-8"))
+    run = _Popen(CIM.encode("utf-8"))
     assert ag.elenca_processi(run) == CIM
     (args, kw), = run.calls
     assert args[0].replace("/", "\\").endswith(r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe")
     assert args[1:4] == ["-NoProfile", "-NonInteractive", "-Command"] and len(args) == 5
     assert "Get-CimInstance" in args[4] and "Win32_Process" in args[4] and "ConvertTo-Json" in args[4]
     assert '"' not in args[4]                                     # niente virgolette doppie da proteggere
-    assert kw["shell"] is False and kw["stdin"] == subprocess.DEVNULL and kw["timeout"] == 15
+    assert args[4] is ag._COMANDO                                 # costante: niente di variabile nel comando
+    # solo i processi della sessione di Windows di PowerShell (cioè di chi usa UsageAI)
+    assert "$sessione = (Get-Process -Id $PID).SessionId;" in args[4]
+    assert args[4].index("Where-Object SessionId -eq $sessione") < args[4].index("Select-Object")
+    assert kw["shell"] is False and kw["stdin"] == subprocess.DEVNULL
     assert kw["stdout"] == subprocess.PIPE and kw["stderr"] == subprocess.DEVNULL
-    assert ag.elenca_processi(_Run(b"x", returncode=1)) == ""
-    assert ag.elenca_processi(_Run(b"x" * (ag.MAX_USCITA + 1))) == ""
-    assert ag.elenca_processi(_Run(errore=subprocess.TimeoutExpired("ps", 15))) == ""
-    assert ag.elenca_processi(_Run(errore=FileNotFoundError("ps"))) == ""
+    assert "timeout" not in kw                                    # il tempo lo controlla elenca_processi
+    assert ag.elenca_processi(_Popen(b"")) == "" and ag.elenca_processi(_Popen(b"[]")) == "[]"
+
+
+def test_elenca_processi_none_se_non_si_puo_leggere():
+    assert ag.elenca_processi(_Popen(b"x", returncode=1)) is None                 # bloccato, criteri, errore
+    assert ag.elenca_processi(_Popen(errore=FileNotFoundError("ps"))) is None     # PowerShell non c'è
+    assert ag.elenca_processi(_Popen(errore=PermissionError("ps"))) is None       # avvio vietato
+    lunga = _Popen(b"x" * (ag.MAX_USCITA + 5))
+    assert ag.elenca_processi(lunga) is None and lunga.fermati == 1               # oltre il limite: fermato
+    giusta = _Popen(b"x" * ag.MAX_USCITA)
+    assert ag.elenca_processi(giusta) == "x" * ag.MAX_USCITA and giusta.fermati == 0
+    ferma = _Popen(attesa_scade=True)
+    assert ag.elenca_processi(ferma, timeout=0.05) is None and ferma.fermati == 1
+
+
+def test_elenca_processi_scadenza_senza_communicate():
+    """PowerShell che non chiude l'uscita: entro la scadenza si ferma, senza restare appesi."""
+    p = _Popen(blocca=True)
+    t0 = time.monotonic()
+    assert ag.elenca_processi(p, timeout=0.1) is None
+    assert time.monotonic() - t0 < 2 and p.fermati == 1
+
+
+def test_elenca_processi_legge_al_massimo_il_limite_piu_uno(monkeypatch):
+    letti = []
+
+    class Flusso(io.BytesIO):
+        def read(self, n=-1):
+            letti.append(n)
+            return super().read(n)
+
+    class P(_Popen):
+        def __call__(self, args, **kw):
+            proc = super().__call__(args, **kw)
+            proc.stdout = Flusso(b"[]")
+            return proc
+
+    assert ag.elenca_processi(P()) == "[]" and letti == [ag.MAX_USCITA + 1]
+
+
+def test_processo_vivo():
+    import ctypes
+
+    class K32:
+        def __init__(self, handle, codice=259, ok=True):
+            self.handle, self.codice, self.ok, self.chiusi = handle, codice, ok, 0
+
+        def OpenProcess(self, accesso, eredita, pid):
+            assert accesso == 0x1000 and pid == 4120
+            return self.handle
+
+        def GetExitCodeProcess(self, h, ref):
+            ref._obj.value = self.codice                           # ctypes.byref(c_ulong)
+            return self.ok
+
+        def CloseHandle(self, h):
+            self.chiusi += 1
+
+    k = K32(7)
+    assert ag.processo_vivo(4120, k32=k) is True and k.chiusi == 1
+    k = K32(7, codice=0)
+    assert ag.processo_vivo(4120, k32=k) is False and k.chiusi == 1               # uscito
+    assert ag.processo_vivo(4120, k32=K32(0), ultimo_errore=lambda: 87) is False  # nessun processo
+    assert ag.processo_vivo(4120, k32=K32(0), ultimo_errore=lambda: 5) is True    # di un altro utente: si prova
+    assert ag.processo_vivo(4120, k32=K32(7, ok=False)) is True
+    assert ag.processo_vivo(0) is False and ag.processo_vivo(True) is False and ag.processo_vivo(None) is False
+    if not hasattr(ctypes, "WinDLL"):
+        assert ag.processo_vivo(4120) is True                     # senza kernel32 non si sa: si prova la richiesta
 
 
 # ---------- risposta ----------
@@ -180,6 +283,42 @@ def test_parse_nomi_cadenze_e_radici():
     assert ag.parse({"groups": gruppi}, ADESSO)[0].key == "antigravity:gemini-5h"
 
 
+def test_cadenza_come_codexbar():
+    def etichetta(b, gruppo="Gemini Models"):
+        w, = _una({"remainingFraction": 0.5, **b}, gruppo=gruppo)
+        return w.label, w.length
+    sessione, settimana = timedelta(hours=5), timedelta(days=7)
+    for bid in ("gemini-session", "gemini-5h", "gemini_5h", "g-5-hour", "g-five-hour", "session", "5H"):
+        assert etichetta({"bucketId": bid}) == ("Gemini · Sessione 5 ore", sessione), bid
+    for bid in ("gemini-weekly", "3p_weekly", "WEEKLY"):
+        assert etichetta({"bucketId": bid}) == ("Gemini · Settimana", settimana), bid
+    # alias solo come suffisso dopo un trattino o come valore intero: niente corrispondenze a metà
+    for bid in ("gemini-5hx", "weekly-gemini", "gemini5h", "biweekly", "gemini-weeks"):
+        assert etichetta({"bucketId": bid})[1] is None, bid
+    assert etichetta({"bucketId": "x", "displayName": "Five Hour Limit"}) == ("Gemini · Sessione 5 ore", sessione)
+    assert etichetta({"bucketId": "x", "displayName": "Weekly limit"}) == ("Gemini · Settimana", settimana)
+    assert etichetta({"bucketId": "x", "name": "five-hour"}) == ("Gemini · Sessione 5 ore", sessione)
+    # `window` esplicito prevale su bucketId e displayName
+    assert etichetta({"bucketId": "gemini-x", "window": "session"}) == ("Gemini · Sessione 5 ore", sessione)
+    assert etichetta({"bucketId": "gemini-5h", "window": "daily"}) == ("Gemini · gemini-5h", None)
+    assert etichetta({"bucketId": "gemini-5h", "window": "daily", "displayName": "Giorno"}) == ("Gemini · Giorno", None)
+    assert etichetta({"bucketId": "gemini-weekly", "window": " 5h "})[1] == sessione
+    assert etichetta({"bucketId": "gemini-weekly", "window": "  "})[1] == settimana   # vuoto: come se mancasse
+
+
+def test_famiglia_come_codexbar():
+    assert ag._famiglia("Gemini Models") == "Gemini"
+    assert ag._famiglia("Gemini Pro") == "Gemini"                       # niente cifre: la famiglia Gemini
+    assert ag._famiglia("gemini flash models") == "Gemini"
+    assert ag._famiglia("Gemini 3 Pro Models") == "Gemini 3 Pro"        # una versione: quota a sé
+    assert ag._famiglia("Gemini 4 Argon Models") == "Gemini 4 Argon"
+    assert ag._famiglia("Gemini 2.5") == "Gemini 2.5"
+    assert ag._famiglia("Claude and GPT models") == "Claude e GPT"
+    assert ag._famiglia("GPT-OSS") == "Claude e GPT" and ag._famiglia("GPT 5 Models") == "Claude e GPT"
+    assert ag._famiglia("Altro Models") == "Altro" and ag._famiglia("Altro") == "Altro"
+    assert ag._famiglia(None) == "Quota" and ag._famiglia("") == "Quota"
+
+
 # ---------- provider ----------
 
 class _R:
@@ -227,15 +366,15 @@ def test_provider_prima_e_seconda_lettura(win, monkeypatch):
     salvate, diagnosi = [], []
     monkeypatch.setattr(base, "OSSERVATORI", [lambda url, text: salvate.append((url, text))])
     monkeypatch.setattr(base, "DIAGNOSI", [lambda url, status, text: diagnosi.append((url, status, text))])
-    run, loc, cache = _Run(CIM.encode("utf-8")), _Locale({"csrf-finto-ext": (200, OK)}), {}
-    ws = prov.fetch(ag.AUTO, object(), cache, now=ADESSO, run=run, http_locale=loc)
+    run, loc, cache = _Popen(CIM.encode("utf-8")), _Locale({"csrf-finto-ext": (200, OK)}), {}
+    ws = prov.fetch(ag.AUTO, object(), cache, now=ADESSO, popen=run, http_locale=loc)
     assert len(ws) == 4 and len(run.calls) == 1 and len(loc.calls) == 1
     url, headers, corpo = loc.calls[0]
     assert url == "http://127.0.0.1:52101/exa.language_server_pb.LanguageServerService/RetrieveUserQuotaSummary"
     assert headers["X-Codeium-Csrf-Token"] == "csrf-finto-ext" and headers["Connect-Protocol-Version"] == "1"
     assert headers["Content-Type"] == "application/json" and json.loads(corpo) == {"forceRefresh": True}
     # seconda lettura: il bersaglio è in memoria, niente PowerShell
-    prov.fetch(ag.AUTO, object(), cache, now=ADESSO, run=run, http_locale=loc)
+    prov.fetch(ag.AUTO, object(), cache, now=ADESSO, popen=run, http_locale=loc)
     assert len(run.calls) == 1 and len(loc.calls) == 2
     assert cache == {}                                            # niente in state.json
     assert [u for u, _ in salvate] == [url, url]
@@ -248,11 +387,11 @@ def test_provider_403_nuova_scoperta_e_altro_token(win, monkeypatch):
     prov = BY_ID["antigravity"]
     diagnosi = []
     monkeypatch.setattr(base, "DIAGNOSI", [lambda url, status, text: diagnosi.append((url, status, text))])
-    run = _Run(CIM.encode("utf-8"))
-    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=_Locale({"csrf-finto-ext": (200, OK)}))
+    run = _Popen(CIM.encode("utf-8"))
+    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({"csrf-finto-ext": (200, OK)}))
     # l'app ora vuole l'altro token (e ripete il token rifiutato nel corpo dell'errore)
     loc = _Locale({"csrf-finto-ext": (403, "token csrf-finto-ext non valido"), "csrf-finto-app": (200, OK)})
-    ws = prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=loc)
+    ws = prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
     assert len(ws) == 4 and len(run.calls) == 2                   # una sola nuova scoperta
     assert [h["X-Codeium-Csrf-Token"] for _, h, _ in loc.calls] == ["csrf-finto-ext", "csrf-finto-ext",
                                                                     "csrf-finto-app"]
@@ -263,12 +402,12 @@ def test_provider_403_nuova_scoperta_e_altro_token(win, monkeypatch):
 
 def test_provider_tutti_rifiutati_e_rete(win):
     prov = BY_ID["antigravity"]
-    run = _Run(CIM.encode("utf-8"))
+    run = _Popen(CIM.encode("utf-8"))
     with pytest.raises(ApiError) as e:
-        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=_Locale({}))
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({}))
     assert str(e.value) == ag.RIFIUTATA and e.value.body == "" and not ag._BERSAGLIO
     with pytest.raises(ApiError) as e:
-        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=_Locale({}, rete=True))
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({}, rete=True))
     assert str(e.value) == ag.NON_RISPONDE
     assert not any(t in str(e.value) for t in TOKEN)
 
@@ -277,38 +416,124 @@ def test_provider_app_chiusa_e_senza_porta(win):
     prov = BY_ID["antigravity"]
     for uscita in (b"", b"[]"):
         with pytest.raises(ApiError, match="non è aperta su questo PC"):
-            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=_Run(uscita), http_locale=_Locale({}))
+            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=_Popen(uscita), http_locale=_Locale({}))
     cmd = r"C:\x\Antigravity\language_server.exe --app_data_dir antigravity --csrf_token t"
     with pytest.raises(ApiError, match="non indica la porta locale"):
-        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=_Run(json.dumps({"ProcessId": 3, "CommandLine": cmd})
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=_Popen(json.dumps({"ProcessId": 3, "CommandLine": cmd})
                                                                 .encode()), http_locale=_Locale({}))
 
 
 def test_provider_app_chiusa_dopo_una_lettura(win):
     """Bersaglio in memoria che non risponde più: una sola scoperta, poi «non è aperta» e il bersaglio dimenticato."""
     prov = BY_ID["antigravity"]
-    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=_Run(CIM.encode()), http_locale=_Locale({"csrf-finto-ext": (200, OK)}))
-    run = _Run(b"")
+    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=_Popen(CIM.encode()), http_locale=_Locale({"csrf-finto-ext": (200, OK)}))
+    run = _Popen(b"")
     with pytest.raises(ApiError, match="non è aperta"):
-        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=_Locale({}, rete=True))
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({}, rete=True))
     assert len(run.calls) == 1 and not ag._BERSAGLIO
 
 
 def test_provider_risposta_senza_quote_tiene_il_bersaglio(win):
     prov = BY_ID["antigravity"]
     senza = _testo("antigravity/quota-summary-senza-quote.AntigravityQuotaSummaryTests_swift.json")
-    run, loc = _Run(CIM.encode()), _Locale({"csrf-finto-ext": (200, senza)})
+    run, loc = _Popen(CIM.encode()), _Locale({"csrf-finto-ext": (200, senza)})
     for _ in range(2):
         with pytest.raises(ApiError, match="non riporta quote misurate"):
-            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=loc)
+            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
     assert len(run.calls) == 1                                    # niente PowerShell a ogni controllo
+
+
+def test_provider_errore_dal_server_giusto_tiene_il_bersaglio(win):
+    prov = BY_ID["antigravity"]
+    errore = json.dumps({"code": 5, "response": {"groups": []}})
+    run, loc = _Popen(CIM.encode()), _Locale({"csrf-finto-ext": (200, errore)})
+    for _ in range(2):
+        with pytest.raises(ApiError) as e:
+            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
+        assert str(e.value) == ag.ERRORE
+    assert len(run.calls) == 1 and ag._BERSAGLIO["token"] == "csrf-finto-ext"
+
+
+def test_scoperta_salta_il_200_illeggibile(win):
+    """Un 200 che non è la risposta delle quote (altro programma sulla porta, JSON rotto) non ferma la ricerca e
+    non resta in memoria: vale il bersaglio successivo."""
+    prov = BY_ID["antigravity"]
+    for illeggibile in ("<html>altro server</html>", "{}", "[]", '{"response": {"x": 1}}'):
+        ag._BERSAGLIO.clear()
+        run = _Popen(CIM.encode())
+        loc = _Locale({"csrf-finto-ext": (200, illeggibile), "csrf-finto-app": (200, OK)})
+        ws = prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
+        assert len(ws) == 4 and ag._BERSAGLIO["token"] == "csrf-finto-app", illeggibile
+        assert [h["X-Codeium-Csrf-Token"] for _, h, _ in loc.calls] == ["csrf-finto-ext", "csrf-finto-app"]
+
+
+def test_scoperta_tutti_illeggibili(win):
+    prov = BY_ID["antigravity"]
+    run = _Popen(CIM.encode())
+    loc = _Locale({"csrf-finto-ext": (200, "<html>"), "csrf-finto-app": (200, "non json")})
+    with pytest.raises(ApiError) as e:
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
+    assert str(e.value) == ag.CAMBIATA and not ag._BERSAGLIO and len(loc.calls) == 2
+    # un 200 illeggibile e un 403: vale «cambiata»
+    loc = _Locale({"csrf-finto-ext": (200, "<html>")})
+    with pytest.raises(ApiError, match="cambiata"):
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
+    assert not ag._BERSAGLIO
+
+
+def test_bersaglio_che_risponde_illeggibile_si_dimentica(win):
+    """Il bersaglio in memoria risponde 200 ma con un'altra forma (porta riusata da un altro programma): si dimentica
+    e si rifà la scoperta, che non lo rimette in memoria finché la risposta non torna leggibile."""
+    prov = BY_ID["antigravity"]
+    run = _Popen(CIM.encode())
+    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({"csrf-finto-ext": (200, OK)}))
+    assert ag._BERSAGLIO["token"] == "csrf-finto-ext"
+    html = _Locale({"csrf-finto-ext": (200, "<html>altro</html>"), "csrf-finto-app": (403, "no")})
+    for giro in range(2):
+        with pytest.raises(ApiError, match="cambiata"):
+            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=html)
+        assert not ag._BERSAGLIO and len(run.calls) == 2 + giro   # ogni volta una nuova scoperta
+    # la scoperta trova l'altro token che risponde bene
+    loc = _Locale({"csrf-finto-ext": (200, "<html>"), "csrf-finto-app": (200, OK)})
+    assert len(prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)) == 4
+    assert ag._BERSAGLIO["token"] == "csrf-finto-app"
+
+
+def test_bersaglio_con_processo_chiuso_non_riceve_il_token(win):
+    prov = BY_ID["antigravity"]
+    run = _Popen(CIM.encode())
+    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({"csrf-finto-ext": (200, OK)}))
+    visti = []
+    # processo vivo: si riusa il bersaglio, niente PowerShell
+    loc = _Locale({"csrf-finto-ext": (200, OK)})
+    prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc,
+               vivo=lambda pid: visti.append(pid) or True)
+    assert visti == [4120] and len(run.calls) == 1 and len(loc.calls) == 1
+    # processo chiuso: il bersaglio si dimentica prima di qualsiasi richiesta; la scoperta non trova l'app
+    chiusa, loc = _Popen(b""), _Locale({"csrf-finto-ext": (200, OK)})
+    with pytest.raises(ApiError, match="non è aperta"):
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=chiusa, http_locale=loc, vivo=lambda pid: False)
+    assert loc.calls == [] and not ag._BERSAGLIO and len(chiusa.calls) == 1
+
+
+def test_provider_processi_illeggibili_messaggio_distinto(win):
+    prov = BY_ID["antigravity"]
+    for run in (_Popen(errore=FileNotFoundError("ps")), _Popen(b"x", returncode=1),
+                _Popen(b"x" * (ag.MAX_USCITA + 1))):
+        loc = _Locale({})
+        with pytest.raises(ApiError) as e:
+            prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=loc)
+        assert str(e.value) == ag.NON_LEGGO == "Non riesco a leggere i processi di Windows per trovare Antigravity."
+        assert loc.calls == []
+    with pytest.raises(ApiError, match="non è aperta"):                 # uscita vuota: l'app non c'è davvero
+        prov.fetch(ag.AUTO, object(), {}, now=ADESSO, popen=_Popen(b""), http_locale=_Locale({}))
 
 
 def test_provider_solo_windows(monkeypatch):
     monkeypatch.setattr(sys, "platform", "linux")
-    run = _Run(CIM.encode())
+    run = _Popen(CIM.encode())
     with pytest.raises(ApiError, match="solo su Windows"):
-        BY_ID["antigravity"].fetch(ag.AUTO, object(), {}, now=ADESSO, run=run, http_locale=_Locale({}))
+        BY_ID["antigravity"].fetch(ag.AUTO, object(), {}, now=ADESSO, popen=run, http_locale=_Locale({}))
     assert run.calls == []
 
 

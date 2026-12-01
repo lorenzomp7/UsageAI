@@ -2,6 +2,7 @@ package io.github.lorenzomp7.usageai
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Duration
@@ -112,5 +113,212 @@ class OrologioTest {
     fun virgoletteNelNomeRestanoJsonValido() {
         val w = UsageWindow("claude", "claude:@3:five_hour", "A\"B · Sessione 5 ore", 50.0, null, null)
         assertEquals("{\"v\":1,\"t\":1796115600000,\"righe\":[{\"n\":\"Claude A\\\"B · 5 h\",\"p\":50}]}", orologioJson(listOf(w), now))
+    }
+
+    // ---------- invio e cancellazione senza corse con l'interruttore ----------
+
+    /** Le preferenze del telefono: setAcceso fa come OrologioPrefs.setOn (epoca nuova solo se cambia). */
+    private class Stato(var on: Boolean = false) : StatoOrologio {
+        var ep: Long = 0
+        var sent: Boolean = false
+        fun setAcceso(v: Boolean) {
+            ep = orologioNuovaEpoca(ep, on, v)
+            on = v
+        }
+        override fun acceso(): Boolean = on
+        override fun epoca(): Long = ep
+        override fun mandato(): Boolean = sent
+        override fun setMandato(mandato: Boolean) { sent = mandato }
+    }
+
+    /**
+     * La Data Layer finta: le operazioni restano in sospeso finché il test non le completa, nell'ordine che vuole
+     * (anche una cancellazione applicata prima di una scrittura partita prima). «dato» è quello che vede l'orologio.
+     */
+    private class Canale : CanaleOrologio {
+        var dato: String? = null
+        val sospese = ArrayList<Pair<String?, (Boolean) -> Unit>>()   // json da scrivere (null = cancella), fatto
+        var chiamate = 0
+        override fun scrivi(json: String, t: Long, fatto: (Boolean) -> Unit) { chiamate++; sospese.add(json to fatto) }
+        override fun cancella(fatto: (Boolean) -> Unit) { chiamate++; sospese.add(null to fatto) }
+        fun completa(i: Int = 0, ok: Boolean = true) {
+            val (json, fatto) = sospese.removeAt(i)
+            if (ok) dato = json
+            fatto(ok)
+        }
+        fun completaTutte() { while (sospese.isNotEmpty()) completa() }
+    }
+
+    @Test
+    fun azioneEEpoca() {
+        assertEquals(AzioneOrologio.INVIA, azioneOrologio(acceso = true, mandato = false))
+        assertEquals(AzioneOrologio.INVIA, azioneOrologio(acceso = true, mandato = true))
+        assertEquals(AzioneOrologio.CANCELLA, azioneOrologio(acceso = false, mandato = true))
+        assertEquals(AzioneOrologio.NIENTE, azioneOrologio(acceso = false, mandato = false))
+        assertEquals(4L, orologioNuovaEpoca(4L, primaAcceso = true, oraAcceso = true))
+        assertEquals(4L, orologioNuovaEpoca(4L, primaAcceso = false, oraAcceso = false))
+        assertEquals(5L, orologioNuovaEpoca(4L, primaAcceso = false, oraAcceso = true))
+        assertEquals(5L, orologioNuovaEpoca(4L, primaAcceso = true, oraAcceso = false))
+        assertTrue(orologioPuoScrivere(true, 3L, 3L))
+        assertFalse(orologioPuoScrivere(false, 3L, 3L))
+        assertFalse(orologioPuoScrivere(true, 3L, 5L))
+        assertTrue(orologioAzzeraMandato(false, 3L, 3L))
+        assertFalse(orologioAzzeraMandato(true, 3L, 4L))
+        assertFalse(orologioAzzeraMandato(false, 3L, 5L))
+        assertTrue(orologioCancellaDopoScrittura(false))
+        assertFalse(orologioCancellaDopoScrittura(true))
+    }
+
+    @Test
+    fun maiAccesoNessunaChiamata() {
+        val stato = Stato()
+        val canale = Canale()
+        InvioOrologio(stato, canale).dopo(all, now)   // un controllo
+        stato.setAcceso(false)                         // «Salva» con l'interruttore spento
+        InvioOrologio(stato, canale).dopo(all, now)
+        assertEquals(0, canale.chiamate)
+        assertFalse(stato.sent)
+    }
+
+    @Test
+    fun accesoScriveESpentoCancella() {
+        val stato = Stato()
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        stato.setAcceso(true)
+        invio.dopo(all, now)
+        assertTrue(stato.sent)                         // vero già prima che la scrittura finisca
+        canale.completaTutte()
+        assertEquals(orologioJson(all, now), canale.dato)
+        stato.setAcceso(false)
+        invio.dopo(all, now)
+        canale.completaTutte()
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
+        invio.dopo(all, now)                           // controlli successivi: nessuna chiamata
+        assertEquals(2, canale.chiamate)
+    }
+
+    @Test
+    fun spentoTraDecisioneEScritturaNonScrive() {
+        val stato = Stato(on = true)
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        val epocaDecisione: Long = stato.epoca()       // il controllo ha letto «acceso»…
+        stato.setAcceso(false)                         // …poi «Salva» con l'interruttore spento
+        InvioOrologio(stato, canale).dopo(all, now)    // mai mandato: nessuna cancellazione
+        invio.invia(all, now, epocaDecisione)          // il controllo arriva a putDataItem
+        assertEquals(0, canale.chiamate)
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
+    }
+
+    @Test
+    fun spentoESubitoRiaccesoNonScriveIlVecchio() {
+        val stato = Stato(on = true)
+        val canale = Canale()
+        val epocaDecisione: Long = stato.epoca()
+        stato.setAcceso(false)
+        stato.setAcceso(true)                          // «Salva» acceso: manda lui i dati nuovi
+        InvioOrologio(stato, canale).invia(all, now, epocaDecisione)
+        assertEquals(0, canale.chiamate)
+    }
+
+    @Test
+    fun scritturaFinitaDopoLoSpegnimentoVieneCancellata() {
+        val stato = Stato()
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        stato.setAcceso(true)
+        invio.dopo(all, now)                           // scrittura in volo
+        stato.setAcceso(false)
+        invio.dopo(all, now)                           // «Salva» spento: mandato è già vero → cancella
+        assertEquals(2, canale.sospese.size)
+        canale.completa(1)                             // caso peggiore: la cancellazione arriva prima…
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
+        canale.completa(0)                             // …poi la scrittura: il dato arriva all'orologio
+        assertEquals(orologioJson(all, now), canale.dato)
+        assertTrue(stato.sent)                         // e parte subito un'altra cancellazione
+        assertEquals(1, canale.sospese.size)
+        canale.completaTutte()
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
+    }
+
+    @Test
+    fun cancellazioneDopoScritturaTardivaFallitaSiRiprova() {
+        val stato = Stato()
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        stato.setAcceso(true)
+        invio.dopo(all, now)
+        stato.setAcceso(false)
+        invio.dopo(all, now)
+        canale.completa(1)                             // cancellazione prima della scrittura
+        canale.completa(0)                             // scrittura tardiva: dato sull'orologio
+        canale.completa(ok = false)                    // e la cancellazione che segue fallisce
+        assertEquals(orologioJson(all, now), canale.dato)
+        assertTrue(stato.sent)
+        invio.dopo(all, now.plusSeconds(900))          // il controllo dopo riprova
+        canale.completaTutte()
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
+    }
+
+    @Test
+    fun scritturaFallitaDopoLoSpegnimentoCancellaLoStesso() {
+        val stato = Stato()
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        stato.setAcceso(true)
+        invio.dopo(all, now)
+        canale.completaTutte()                         // un dato vecchio è sull'orologio
+        invio.dopo(all, now.plusSeconds(900))          // il controllo dopo: scrittura in volo
+        stato.setAcceso(false)
+        canale.completa(0, ok = false)                 // fallisce dopo lo spegnimento
+        canale.completaTutte()                         // la cancellazione partita lo stesso
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
+    }
+
+    @Test
+    fun cancellazioneFinitaDopoLaRiaccensioneNonAzzeraMandato() {
+        val stato = Stato()
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        stato.setAcceso(true)
+        invio.dopo(all, now)
+        canale.completaTutte()
+        stato.setAcceso(false)
+        invio.dopo(all, now)                           // cancellazione in volo
+        stato.setAcceso(true)
+        invio.dopo(all, now)                           // riacceso: scrittura in volo
+        canale.completa(1)                             // caso peggiore: la scrittura prima…
+        canale.completa(0)                             // …la cancellazione dopo: l'orologio resta vuoto
+        assertNull(canale.dato)
+        assertTrue(stato.sent)                         // ma «mandato» resta vero
+        invio.dopo(all, now.plusSeconds(900))          // e il controllo dopo rimanda i dati
+        canale.completaTutte()
+        assertEquals(orologioJson(all, now.plusSeconds(900)), canale.dato)
+    }
+
+    @Test
+    fun cancellazioneFallitaSiRiprovaAlControlloDopo() {
+        val stato = Stato()
+        val canale = Canale()
+        val invio = InvioOrologio(stato, canale)
+        stato.setAcceso(true)
+        invio.dopo(all, now)
+        canale.completaTutte()
+        stato.setAcceso(false)
+        invio.dopo(all, now)
+        canale.completa(ok = false)                    // per esempio Play Services non risponde
+        assertTrue(stato.sent)
+        assertEquals(orologioJson(all, now), canale.dato)
+        invio.dopo(all, now.plusSeconds(900))          // il controllo dopo, sempre spento: riprova
+        canale.completaTutte()
+        assertNull(canale.dato)
+        assertFalse(stato.sent)
     }
 }

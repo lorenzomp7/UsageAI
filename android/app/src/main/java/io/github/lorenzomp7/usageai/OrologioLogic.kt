@@ -68,3 +68,95 @@ fun orologioJson(windows: List<UsageWindow>, now: Instant): String = buildJsonOb
         }
     }
 }.toString()
+
+// ---------- invio e cancellazione senza corse con l'interruttore (revisione della mod. 30) ----------
+
+/** Che cosa fare dopo un controllo o dopo «Salva». */
+enum class AzioneOrologio { INVIA, CANCELLA, NIENTE }
+
+/**
+ * Acceso → invia. Spento con un dato forse ancora sull'orologio («mandato») → cancella (anche dopo un controllo:
+ * così una cancellazione fallita si riprova). Spento senza nulla di mandato → niente: chi non accende mai l'invio
+ * non chiama mai Play Services.
+ */
+fun azioneOrologio(acceso: Boolean, mandato: Boolean): AzioneOrologio = when {
+    acceso -> AzioneOrologio.INVIA
+    mandato -> AzioneOrologio.CANCELLA
+    else -> AzioneOrologio.NIENTE
+}
+
+/**
+ * L'«epoca» dell'interruttore: cresce di uno a ogni cambio (acceso ↔ spento) e resta uguale quando «Salva» lo
+ * lascia com'è. Un invio o una cancellazione la leggono all'inizio e la riconfrontano quando servono.
+ */
+fun orologioNuovaEpoca(epoca: Long, primaAcceso: Boolean, oraAcceso: Boolean): Long =
+    if (primaAcceso == oraAcceso) epoca else epoca + 1
+
+/** Subito prima di putDataItem: si scrive solo se l'invio è ancora acceso e l'interruttore non è stato toccato. */
+fun orologioPuoScrivere(acceso: Boolean, epocaInizio: Long, epocaOra: Long): Boolean = acceso && epocaInizio == epocaOra
+
+/** Finita una scrittura (riuscita o no): se intanto l'invio è stato spento, il dato appena scritto va cancellato. */
+fun orologioCancellaDopoScrittura(accesoOra: Boolean): Boolean = !accesoOra
+
+/**
+ * Finita una cancellazione riuscita: «mandato» torna falso solo se l'invio è ancora spento e l'interruttore non è
+ * stato toccato. Se è stato riacceso (o spento e riacceso) un invio nuovo può essere già partito: «mandato» resta vero
+ * e al massimo costa una cancellazione in più.
+ */
+fun orologioAzzeraMandato(accesoOra: Boolean, epocaInizio: Long, epocaOra: Long): Boolean =
+    !accesoOra && epocaInizio == epocaOra
+
+/** Lo stato dell'interruttore sul telefono (OrologioPrefs, file «usageai»). */
+interface StatoOrologio {
+    fun acceso(): Boolean
+    fun epoca(): Long
+    fun mandato(): Boolean
+    fun setMandato(mandato: Boolean)
+}
+
+/** La Data Layer: operazioni asincrone, ognuna chiama fatto(true/false) quando finisce. */
+interface CanaleOrologio {
+    fun scrivi(json: String, t: Long, fatto: (Boolean) -> Unit)
+    fun cancella(fatto: (Boolean) -> Unit)
+}
+
+/**
+ * Invio all'orologio senza corse con l'interruttore (Orologio.kt la usa con le preferenze e la Data Layer veri):
+ * - l'interruttore si ricontrolla subito prima della scrittura (acceso e stessa epoca della decisione);
+ * - «mandato» diventa vero prima della scrittura, così uno spegnimento contemporaneo cancella;
+ * - una scrittura che finisce dopo lo spegnimento rimette «mandato» e cancella: sull'orologio non restano dati
+ *   (e se quella cancellazione fallisce si riprova al controllo dopo);
+ * - una cancellazione azzera «mandato» solo se nel frattempo l'invio non è stato riacceso.
+ */
+class InvioOrologio(private val stato: StatoOrologio, private val canale: CanaleOrologio) {
+
+    /** Dopo un controllo o dopo «Salva». */
+    fun dopo(windows: List<UsageWindow>, now: Instant) {
+        val epoca: Long = stato.epoca()
+        when (azioneOrologio(stato.acceso(), stato.mandato())) {
+            AzioneOrologio.INVIA -> invia(windows, now, epoca)
+            AzioneOrologio.CANCELLA -> cancella()
+            AzioneOrologio.NIENTE -> Unit
+        }
+    }
+
+    /** [epocaInizio]: l'epoca letta quando si è deciso di inviare. */
+    fun invia(windows: List<UsageWindow>, now: Instant, epocaInizio: Long) {
+        val json: String = orologioJson(windows, now)
+        if (!orologioPuoScrivere(stato.acceso(), epocaInizio, stato.epoca())) return
+        stato.setMandato(true)
+        canale.scrivi(json, now.toEpochMilli()) {
+            if (orologioCancellaDopoScrittura(stato.acceso())) {
+                stato.setMandato(true)   // una cancellazione finita prima può averlo azzerato: il dato ora c'è
+                cancella()
+            }
+        }
+    }
+
+    fun cancella() {
+        val epocaInizio: Long = stato.epoca()
+        canale.cancella { ok ->
+            if (ok && orologioAzzeraMandato(stato.acceso(), epocaInizio, stato.epoca())) stato.setMandato(false)
+        }
+    }
+}

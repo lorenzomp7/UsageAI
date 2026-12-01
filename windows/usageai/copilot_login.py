@@ -118,6 +118,9 @@ def github_device_code(text: str) -> GithubDeviceCode:
         raise LoginError("Indirizzo di accesso di GitHub non sicuro.")
     interval = _num(o.get("interval"))
     expires = _num(o.get("expires_in"))
+    from .providers.base import MAX_EPOCH   # qui e non in cima: providers/copilot.py importa questo modulo
+    if expires is not None and expires > MAX_EPOCH:   # durata enorme (D10): come assente
+        expires = None
     return GithubDeviceCode(device, user, uri, min(30, max(1, 5 if interval is None else interval)),
                             max(60, 900 if expires is None else expires))
 

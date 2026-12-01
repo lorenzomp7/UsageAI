@@ -1,6 +1,7 @@
 """App nella barra delle notifiche di Windows: controlla tutti i servizi configurati."""
 from __future__ import annotations
 
+import gc
 import logging
 import threading
 import webbrowser
@@ -433,6 +434,7 @@ class UsageApp:
             open_settings(self.settings, self.providers, configured, auto,
                           storage.autostart_enabled(), on_save)
         finally:
+            gc.collect()   # Variable e cicli di Tk si cancellano in questo thread, non in quello del riquadro
             self._settings_open.release()
 
     def quit(self, *_):
@@ -494,6 +496,7 @@ class UsageApp:
         except Exception:
             log.exception("finestra Storico non aperta")
         finally:
+            gc.collect()   # Variable e cicli di Tk si cancellano in questo thread, non in quello del riquadro
             self._storico_open.release()
 
     def open_costi(self, *_):
@@ -510,6 +513,7 @@ class UsageApp:
         except Exception:
             log.exception("finestra Costo stimato non aperta")
         finally:
+            gc.collect()   # Variable e cicli di Tk si cancellano in questo thread, non in quello del riquadro
             self._costi_open.release()
 
     # ---------- prezzi del costo stimato (mod. 59) ----------

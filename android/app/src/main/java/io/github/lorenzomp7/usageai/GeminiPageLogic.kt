@@ -103,17 +103,17 @@ fun parseGeminiReset(text: String, now: Instant, zone: ZoneId): Instant? {
     val low = text.lowercase()
     Regex("""\b(in|tra|fra)\s+\d""").find(low)?.let { start ->
         val part = Regex("""(\d+)\s*(days?|giorn[oi]|hours?|hrs?|h|or[ae]|minutes?|mins?|minut[oi]|m)\b""")
-        var total = Duration.ZERO
+        var total = 0.0   // secondi: un numero enorme (D10) dà un reset ignoto, mai un'eccezione
         for (p in part.findAll(low.substring(start.range.first))) {
-            val n = p.groupValues[1].toLongOrNull() ?: continue
+            val n = p.groupValues[1].toDoubleOrNull() ?: continue
             val unit = p.groupValues[2]
-            total += when {
-                unit.startsWith("d") || unit.startsWith("giorn") -> Duration.ofDays(n)
-                unit.startsWith("h") || unit.startsWith("or") -> Duration.ofHours(n)
-                else -> Duration.ofMinutes(n)
+            total += n * when {
+                unit.startsWith("d") || unit.startsWith("giorn") -> 86_400
+                unit.startsWith("h") || unit.startsWith("or") -> 3_600
+                else -> 60
             }
         }
-        if (!total.isZero) return now.plus(total)
+        if (total > 0.0) return safePlusSeconds(now, total)
     }
     val words = Regex("""[\p{L}']+""").findAll(low).map { it.value }.toSet()
     val months = setOf("jan", "january", "feb", "february", "mar", "march", "apr", "april", "may", "jun", "june",

@@ -5,7 +5,7 @@ import json
 import math
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 
 class AuthError(Exception):
@@ -141,13 +141,41 @@ def number(value) -> float | None:
     return n if n is not None and math.isfinite(n) else None
 
 
+MAX_EPOCH = 32_503_680_000   # 1/1/3000: oltre non è un'ora vera (come opencode.py e windsurf.py)
 def from_epoch(value) -> datetime | None:
     n = number(value)
     if n is None or n <= 0:
         return None
     if n > 1e12:          # millisecondi
         n /= 1000
-    return datetime.fromtimestamp(n, tz=timezone.utc)
+    if n > MAX_EPOCH:
+        return None
+    try:
+        return datetime.fromtimestamp(n, tz=timezone.utc)
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
+def safe_seconds(value) -> float | None:
+    """Durata in secondi letta da un servizio (D10): None se manca, non è finita, non è positiva o supera MAX_EPOCH
+    (più di mille anni non è una durata vera). Mai un'eccezione. Come safeDurationSeconds in EpocaLogic.kt."""
+    n = number(value)
+    return n if n is not None and 0 < n <= MAX_EPOCH else None
+
+
+def safe_duration(value) -> timedelta | None:
+    """timedelta da secondi letti da un servizio; None come in safe_seconds()."""
+    s = safe_seconds(value)
+    return timedelta(seconds=s) if s is not None else None
+
+
+def after_seconds(now: datetime, value) -> datetime | None:
+    """now + secondi letti da un servizio; None se i secondi mancano, non sono finiti o positivi, o portano oltre
+    l'anno 3000 (come opencode._reset_in e safePlusSeconds in EpocaLogic.kt). Mai un'eccezione."""
+    s = safe_seconds(value)
+    if s is None or now.timestamp() + s > MAX_EPOCH:
+        return None
+    return now + timedelta(seconds=s)
 
 
 def cookie_header(credential: str, default_name: str) -> str:

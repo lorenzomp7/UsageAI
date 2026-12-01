@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..core import Window, parse_datetime, window_label
-from .base import ApiError, AuthError, Provider, number, parse_json, request
+from .base import ApiError, AuthError, Provider, after_seconds, number, parse_json, request, safe_duration
 
 URL = "https://api.kimi.com/coding/v1/usages"
 AUTO = "auto:kimi-cli"
@@ -49,10 +49,10 @@ def _length(item: dict, detail: dict, window: dict) -> timedelta | None:
     unit = str(_first((window, item, detail), "timeUnit", "time_unit") or "").upper()
     if duration is None or duration <= 0:
         return None
-    for name, secs in UNIT_SECONDS:
+    for name, secs in UNIT_SECONDS:   # durata enorme (D10): ignota, mai un'eccezione
         if name in unit:
-            return timedelta(seconds=duration * secs)
-    return timedelta(seconds=duration)
+            return safe_duration(duration * secs)
+    return safe_duration(duration)
 
 
 def _reset(raws: tuple, now: datetime) -> datetime | None:
@@ -65,10 +65,8 @@ def _reset(raws: tuple, now: datetime) -> datetime | None:
         dt = parse_datetime(v)
         if dt:
             return dt
-    secs = _int(_first(raws, "reset_in", "resetIn", "ttl"))
-    if secs and secs > 0:
-        return now + timedelta(seconds=secs)
-    return None
+    # Secondi da adesso; oltre l'anno 3000, negativi o non numerici il reset è ignoto (D10).
+    return after_seconds(now, _int(_first(raws, "reset_in", "resetIn", "ttl")))
 
 
 def _used_limit(detail: dict) -> tuple[int | None, int | None]:

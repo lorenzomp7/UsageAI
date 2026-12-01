@@ -11,12 +11,32 @@ from usageai.core import Settings
 
 # ---------- mod. 48: riquadro ----------
 
-def _riquadro_acceso(app, attesa=1.0):
-    """Avvia il riquadro vero e aspetta che sia aperto; salta il test senza display."""
+def _aspetta(condizione, max_s=10.0) -> bool:
+    """Sondaggio ogni 50 ms fino a max_s secondi, al posto di un'attesa fissa (in CI lenta 1-2 s non bastano)."""
+    fine = time.monotonic() + max_s
+    while not condizione():
+        if time.monotonic() >= fine:
+            return False
+        time.sleep(0.05)
+    return True
+
+
+def _riquadro_acceso(app, max_s=10.0):
+    """Avvia il riquadro vero e aspetta che la finestra sia costruita; salta il test senza display.
+
+    In app.aperture finisce il thread di ogni riquadro che ha letto le finestre (lo fa appena costruito)."""
+    leggi = app.all_windows
+    app.aperture = []
+
+    def spia():
+        app.aperture.append(threading.current_thread())
+        return leggi()
+    app.all_windows = spia
     riquadro.avvia(app)
-    time.sleep(attesa)
-    if not app.settings.hud_enabled or not riquadro.attivo():   # nessun display: il riquadro si spegne da solo
+    _aspetta(lambda: app.aperture or not app.settings.hud_enabled, max_s)
+    if not app.settings.hud_enabled:   # nessun display: il riquadro si spegne da solo
         pytest.skip("nessun display")
+    assert app.aperture and riquadro.attivo(), "riquadro non aperto entro il limite"
 
 
 def _spegni_riquadro(app):
@@ -86,8 +106,9 @@ def test_riquadro_non_resta_radice_predefinita_e_le_impostazioni_salvano(monkeyp
         _spegni_riquadro(app)
 
 
-def test_riquadro_spento_e_riacceso_subito_resta_acceso():
+def test_riquadro_spento_e_riacceso_subito_resta_acceso(monkeypatch):
     pytest.importorskip("tkinter")
+    monkeypatch.setattr(riquadro, "ATTESA_S", 10)   # in CI lenta il vecchio può metterci più di 2 s a chiudersi
     import gc
     gc.collect()
     app = SimpleNamespace(settings=Settings(hud_enabled=True), all_windows=lambda: [])
@@ -98,7 +119,8 @@ def test_riquadro_spento_e_riacceso_subito_resta_acceso():
         riquadro.ferma()
         app.settings.hud_enabled = True
         riquadro.avvia(app)
-        time.sleep(1.0)
+        nuovo = riquadro._stato["thread"]
+        _aspetta(lambda: nuovo in app.aperture or not app.settings.hud_enabled)   # il nuovo è costruito
         assert app.settings.hud_enabled is True and riquadro.attivo()
         assert not primo.is_alive() and riquadro._stato["thread"] is not primo   # il vecchio chiuso, uno nuovo
     finally:
@@ -278,23 +300,26 @@ def test_server_chiude_le_connessioni_mute(monkeypatch):
     from usageai import server_locale
     assert server_locale._Gestore.timeout == 10
     monkeypatch.setattr(server_locale._Gestore, "timeout", 0.5)   # 10 s nell'app: qui mezzo secondo
-    s = socket.socket()
-    s.bind(("127.0.0.1", 0))
-    porta = s.getsockname()[1]
-    s.close()
-    app = SimpleNamespace(settings=Settings(server_enabled=True, server_port=porta), windows={}, errors={},
-                          providers=[], last_check=None, general_error=None, notify=lambda *a: None)
-    server_locale.applica(app)
+    for _ in range(3):   # la porta «libera» può essere presa da altri prima di applica: si riprova con un'altra
+        s = socket.socket()
+        s.bind(("127.0.0.1", 0))
+        porta = s.getsockname()[1]
+        s.close()
+        app = SimpleNamespace(settings=Settings(server_enabled=True, server_port=porta), windows={}, errors={},
+                              providers=[], last_check=None, general_error=None, notify=lambda *a: None)
+        server_locale.applica(app)
+        if server_locale.porta_attiva() is not None:
+            break
     try:
         assert server_locale.porta_attiva() == porta
         muta = socket.create_connection(("127.0.0.1", porta))
-        muta.settimeout(5)
+        muta.settimeout(10)
         inizio = time.monotonic()
         try:
             dati = muta.recv(100)           # il server chiude senza rispondere
-        except ConnectionResetError:
+        except (ConnectionResetError, ConnectionAbortedError):   # Windows: anche WinError 10053
             dati = b""
-        assert dati == b"" and time.monotonic() - inizio < 4
+        assert dati == b"" and time.monotonic() - inizio < 8
         muta.close()
     finally:
         server_locale.ferma()

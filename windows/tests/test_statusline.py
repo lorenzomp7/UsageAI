@@ -588,6 +588,7 @@ def test_source_after_errors(tmp_path, monkeypatch):
 
 def test_watch_reacts_to_new_records(tmp_path, monkeypatch):
     import threading
+    import time
     monkeypatch.setenv("APPDATA", str(tmp_path))
     from usageai import storage
     folder = storage.data_dir()
@@ -599,10 +600,9 @@ def test_watch_reacts_to_new_records(tmp_path, monkeypatch):
     t.start()
     stop.wait(0.1)
     sl.append_record(folder, sl.record_from_input(claude_input(), datetime.now(timezone.utc)))
-    for _ in range(200):
-        if calls:
-            break
+    fine = time.monotonic() + 10   # sondaggio ogni 10 ms fino a 10 s (prima 2 s: pochi per una CI lenta)
+    while not calls and time.monotonic() < fine:
         stop.wait(0.01)
     stop.set()
-    t.join(2)
+    t.join(10)
     assert calls and not t.is_alive()

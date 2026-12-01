@@ -100,19 +100,21 @@ object AvvisiPiu {
     fun check(context: Context, windows: List<UsageWindow>, state: Map<String, WindowState>, now: Instant): List<Alert> {
         val out = mutableListOf<Alert>()
         val quiet: QuietHours = Store(context).quietHours
+        // Finestre con un calo sospetto in corso (dropSince nello stato appena aggiornato dal controllo).
+        val suspicious: Set<String> = state.filterValues { it.dropSince != null }.keys
         // Lo storico (mod. 21) si legge al massimo una volta per controllo, e solo se serve.
         var points: List<Punto>? = null
         fun punti(): List<Punto> = points ?: Storico.punti(context).also { points = it }
         runCatching {   // mod. 43: riserva settimanale
             val notified: Set<String> = AvvisiPiuPrefs.reserveNotified(context)
-            val (alerts, next) = reserveAlerts(windows, AvvisiPiuPrefs.reserve(context), notified, now)
+            val (alerts, next) = reserveAlerts(windows, AvvisiPiuPrefs.reserve(context), notified, now, suspicious = suspicious)
             if (next != notified) AvvisiPiuPrefs.setReserveNotified(context, next)
             out += alerts
         }.onFailure { DiagLog.internal(context, "Avvisi della riserva: ${it.javaClass.simpleName}") }
         runCatching {   // mod. 58: molto spazio nella sessione (spento: solo pulizia delle chiavi)
             val notified: Set<String> = AvvisiPiuPrefs.roomyNotified(context)
             val on: Boolean = AvvisiPiuPrefs.roomyOn(context)
-            val (alerts, next) = roomyAlerts(if (on) windows else emptyList(), notified, now, quiet)
+            val (alerts, next) = roomyAlerts(if (on) windows else emptyList(), notified, now, quiet, suspicious = suspicious)
             if (next != notified) AvvisiPiuPrefs.setRoomyNotified(context, next)
             out += alerts
         }.onFailure { DiagLog.internal(context, "Avviso «molto spazio»: ${it.javaClass.simpleName}") }

@@ -160,7 +160,7 @@ class AvvisiPiuTest {
         val keys = reserve(70.0).second
         val (alerts, next) = reserve(85.0, keys)
         assertEquals(listOf("Claude · Settimana: sei nella riserva"), alerts.map { it.title })
-        assertTrue(next.any { it.contains(":riserva5:") })
+        assertTrue(next.any { it.contains(":riserva205:") })
     }
 
     @Test fun reserveKeysLeaveAfterResetAndOffCases() {
@@ -172,6 +172,48 @@ class AvvisiPiuTest {
         assertTrue(next.isEmpty())
         assertTrue(reserve(95.0, pct = 0).first.isEmpty())
         assertTrue(reserveAlerts(listOf(session(95.0, now.plus(h(5)))), 20, emptySet(), now, utc).first.isEmpty())
+    }
+
+    /** Kimi (reset_in) e Gemini (pagina): il reset «adesso + durata» si sposta a ogni controllo. Un avviso solo. */
+    @Test fun reserveMovingResetAlertsOnce() {
+        for (checks in listOf(4, 8)) {
+            var keys: Set<String> = emptySet()
+            var n = 0
+            var last: Instant = now
+            for (i in 0 until checks) {
+                val t: Instant = now.plus(min(15L * i))
+                last = t.plus(Duration.ofDays(3)).plus(h(20))
+                val (alerts, next) = reserveAlerts(listOf(week(85.0, last, key = "kimi:weekly", provider = "kimi")), 20, keys, t, utc)
+                n += alerts.size
+                keys = next
+            }
+            assertEquals("controlli $checks", 1, n)
+            assertEquals(2, keys.size)
+            assertTrue(keys.all { it.endsWith(":${last.epochSecond}") })
+        }
+        val keys = reserve(85.0).second   // oltre 30 minuti è un'altra finestra
+        val other = reserveAlerts(listOf(week(85.0, resetW.plus(min(31)))), 20, keys, now, utc).first
+        assertEquals(listOf("Claude · Settimana: sei nella riserva"), other.map { it.title })
+    }
+
+    @Test fun reserveKeyHasTheReserveSoChangingItRearms() {
+        var (alerts, keys) = reserve(72.0, pct = 30)
+        assertEquals(listOf("Claude · Settimana: sei nella riserva"), alerts.map { it.title })
+        assertEquals(setOf("claude:seven_day:riserva30:${resetW.epochSecond}", "claude:seven_day:riserva305:${resetW.epochSecond}"), keys)
+        reserve(86.0, keys, pct = 10, at = now.plus(h(1))).let { alerts = it.first; keys = it.second }
+        assertEquals(listOf("Claude · Settimana: 5% prima della riserva"), alerts.map { it.title })
+        reserve(91.0, keys, pct = 10, at = now.plus(h(2))).let { alerts = it.first; keys = it.second }
+        assertEquals(listOf("Claude · Settimana: sei nella riserva"), alerts.map { it.title })
+    }
+
+    @Test fun reserveRearmsAfterTrueDropButNotDuringSuspectDrop() {
+        val keys = reserve(85.0).second
+        val kept = reserveAlerts(listOf(week(0.0, resetW)), 20, keys, now, utc, suspicious = setOf("claude:seven_day")).second
+        assertEquals(keys, kept)
+        val (alerts, next) = reserve(40.0, keys)
+        assertTrue(alerts.isEmpty())
+        assertTrue(next.isEmpty())
+        assertEquals(listOf("Claude · Settimana: 5% prima della riserva"), reserve(76.0, next).first.map { it.title })
     }
 
     @Test fun reserveLineText() {
@@ -206,6 +248,27 @@ class AvvisiPiuTest {
         val keys = roomy(10.0).second
         assertTrue(roomyAlerts(emptyList(), keys, now.plus(h(3)), QuietHours(), utc).second.isEmpty())
         assertEquals(15.0, ROOMY_MAX_PCT, 0.0)
+    }
+
+    @Test fun roomyMovingResetAlertsOnce() {
+        var keys: Set<String> = emptySet()
+        var n = 0
+        for (i in 0 until 4) {
+            val t: Instant = now.plus(min(15L * i))
+            val w = UsageWindow("gemini", "gemini:s", "Sessione 5 ore", 5.0, t.plus(h(2)), Duration.ofHours(5))
+            val (alerts, next) = roomyAlerts(listOf(w), keys, t, QuietHours(), utc)
+            n += alerts.size
+            keys = next
+        }
+        assertEquals(1, n)
+        assertEquals(1, keys.size)
+    }
+
+    @Test fun roomySkippedDuringSuspectDrop() {
+        val (alerts, keys) = roomyAlerts(listOf(session(0.0, now.plus(h(2)))), emptySet(), now, QuietHours(), utc,
+            suspicious = setOf("claude:five_hour"))
+        assertTrue(alerts.isEmpty())
+        assertTrue(keys.isEmpty())
     }
 
     @Test fun infoChannel() {
@@ -259,6 +322,34 @@ class AvvisiPiuTest {
             "ChatGPT/Codex · Settimana: picco 20%, fine 20%, nessun giorno sopra la quota", a.text)
         assertNull(weeklySummary(emptyList(), windows, at, rome))
         assertEquals("info", alertChannelOf(a.key))
+    }
+
+    /** 60 → 0 → 60 → 61 con lo stesso reset: il giorno dopo il calo difettoso conta 1 punto, non 61. */
+    @Test fun weeklySummaryCountsRiseOverPeakNotAfterBadDrop() {
+        val at = romeAt(2026, 11, 30, 8, 30)
+        val reset: Long = at.plus(Duration.ofDays(3)).epochSecond
+        fun p(d: Int, hh: Int, u: Double) = Punto(romeAt(2026, 11, d, hh).epochSecond, "claude:seven_day", u, reset)
+        val pts = listOf(p(23, 9, 0.0), p(24, 9, 60.0), p(25, 9, 0.0), p(25, 10, 60.0), p(26, 9, 61.0))
+        assertEquals("Claude · Settimana: picco 61%, fine 61%, 1 giorno sopra la quota",
+            weeklySummary(pts, listOf(week(61.0, at.plus(Duration.ofDays(3)))), at, rome)!!.text)
+    }
+
+    /** Lun-ven (finestre già arricchite con workDays = 5): +17% al giorno sta sotto la quota del 20%. */
+    @Test fun weeklySummaryUsesWorkDaysOfTheWindow() {
+        val at = romeAt(2026, 11, 30, 8, 30)
+        val reset: Instant = at.plus(Duration.ofDays(4))
+        val startS: Long = reset.minus(Duration.ofDays(7)).epochSecond
+        val pts = mutableListOf<Punto>()
+        var u = 0.0
+        for (d in 23..27) {
+            pts += Punto(romeAt(2026, 11, d, 9).epochSecond, "claude:seven_day", u, startS)
+            u += 17.0
+            pts += Punto(romeAt(2026, 11, d, 17).epochSecond, "claude:seven_day", u, startS)
+        }
+        val w = week(10.0, reset)
+        assertEquals("Claude · Settimana: picco 85%, fine 85%, nessun giorno sopra la quota",
+            weeklySummary(pts, listOf(w.copy(workDays = 5)), at, rome)!!.text)
+        assertTrue(weeklySummary(pts, listOf(w), at, rome)!!.text.endsWith("5 giorni sopra la quota"))
     }
 
     // ---------- mod. 55: intervallo della previsione ----------
@@ -327,6 +418,34 @@ class AvvisiPiuTest {
         assertNull(forecastRange(ok.points, session(10.0, t2.plus(h(5)), key = key7), t2, utc))
         assertNull(forecastRange(ok.points, week(10.0, null), t2, utc))
         assertEquals(14, RANGE_MIN_DAYS)
+    }
+
+    private fun pt(t: Instant, u: Double, reset: Instant) = Punto(t.epochSecond, key7, u, reset.epochSecond)
+
+    /** 60 → 0 → 60 → 61 a 15 minuti l'uno dall'altro: l'unico aumento dopo il 60 è 1 punto. */
+    @Test fun hourlyProfilesRiseOverPeakAfterBadDrop() {
+        val reset: Instant = start.plus(Duration.ofDays(7))
+        val d: Instant = start.plus(Duration.ofDays(1))
+        val pts = listOf(60.0, 0.0, 60.0, 61.0).mapIndexed { i, u -> pt(d.plus(min(15L * i)), u, reset) } +
+            (1L..23L).map { pt(d.plus(h(it)), 61.0, reset) }
+        val prof = hourlyProfiles(pts, key7, start.plus(Duration.ofDays(3)), utc)
+        assertEquals(1, prof.size)
+        assertEquals(1.0, prof[0].sum(), 1e-9)
+    }
+
+    @Test fun hourlyProfilesSpreadLongGapAndNeed12Hours() {
+        val reset: Instant = start.plus(Duration.ofDays(7))
+        val d: Instant = start.plus(Duration.ofDays(1))
+        val at: Instant = start.plus(Duration.ofDays(3))
+        // una misura ogni ora dalle 0 alle 8, poi spento fino alle 20 (+12 punti), poi ogni ora fino a mezzanotte
+        val pts = (0L..8L).map { pt(d.plus(h(it)), 10.0, reset) } + (20L..24L).map { pt(d.plus(h(it)), 22.0, reset) }
+        val prof = hourlyProfiles(pts, key7, at, utc)
+        assertEquals(1, prof.size)
+        for (hh in 8 until 20) assertEquals(1.0, prof[0][hh], 1e-9)
+        assertEquals(12.0, prof[0].sum(), 1e-9)
+        val short = (8L..19L).map { pt(d.plus(h(it)), it.toDouble(), reset) }   // 11 ore coperte: non conta
+        assertTrue(hourlyProfiles(short, key7, at, utc).isEmpty())
+        assertEquals(1, hourlyProfiles(short + pt(d.plus(h(20)), 20.0, reset), key7, at, utc).size)   // 12 ore: conta
     }
 
     @Test fun forecastRangeTextArticles() {

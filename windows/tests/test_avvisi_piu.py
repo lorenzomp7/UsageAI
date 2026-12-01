@@ -300,7 +300,7 @@ def test_reserve_jump_gives_only_inside():
     _, keys = _reserve(70.0)
     alerts, keys = _reserve(85.0, keys)
     assert [a.title for a in alerts] == ["Claude · Settimana: sei nella riserva"]
-    assert any(":riserva5:" in k for k in keys)
+    assert any(":riserva205:" in k for k in keys)
 
 
 def test_reserve_keys_leave_after_reset_and_off_cases():
@@ -312,6 +312,47 @@ def test_reserve_keys_leave_after_reset_and_off_cases():
     assert _reserve(95.0, reserve=0)[0] == []                  # riserva 0: niente
     alerts, _ = piu.reserve_alerts([session(95.0, NOW + H5)], 20, set(), NOW, UTC)
     assert alerts == []                                         # sessioni brevi escluse
+
+
+def test_reserve_moving_reset_alerts_once():
+    """Kimi (reset_in) e Gemini (pagina): il reset è «adesso + durata» e si sposta a ogni controllo. Quattro
+    controlli a 15 minuti, e anche otto con 2 ore di spostamento in tutto: un avviso solo e le chiavi non crescono."""
+    for checks in (4, 8):
+        keys, n = set(), 0
+        for i in range(checks):
+            t = NOW + timedelta(minutes=15 * i)
+            reset = (t + timedelta(days=3, hours=20)).replace(second=0)
+            w = week(85.0, reset, key="kimi:weekly", provider="kimi")
+            alerts, keys = piu.reserve_alerts([w], 20, keys, t, UTC)
+            n += len(alerts)
+        assert n == 1 and len(keys) == 2, (checks, n, keys)
+        assert all(k.endswith(f":{int(reset.timestamp())}") for k in keys)   # chiavi spostate sull'ultimo reset
+    # un reset lontano più di 30 minuti è un'altra finestra: si avvisa di nuovo
+    _, keys = _reserve(85.0)
+    assert [a.title for a in _reserve(85.0, keys, resets_at=RESET_W + timedelta(minutes=31))[0]] == \
+        ["Claude · Settimana: sei nella riserva"]
+
+
+def test_reserve_key_has_the_reserve_so_changing_it_rearms():
+    alerts, keys = _reserve(72.0, reserve=30)
+    assert [a.title for a in alerts] == ["Claude · Settimana: sei nella riserva"]
+    assert keys == {f"claude:seven_day:riserva30:{int(RESET_W.timestamp())}",
+                    f"claude:seven_day:riserva305:{int(RESET_W.timestamp())}"}
+    alerts, keys = _reserve(86.0, keys, reserve=10, now=NOW + timedelta(hours=1))
+    assert [a.title for a in alerts] == ["Claude · Settimana: 5% prima della riserva"]
+    alerts, keys = _reserve(91.0, keys, reserve=10, now=NOW + timedelta(hours=2))
+    assert [a.title for a in alerts] == ["Claude · Settimana: sei nella riserva"]
+
+
+def test_reserve_rearms_after_true_drop_but_not_during_suspect_drop():
+    _, keys = _reserve(85.0)
+    # calo sospetto in corso (drop_since): le chiavi restano
+    _, kept = piu.reserve_alerts([week(0.0, RESET_W)], 20, set(keys), NOW, UTC, suspicious={"claude:seven_day"})
+    assert kept == keys
+    # calo accettato (niente più drop_since): sotto le due soglie le chiavi escono e gli avvisi si riarmano
+    alerts, keys = _reserve(40.0, keys)
+    assert alerts == [] and keys == set()
+    assert [a.title for a in _reserve(76.0, keys)[0]] == ["Claude · Settimana: 5% prima della riserva"]
 
 
 def test_reserve_line():
@@ -410,6 +451,36 @@ def test_roomy_no_alert_cases():
     assert piu.roomy_alerts([], keys, NOW + timedelta(hours=3), Settings(), UTC)[1] == set()   # reset passato
 
 
+def test_roomy_moving_reset_alerts_once():
+    keys, n = set(), 0
+    for i in range(4):
+        t = NOW + timedelta(minutes=15 * i)
+        w = Window("gemini", "gemini:s", "Sessione 5 ore", 5.0, (t + timedelta(hours=2)).replace(second=0), H5)
+        alerts, keys = piu.roomy_alerts([w], keys, t, Settings(), UTC)
+        n += len(alerts)
+    assert n == 1 and len(keys) == 1
+
+
+def test_roomy_skipped_during_suspect_drop():
+    w = session(0.0, NOW + timedelta(hours=2))
+    alerts, keys = piu.roomy_alerts([w], set(), NOW, Settings(), UTC, suspicious={"claude:five_hour"})
+    assert alerts == [] and keys == set()
+
+
+def test_roomy_in_app_skipped_with_drop_since(tmp_path, monkeypatch):
+    from usageai.core import WindowState
+    now = datetime.now(UTC)
+    w = session(0.0, now + timedelta(hours=1))
+    a = _app(tmp_path, monkeypatch, [])
+    a.settings = replace(a.settings, roomy_alerts_enabled=True)
+    a.windows = {"claude": [w]}
+    a.state = {w.key: WindowState(resets_at=w.resets_at.isoformat(), drop_since=now.isoformat())}
+    assert not [x for x in piu.avvisi(a, now) if "molto spazio" in x.title]
+    a.state = {w.key: WindowState(resets_at=w.resets_at.isoformat())}
+    assert [x.title for x in piu.avvisi(a, now) if "molto spazio" in x.title] == \
+        ["Claude · Sessione 5 ore: molto spazio"]
+
+
 def test_roomy_in_app_only_when_enabled(tmp_path, monkeypatch):
     now = datetime.now(UTC)
     p = _Flaky([session(5.0, now + timedelta(hours=1))])
@@ -489,6 +560,44 @@ def test_weekly_summary_in_app_once(tmp_path, monkeypatch):
     assert not [x for x in piu.avvisi(a, now) if x.key.startswith("riepilogo:")]
 
 
+def test_weekly_summary_counts_rise_over_peak_not_after_bad_drop():
+    """60 → 0 → 60 → 61 con lo stesso reset: il giorno dopo il calo difettoso conta 1 punto, non 61."""
+    rome = _rome()
+    now = _rome_at(rome, 2026, 11, 30, 8, 30)
+    reset = int((now + timedelta(days=3)).timestamp())
+
+    def p(d, h, u):
+        return Punto(int(datetime(2026, 11, d, h, tzinfo=rome).timestamp()), "claude:seven_day", u, reset)
+    pts = [p(23, 9, 0.0), p(24, 9, 60.0), p(25, 9, 0.0), p(25, 10, 60.0), p(26, 9, 61.0)]
+    a = piu.weekly_summary(pts, [week(61.0, now + timedelta(days=3))], now, rome)
+    assert a.text == "Claude · Settimana: picco 61%, fine 61%, 1 giorno sopra la quota"   # solo il 24 (+60)
+
+
+def test_weekly_summary_in_app_uses_work_days(tmp_path, monkeypatch):
+    """Lun-ven: +17% al giorno sta sotto la quota del 20% (come le finestre già arricchite su Android), mentre con 7
+    giorni (quota 14,29%) sarebbero 5 giorni sopra la quota."""
+    rome = _rome()
+    now = _rome_at(rome, 2026, 11, 30, 8, 30)
+    reset = now + timedelta(days=4)
+    w = week(10.0, reset)
+    start_s = int((reset - WEEK).timestamp())
+    pts, u = [], 0.0
+    for d in range(23, 28):
+        pts.append(Punto(int(datetime(2026, 11, d, 9, tzinfo=rome).timestamp()), w.key, u, start_s))
+        u += 17
+        pts.append(Punto(int(datetime(2026, 11, d, 17, tzinfo=rome).timestamp()), w.key, u, start_s))
+    a = _app(tmp_path, monkeypatch, [])
+    a.windows = {"claude": [w]}
+    a.settings = replace(a.settings, work_days=5)
+    monkeypatch.setattr(piu.storico, "punti", lambda folder: pts)
+    monkeypatch.setattr(piu, "weekly_summary_due", lambda now_, last, settings, tz=None: "2026-W49")
+    monkeypatch.setattr(piu, "weekly_summary",
+                        lambda points, windows, now_, tz=None, _f=piu.weekly_summary: _f(points, windows, now_, rome))
+    got = [x.text for x in piu.avvisi(a, now) if x.key.startswith("riepilogo:")]
+    assert got == ["Claude · Settimana: picco 85%, fine 85%, nessun giorno sopra la quota"]
+    assert piu.weekly_summary(pts, [w], now, rome).text.endswith("5 giorni sopra la quota")   # con 7 giorni
+
+
 def test_settings_window_keeps_weekly_summary(monkeypatch):
     saved, errors = _save_settings_window(monkeypatch, Settings(weekly_summary_enabled=False))
     assert errors == [] and [s.weekly_summary_enabled for s in saved] == [False]
@@ -558,6 +667,38 @@ def test_forecast_range_needs_14_days_and_long_window():
     assert piu.forecast_range(points, week(10.0, START + timedelta(days=21)), t, UTC) is not None
     assert piu.forecast_range(points, session(10.0, t + H5, key=KEY), t, UTC) is None   # sessione: niente
     assert piu.forecast_range(points, week(10.0, None), t, UTC) is None                  # senza reset: niente
+
+
+def _p(t, u, reset=None, key=KEY):
+    return Punto(int(t.timestamp()), key, u, int(reset.timestamp()) if reset else None)
+
+
+def test_hourly_profiles_rise_over_peak_after_bad_drop():
+    """60 → 0 → 60 → 61 a 15 minuti l'uno dall'altro: l'unico aumento dopo il 60 è 1 punto."""
+    reset = START + timedelta(days=7)
+    d = START + timedelta(days=1)
+    pts = [_p(d + timedelta(minutes=15 * i), u, reset) for i, u in enumerate([60.0, 0.0, 60.0, 61.0])]
+    pts += [_p(d + timedelta(hours=h), 61.0, reset) for h in range(1, 24)]   # il resto del giorno, fermo
+    prof = piu.hourly_profiles(pts, KEY, START + timedelta(days=3), UTC)
+    assert len(prof) == 1 and sum(prof[0]) == pytest.approx(1.0)
+
+
+def test_hourly_profiles_spread_long_gap_and_need_12_hours():
+    reset = START + timedelta(days=7)
+    d = START + timedelta(days=1)
+    # una misura ogni ora dalle 0 alle 8, poi il PC spento fino alle 20 (+12 punti), poi ogni ora fino a mezzanotte
+    pts = [_p(d + timedelta(hours=h), 10.0, reset) for h in range(0, 9)]
+    pts += [_p(d + timedelta(hours=h), 22.0, reset) for h in range(20, 25)]
+    prof = piu.hourly_profiles(pts, KEY, START + timedelta(days=3), UTC)
+    assert len(prof) == 1
+    assert prof[0][8:20] == pytest.approx([1.0] * 12)                     # 12 punti sulle 12 ore del buco
+    assert sum(prof[0]) == pytest.approx(12.0)
+    # solo 11 ore coperte (dalle 8 alle 19, nessun buco lungo): il giorno non conta
+    short = [_p(d + timedelta(hours=h), float(h), reset) for h in range(8, 20)]
+    assert piu.hourly_profiles(short, KEY, START + timedelta(days=3), UTC) == []
+    # 12 ore coperte: conta
+    short.append(_p(d + timedelta(hours=20), 20.0, reset))
+    assert len(piu.hourly_profiles(short, KEY, START + timedelta(days=3), UTC)) == 1
 
 
 def test_forecast_range_text():

@@ -35,9 +35,14 @@ fun reserveLine(w: UsageWindow, reservePct: Int): String? {
 
 /**
  * Avvisi della riserva e nuovo insieme delle chiavi già avvisate. Per ogni periodo lungo: «5% prima della riserva»
- * quando l'uso arriva a 100 − R − 5, «sei nella riserva» quando arriva a 100 − R; una volta per finestra (chiavi
- * «<finestra>:riserva5:<reset>» e «<finestra>:riserva:<reset>»). Chi salta tutte e due le soglie insieme riceve solo
- * «sei nella riserva». Le chiavi con il reset passato (o senza reset e senza più la finestra) escono dall'insieme.
+ * quando l'uso arriva a 100 − R − 5, «sei nella riserva» quando arriva a 100 − R; una volta per finestra e per riserva
+ * (chiavi «<finestra>:riserva<R>5:<reset>» e «<finestra>:riserva<R>:<reset>»: cambiare R a metà periodo riarma gli
+ * avvisi). Chi salta tutte e due le soglie insieme riceve solo «sei nella riserva». I servizi con il reset «adesso +
+ * durata» (Gemini dalla pagina, Kimi con reset_in) danno a ogni controllo un reset un po' diverso: una chiave salvata
+ * con un reset a non più di 30 minuti è la stessa finestra e si sposta sul reset nuovo. Se l'uso torna sotto
+ * 100 − R − 5 con lo stesso reset (un calo vero, già accettato: le finestre in [suspicious], con un calo sospetto in
+ * corso, restano come sono) le chiavi di quella finestra escono e gli avvisi si riarmano. Le chiavi con il reset
+ * passato (o senza reset e senza più la finestra) escono dall'insieme.
  */
 fun reserveAlerts(
     windows: List<UsageWindow>,
@@ -45,20 +50,32 @@ fun reserveAlerts(
     notified: Set<String>,
     now: Instant,
     zone: ZoneId = ZoneId.systemDefault(),
+    suspicious: Set<String> = emptySet(),
 ): Pair<List<Alert>, Set<String>> {
     val keys: Set<String> = windows.map { it.key }.toSet()
     val kept: MutableSet<String> = notified.filter { k ->
         val reset: Long = k.substringAfterLast(':').toLongOrNull() ?: return@filter false
         if (reset > 0L) reset > now.epochSecond else k.substringBefore(":riserva") in keys
     }.toMutableSet()
+    /** Chiave «<prefix><reset>»; una chiave salvata con lo stesso prefisso e un reset a ≤ 30 minuti si sposta qui. */
+    fun sameWindowKey(prefix: String, resetS: Long): String {
+        val key = "$prefix$resetS"
+        if (key in kept || resetS <= 0L) return key
+        val old: String? = kept.firstOrNull { k ->
+            val r: Long? = if (k.startsWith(prefix)) k.substring(prefix.length).takeIf { s -> s.all { it.isDigit() } }?.toLongOrNull() else null
+            r != null && r > 0L && abs(r - resetS) <= 1800L
+        }
+        if (old != null) { kept -= old; kept += key }
+        return key
+    }
     if (reservePct !in 1..99) return emptyList<Alert>() to kept
     val free: Int = 100 - reservePct
     val alerts = mutableListOf<Alert>()
     for (w in windows) {
         if (w.isInfo || !w.isLong) continue
         val resetS: Long = w.resetsAt?.epochSecond ?: 0L   // reset nella chiave: secondi, 0 se manca
-        val near = "${w.key}:riserva5:$resetS"
-        val inside = "${w.key}:riserva:$resetS"
+        val near: String = sameWindowKey("${w.key}:riserva${reservePct}5:", resetS)
+        val inside: String = sameWindowKey("${w.key}:riserva$reservePct:", resetS)
         val now100: Int = roundPct(w.utilization)
         val reset: String = formatReset(w.resetsAt, now, zone)
         if (w.utilization >= free) {
@@ -75,6 +92,9 @@ fun reserveAlerts(
                     "Sei ${pctAl(now100)}: la riserva del $reservePct% parte d${pctAl(free)}. $reset")
             }
             kept += near
+        } else if (w.key !in suspicious) {   // calo vero sotto le due soglie: gli avvisi si riarmano
+            kept -= inside
+            kept -= near
         }
     }
     return alerts to kept
@@ -88,8 +108,9 @@ const val ROOMY_MAX_PCT = 15.0
 /**
  * Avvisi «molto spazio» e nuovo insieme delle chiavi già avvisate. Solo sessioni brevi con durata e reset: passata
  * metà della durata e uso sotto [ROOMY_MAX_PCT], una volta per sessione (chiave «<finestra>:<reset>:spazio», che va
- * sul canale senza suono «info»). Mai nelle ore di silenzio, e senza coda: semplicemente non parte. Le chiavi con il
- * reset passato escono dall'insieme.
+ * sul canale senza suono «info» e segue il reset se si sposta di non più di 30 minuti, come in [reserveAlerts]). Mai
+ * nelle ore di silenzio, mai con un calo sospetto in corso ([suspicious]: lo 0% di una risposta difettosa non è spazio
+ * vero), e senza coda: semplicemente non parte. Le chiavi con il reset passato escono dall'insieme.
  */
 fun roomyAlerts(
     windows: List<UsageWindow>,
@@ -97,21 +118,34 @@ fun roomyAlerts(
     now: Instant,
     quiet: QuietHours,
     zone: ZoneId = ZoneId.systemDefault(),
+    suspicious: Set<String> = emptySet(),
 ): Pair<List<Alert>, Set<String>> {
     val kept: MutableSet<String> = notified.filter { k ->
         val reset: Long = k.removeSuffix(":spazio").substringAfterLast(':').toLongOrNull() ?: return@filter false
         k.endsWith(":spazio") && reset > now.epochSecond
     }.toMutableSet()
+    /** Chiave «<prefix><reset>:spazio»; una chiave salvata con lo stesso prefisso e un reset a ≤ 30 minuti si sposta qui. */
+    fun sameWindowKey(prefix: String, resetS: Long): String {
+        val key = "$prefix$resetS:spazio"
+        if (key in kept) return key
+        val old: String? = kept.firstOrNull { k ->
+            val mid: String? = if (k.startsWith(prefix) && k.endsWith(":spazio")) k.substring(prefix.length, k.length - ":spazio".length) else null
+            val r: Long? = mid?.takeIf { s -> s.isNotEmpty() && s.all { it.isDigit() } }?.toLongOrNull()
+            r != null && r > 0L && abs(r - resetS) <= 1800L
+        }
+        if (old != null) { kept -= old; kept += key }
+        return key
+    }
     if (isQuiet(now, quiet, zone)) return emptyList<Alert>() to kept
     val alerts = mutableListOf<Alert>()
     for (w in windows) {
-        if (w.isInfo || w.isLong) continue
+        if (w.isInfo || w.isLong || w.key in suspicious) continue
         val reset: Instant = w.resetsAt ?: continue
         val len: Duration = w.length ?: continue
         if (len.isZero || len.isNegative || !reset.isAfter(now)) continue
         val half: Instant = reset.minus(len).plus(len.dividedBy(2))
         if (now.isBefore(half) || w.utilization >= ROOMY_MAX_PCT) continue
-        val key = "${w.key}:${reset.epochSecond}:spazio"
+        val key: String = sameWindowKey("${w.key}:", reset.epochSecond)
         if (key in kept) continue
         alerts += Alert(key, "${w.fullLabel}: molto spazio",
             "Solo ${pctArticolo(roundPct(w.utilization))} usato e mancano ${inText(reset, now).removePrefix("tra ")} al reset.")
@@ -160,14 +194,19 @@ fun weeklySummary(points: List<Punto>, windows: List<UsageWindow>, now: Instant,
         if (week.isEmpty()) continue
         val peak: Int = roundPct(week.maxOf { it.u })
         val end: Int = roundPct(week.last().u)
-        // aumento di ogni giorno: somma degli aumenti fra due misure consecutive con lo stesso reset, al giorno della più nuova
+        // Aumento di ogni giorno, al giorno della misura più nuova: quanto l'uso supera il massimo già raggiunto con lo
+        // stesso reset (un calo difettoso, 60 → 0 → 60, non conta come 60 punti nuovi).
         val perDay = HashMap<LocalDate, Double>()
+        var top: Double = mine.first().u
         for (i in 1 until mine.size) {
             val a: Punto = mine[i - 1]
             val b: Punto = mine[i]
-            if (b.t < from || !sameResetS(a.reset, b.reset) || b.u < a.u) continue
+            if (!sameResetS(a.reset, b.reset)) { top = b.u; continue }
+            val rise: Double = maxOf(0.0, b.u - top)
+            top = maxOf(top, b.u)
+            if (b.t < from) continue
             val day: LocalDate = Instant.ofEpochSecond(b.t).atZone(zone).toLocalDate()
-            perDay[day] = (perDay[day] ?: 0.0) + (b.u - a.u)
+            perDay[day] = (perDay[day] ?: 0.0) + rise
         }
         val quota: Double? = dailyQuota(w, zone)
         val tail: String = if (quota == null) "" else {
@@ -190,28 +229,66 @@ fun weeklySummary(points: List<Punto>, windows: List<UsageWindow>, now: Instant,
 const val RANGE_MIN_DAYS = 14
 
 /**
- * Un profilo di 24 aumenti orari per ogni giorno passato con dati (ultimi 30 giorni, oggi escluso): gli aumenti fra
- * due misure consecutive della finestra [key] (stesso reset, al massimo 2 ore di distanza, aumento ≥ 0) vanno nell'ora
- * locale della misura più nuova. Con i giorni di uso (mod. 3) contano solo i giorni di uso.
+ * Un profilo di 24 aumenti orari per ogni giorno passato con dati (ultimi 30 giorni, oggi escluso). Fra due misure
+ * consecutive della finestra [key] con lo stesso reset l'aumento è quanto l'uso supera il massimo già raggiunto con
+ * quel reset (un calo difettoso non conta due volte). Con le misure a non più di 2 ore va nell'ora locale della più
+ * nuova; con un buco più lungo (telefono spento) si distribuisce sulle ore del buco in proporzione al tempo, come il
+ * ritmo recente. Contano solo i giorni con almeno 12 ore coperte da misure e, con i giorni di uso (mod. 3), solo i
+ * giorni di uso.
  */
 fun hourlyProfiles(points: List<Punto>, key: String, now: Instant, zone: ZoneId = ZoneId.systemDefault(),
                    workDays: Int = 7): List<DoubleArray> {
-    val maxGapS = 2L * 3600L   // distanza massima fra due misure perché il loro aumento conti (2 ore)
+    val maxGapS = 2L * 3600L         // oltre questa distanza fra due misure l'aumento si distribuisce sul buco (2 ore)
+    val minCoverS = 12.0 * 3600.0    // un giorno conta se le misure ne coprono almeno 12 ore
     fun sameResetS(a: Long?, b: Long?): Boolean = if (a == null || b == null) a == null && b == null else abs(a - b) <= 1800L
     val today: LocalDate = now.atZone(zone).toLocalDate()
     val first: LocalDate = today.minusDays(STORICO_DAYS.toLong())
     val mine: List<Punto> = points.filter { it.key == key && it.t <= now.epochSecond }.sortedBy { it.t }
     val days = java.util.TreeMap<LocalDate, DoubleArray>()
+    val covered = HashMap<LocalDate, Double>()
+    fun counts(day: LocalDate): Boolean = !day.isBefore(first) && day.isBefore(today) && isWorkDay(day.dayOfWeek, workDays)
+    /** Pezzi di [t0, t1] (secondi) divisi alle ore locali: [f] riceve giorno, ora e secondi di ogni pezzo. */
+    fun slices(t0: Long, t1: Long, f: (LocalDate, Int, Double) -> Unit) {
+        var t: Instant = Instant.ofEpochSecond(t0)
+        val end: Instant = Instant.ofEpochSecond(t1)
+        while (t.isBefore(end)) {
+            val z = t.atZone(zone)
+            val next: Instant = z.truncatedTo(ChronoUnit.HOURS).plusHours(1).toInstant().let { if (it.isAfter(end)) end else it }
+            f(z.toLocalDate(), z.hour, Duration.between(t, next).toMillis() / 1000.0)
+            t = next
+        }
+    }
+    val local = mine.map { Instant.ofEpochSecond(it.t).atZone(zone) }   // una volta per misura
+    var top: Double = mine.firstOrNull()?.u ?: 0.0
     for (i in 1 until mine.size) {
         val a: Punto = mine[i - 1]
         val b: Punto = mine[i]
-        if (b.t - a.t > maxGapS || !sameResetS(a.reset, b.reset) || b.u < a.u) continue
-        val z = Instant.ofEpochSecond(b.t).atZone(zone)
-        val day: LocalDate = z.toLocalDate()
-        if (!day.isBefore(today) || day.isBefore(first) || !isWorkDay(day.dayOfWeek, workDays)) continue
-        days.getOrPut(day) { DoubleArray(24) }[z.hour] += b.u - a.u
+        if (!sameResetS(a.reset, b.reset)) { top = b.u; continue }
+        val rise: Double = maxOf(0.0, b.u - top)
+        top = maxOf(top, b.u)
+        val span: Long = b.t - a.t
+        if (span <= 0L) continue
+        val za = local[i - 1]
+        val zb = local[i]
+        if (span <= maxGapS) {
+            if (za.toLocalDate() == zb.toLocalDate()) {   // il caso comune: un pezzo solo, nessuna divisione alle ore
+                if (counts(zb.toLocalDate())) covered[zb.toLocalDate()] = (covered[zb.toLocalDate()] ?: 0.0) + span
+            } else {
+                slices(a.t, b.t) { day, _, sec ->
+                    if (counts(day)) { covered[day] = (covered[day] ?: 0.0) + sec; days.getOrPut(day) { DoubleArray(24) } }
+                }
+            }
+            if (counts(zb.toLocalDate())) days.getOrPut(zb.toLocalDate()) { DoubleArray(24) }[zb.hour] += rise
+            continue
+        }
+        slices(a.t, b.t) { day, hour, sec ->   // buco lungo: l'aumento si divide sulle ore del buco
+            if (counts(day)) {
+                covered[day] = (covered[day] ?: 0.0) + sec
+                days.getOrPut(day) { DoubleArray(24) }[hour] += rise * sec / span
+            }
+        }
     }
-    return days.values.toList()
+    return days.filter { (covered[it.key] ?: 0.0) >= minCoverS }.values.toList()
 }
 
 /**

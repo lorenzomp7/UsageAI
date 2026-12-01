@@ -19,6 +19,7 @@ from . import dato_fermo, piu, prossimi_reset   # mod. 7, 43, 44, 49, 55, 58
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
+from . import conti   # mod. 20 e 60
 from .providers import base as providers_base
 from .registra import Registratore
 from . import diag, statusline, updater
@@ -75,6 +76,9 @@ class UsageApp:
         self.providers = providers if providers is not None else PROVIDERS
         self.settings = storage.load_settings()
         self.state, self.caches = storage.load_state()
+        self._con_account = providers is None   # mod. 20 e 60: elenco con gli account in più
+        if self._con_account:
+            self.providers = conti.con_account(PROVIDERS, self.settings)
         self._http = http
         self.windows: dict[str, list[Window]] = {}
         self.errors: dict[str, str] = {}
@@ -212,6 +216,30 @@ class UsageApp:
             self.windows.pop(pid, None)
             if pid == "claude":
                 statusline.forget_session(self)
+            storage.save_state(self.state, self.caches)
+
+    def forget_account(self, pid: str) -> None:
+        """Account in più tolto o nuovo (mod. 20 e 60): dimentica stato, finestre, errore, storico e avvisi in coda
+        delle ore di silenzio di pid, così un account aggiunto dopo con lo stesso numero non li eredita. Su Windows
+        le notifiche sono fumetti dell'icona: non restano aperte, non c'è niente da cancellare."""
+        if not conti.is_account_id(pid):
+            return
+        with self._check_lock:
+            self.state = conti.senza_account(self.state, pid)
+            self.windows.pop(pid, None)
+            self.errors.pop(pid, None)
+            self.auth_warned.discard(pid)
+            storico.togli(storage.data_dir(), lambda k: conti.is_account_key(k, pid))
+            queue = getattr(self, "_quiet_queue", None)
+            if queue is None:
+                queue = quiet.load_queue(storage.data_dir())
+            kept = [e for e in queue if not conti.is_account_key(e["key"], pid)]
+            self._quiet_queue = kept
+            if kept != queue:
+                try:
+                    quiet.save_queue(storage.data_dir(), kept)
+                except OSError:
+                    log.exception("coda del silenzio non salvata")
             storage.save_state(self.state, self.caches)
 
     def deliver(self, alerts: list, now: datetime) -> None:
@@ -371,7 +399,10 @@ class UsageApp:
             from .settings_ui import open_settings
 
             def on_save(new_settings, credentials: dict, autostart: bool):
+                cambiati = conti.account_cambiati(self.settings.accounts, new_settings.accounts)   # mod. 20 e 60
                 self.settings = new_settings
+                if self._con_account:   # mod. 20 e 60: account aggiunti o tolti
+                    self.providers = conti.con_account(PROVIDERS, new_settings)
                 storage.save_settings(new_settings)
                 with self._check_lock:   # nessun controllo a metà fra credenziale vecchia e nuova
                     for pid, value in credentials.items():
@@ -379,6 +410,8 @@ class UsageApp:
                         self.caches.pop(pid, None)
                         self.forget_provider(pid)
                         self.auth_warned.discard(pid)
+                    for pid in cambiati:   # un numero riusato non eredita stato, storico e avvisi in coda
+                        self.forget_account(pid)
                 try:
                     storage.set_autostart(autostart)
                 except OSError:

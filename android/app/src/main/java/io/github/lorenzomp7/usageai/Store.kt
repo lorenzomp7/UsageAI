@@ -10,9 +10,16 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-/** Impostazioni e stato in SharedPreferences; le credenziali cifrate con una chiave del Keystore. */
-class Store(context: Context) {
+/**
+ * Impostazioni e stato in SharedPreferences; le credenziali cifrate con una chiave del Keystore.
+ * Mod. 20 e 60 (D13): con [accountTag] (es. «@2») cache e token rinnovati di un servizio vanno nelle chiavi
+ * dell'account in più («claude:@2»), così non toccano quelli del principale. Senza tag tutto come prima.
+ */
+class Store(context: Context, private val accountTag: String? = null) {
     private val prefs = context.applicationContext.getSharedPreferences("usageai", Context.MODE_PRIVATE)
+
+    /** Chiave del servizio per questo Store: «claude» per il principale, «claude:@2» per un account in più. */
+    private fun scoped(provider: String): String = scopedKey(provider, accountTag)
 
     init {
         // Versione 1 (solo Claude): il sessionKey era salvato in "session_key_enc".
@@ -115,8 +122,8 @@ class Store(context: Context) {
      * con una credenziale nuova si cancella da sola (setCredential).
      */
     var geminiPageFailedAt: Long
-        get() = prefs.getLong("cache_gemini_page_failed_at", 0L)
-        set(v) { prefs.edit().putLong("cache_gemini_page_failed_at", v).apply() }
+        get() = prefs.getLong("cache_${scoped("gemini")}_page_failed_at", 0L)
+        set(v) { prefs.edit().putLong("cache_${scoped("gemini")}_page_failed_at", v).apply() }
 
     /** Vero se il servizio ha una credenziale salvata, senza decifrarla (va bene sul thread principale). */
     fun hasCredential(provider: String): Boolean = prefs.contains("cred_$provider")
@@ -129,7 +136,7 @@ class Store(context: Context) {
         e.apply()
         errors = errors - provider
         authWarned = authWarned - provider
-        lastWindows = lastWindows.filter { it.provider != provider }
+        lastWindows = lastWindows.filter { windowOwner(it) != provider }   // mod. 20: solo le righe di quell'account
         // Forse è un altro account: il prossimo controllo dimentica l'ultimo consumo (mod. 4), dentro il suo Mutex.
         credentialChanged = credentialChanged + provider
     }
@@ -166,12 +173,30 @@ class Store(context: Context) {
 
     /** Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre. */
     fun updateCredential(provider: String, value: String) {
-        prefs.edit().putString("cred_$provider", Crypto.encrypt(value.trim())).apply()
+        val key = "cred_${scoped(provider)}"
+        // Solo se c'è ancora: un controllo in corso non fa ricomparire una credenziale tolta (es. «Togli» un account).
+        if (!prefs.contains(key)) return
+        prefs.edit().putString(key, Crypto.encrypt(value.trim())).apply()
     }
 
-    fun cache(provider: String, key: String): String? = prefs.getString("cache_${provider}_$key", null)
+    /**
+     * Account in più tolto (mod. 20 e 60): dimentica stato, errore, avviso di accesso scaduto, righe e avvisi in
+     * coda delle ore di silenzio di [id] («claude:@2»), così un account aggiunto dopo con lo stesso numero non li
+     * eredita. Da chiamare dentro il Mutex del controllo (UsageChecker.forgetAccount).
+     */
+    fun forgetAccount(id: String) {
+        if (!isAccountId(id)) return
+        state = withoutAccount(state, id)
+        errors = withoutAccount(errors, id)
+        authWarned = authWarned - id
+        lastWindows = lastWindows.filter { windowOwner(it) != id }
+        quietQueue = quietQueue.filter { !isAccountKey(it.key, id) }
+    }
+
+    fun cache(provider: String, key: String): String? = prefs.getString("cache_${scoped(provider)}_$key", null)
     fun setCache(provider: String, key: String, value: String?) {
-        prefs.edit().apply { if (value == null) remove("cache_${provider}_$key") else putString("cache_${provider}_$key", value) }.apply()
+        val k = "cache_${scoped(provider)}_$key"
+        prefs.edit().apply { if (value == null) remove(k) else putString(k, value) }.apply()
     }
 
     private fun intList(s: String?): List<Int>? =

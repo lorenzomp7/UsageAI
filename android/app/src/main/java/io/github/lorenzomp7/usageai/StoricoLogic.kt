@@ -178,3 +178,23 @@ fun registraStorico(f: File, windows: List<UsageWindow>, now: Instant) {
 /** Tutte le misure salvate in [f], in ordine di file (le righe rovinate si saltano). */
 fun leggiStorico(f: File): List<Punto> =
     if (f.exists()) f.readLines(Charsets.UTF_8).mapNotNull { parseStoricoLine(it) } else emptyList()
+
+/**
+ * Toglie da [f] le misure delle finestre con [drop] vero sulla chiave (es. un account in più tolto); le altre righe,
+ * anche quelle rovinate, restano (le vuote no). Riscrive il file solo se cambia qualcosa. Restituisce le misure tolte.
+ */
+fun togliDalloStorico(f: File, drop: (String) -> Boolean): Int {
+    if (!f.exists()) return 0
+    val lines: List<String> = f.readLines(Charsets.UTF_8)
+    val kept = lines.filter { l -> parseStoricoLine(l)?.let { !drop(it.key) } ?: true }
+    val removed = lines.size - kept.size
+    if (removed == 0) return 0
+    val text = kept.filter { it.isNotEmpty() }.joinToString("") { it + "\n" }
+    val tmp = File(f.parentFile, f.name + ".tmp")
+    tmp.writeText(text, Charsets.UTF_8)
+    if (!tmp.renameTo(f)) {
+        f.writeText(text, Charsets.UTF_8)
+        tmp.delete()
+    }
+    return removed
+}

@@ -233,6 +233,26 @@ def punti(folder: Path) -> list[Punto]:
     return [p for p in (parse_storico_line(x) for x in lines) if p is not None]
 
 
+def togli(folder: Path, drop) -> int:
+    """Toglie le misure con drop(chiave) vero (es. un account in più tolto, mod. 20 e 60); le altre righe, anche
+    quelle rovinate, restano (le vuote no). Riscrive il file solo se cambia qualcosa. Restituisce le misure tolte.
+    Come togliDalloStorico su Android. Mai eccezioni."""
+    try:
+        with _lock:
+            path = Path(folder) / FILE_NAME
+            lines = _read_lines(path)
+            kept = [x for x in lines if (lambda p: p is None or not drop(p.key))(parse_storico_line(x))]
+            removed = len(lines) - len(kept)
+            if removed:
+                tmp = path.with_suffix(".tmp")
+                tmp.write_text("".join(x + "\n" for x in kept if x), encoding="utf-8", newline="\n")
+                tmp.replace(path)
+            return removed
+    except Exception:
+        log.exception("storico: misure non tolte")
+        return 0
+
+
 # ---------- testi (uguali su Android) ----------
 
 def _quando(epoch_s: int, tz=None) -> str:

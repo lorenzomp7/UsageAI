@@ -25,4 +25,10 @@ object Storico {
     /** Tutte le misure salvate, in ordine di file (le righe rovinate si saltano). */
     @Synchronized
     fun punti(context: Context): List<Punto> = runCatching { leggiStorico(file(context)) }.getOrDefault(emptyList())
+
+    /** Toglie le misure con [drop] vero sulla chiave (es. un account in più tolto, mod. 20 e 60). */
+    @Synchronized
+    fun togli(context: Context, drop: (String) -> Boolean) {
+        runCatching { togliDalloStorico(file(context), drop) }
+    }
 }

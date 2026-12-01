@@ -90,8 +90,10 @@ class MultiWidget : AppWidgetProvider() {
             val store = Store(context)
             val now = Instant.now()
             // Servizi configurati e accesi (senza decifrare le credenziali).
-            val active = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }.map { it.id }.toSet()
-            val slots = multiSlots(spec, store.lastWindows, active, now)
+            // mod. 60: anche gli account in più («Claude · Lavoro»), con il loro nome
+            val all = SERVICES + Conti.servizi(context)
+            val active = all.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }.map { it.id }.toSet()
+            val slots = multiSlots(spec, store.lastWindows, active, now, all.associate { it.id to it.name })
             val refresh = refreshIntent(context, id)
             views.setOnClickPendingIntent(R.id.multi_root, refresh)
             views.setOnClickPendingIntent(R.id.multi_refresh, refresh)

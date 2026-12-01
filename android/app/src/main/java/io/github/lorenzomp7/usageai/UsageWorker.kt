@@ -12,6 +12,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -28,6 +32,27 @@ object UsageChecker {
         if (ServiceStatusCheck.run(context)) UsageWidget.updateAll(context)
     }
 
+    /** Lavori che devono finire anche se la schermata si chiude (es. «Togli» un account). */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Account in più tolto (mod. 20 e 60): dentro il Mutex, così un controllo in corso non rimette niente, dimentica
+     * stato, errore, righe, storico, avvisi in coda, silenzi e notifiche di [id]. Un account aggiunto dopo con lo
+     * stesso numero riparte da zero.
+     */
+    fun forgetAccount(context: Context, id: String) {
+        if (!isAccountId(id)) return
+        val app = context.applicationContext
+        appScope.launch {
+            mutex.withLock {
+                Store(app).forgetAccount(id)
+                Storico.togli(app) { isAccountKey(it, id) }
+                AlertDelivery.cancelAccount(app, id)
+            }
+            UsageWidget.updateAll(app)
+        }
+    }
+
     private suspend fun checkLocked(context: Context) {
         val store = Store(context)
         // Credenziali cambiate prima di questo controllo (mod. 4); quelle cambiate durante restano per il prossimo.
@@ -39,7 +64,7 @@ object UsageChecker {
         val warned = store.authWarned.toMutableSet()
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
-        val active = SERVICES.filter { store.isEnabled(it.id) }
+        val active = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
             .mapNotNull { s -> store.credential(s.id)?.let { s to it } }
 
         for ((service, credential) in active) {
@@ -52,17 +77,17 @@ object UsageChecker {
                 throw e
             } catch (e: AuthException) {
                 errors[service.id] = e.message ?: "Accesso scaduto"
-                kept += previous.filter { it.provider == service.id }
+                kept += previous.filter { ownsWindow(service.id, it) }
                 if (service.id !in warned) {
                     warned += service.id
                     if (store.authAlertsEnabled) Notifier.authExpired(context, service.name, e.message ?: "")
                 }
             } catch (e: ApiException) {
                 errors[service.id] = e.message ?: "Errore"
-                kept += previous.filter { it.provider == service.id }
+                kept += previous.filter { ownsWindow(service.id, it) }
             } catch (e: Exception) {
                 errors[service.id] = "Errore inatteso: ${e.javaClass.simpleName}"
-                kept += previous.filter { it.provider == service.id }
+                kept += previous.filter { ownsWindow(service.id, it) }
             }
         }
 
@@ -74,7 +99,7 @@ object UsageChecker {
         store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente
-        store.lastWindows = enrichWindows((fresh + kept).filter { it.provider in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } },
+        store.lastWindows = enrichWindows((fresh + kept).filter { windowOwner(it) in activeIds }.sortedBy { w -> SERVICES.indexOfFirst { it.id == w.provider } },
             newState, store.settings.workDays, now)
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned

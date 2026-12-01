@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Mod. 27: scorciatoia fissa «Aggiorna ora» (pressione lunga sull'icona di UsageAI). Le altre 3, verso la
+     pagina del consumo dei servizi più critici, le scrive l'app (Scorciatoie.kt). Nessuna credenziale qui. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutDisabledMessage="@string/shortcut_disabled"
+        android:shortcutId="aggiorna"
+        android:shortcutLongLabel="@string/shortcut_refresh_long"
+        android:shortcutShortLabel="@string/shortcut_refresh_short">
+        <intent
+            android:action="io.github.lorenzomp7.usageai.SHORTCUT_REFRESH"
+            android:targetClass="io.github.lorenzomp7.usageai.ScorciatoiaActivity"
+            android:targetPackage="io.github.lorenzomp7.usageai" />
+    </shortcut>
+</shortcuts>

@@ -85,6 +85,7 @@ object AlertDelivery {
                 .addAction(action(context, "Aggiorna", refreshIntent(context, id)))
             // La finestra negli extra: «Silenzia» toglie tutte le notifiche di quella finestra.
             if (wk != null) b.addExtras(Bundle().apply { putString(EXTRA_WINDOW, wk) })
+            b.addExtras(Bundle().apply { putString(EXTRA_ALERT, a.key) })   // per «Togli» un account (cancelAccount)
             val resetsAt: Instant? = w?.resetsAt
             if (wk != null && resetsAt != null && canMute(a.key, w)) {
                 b.addAction(action(context, "Silenzia fino al reset", muteIntent(context, id, wk, resetsAt.toString())))
@@ -174,6 +175,36 @@ object AlertDelivery {
         ids.forEach { nm.cancel(it) }
         createChannels(context)
         updateGroupSummary(context, nm, providerOf(windowKey), removed = ids)
+    }
+
+    /** Chiave dell'avviso negli extra della notifica: «Togli» un account cancella le sue (mod. 20 e 60). */
+    private const val EXTRA_ALERT = "alert_key"
+
+    /**
+     * Account in più tolto: cancella le sue notifiche (avviso o finestra dell'account negli extra), aggiorna il
+     * riassunto del gruppo del servizio e dimentica i suoi silenzi «fino al reset».
+     */
+    internal fun cancelAccount(context: Context, id: String) {
+        if (!isAccountId(id)) return
+        synchronized(mutedLock) {
+            val store = Store(context)
+            val muted = store.mutedWindows
+            val cleaned = withoutAccount(muted, id)
+            if (cleaned != muted) store.mutedWindows = cleaned
+        }
+        val nm = context.getSystemService(NotificationManager::class.java) ?: return
+        val ids = mutableSetOf<Int>()
+        runCatching {
+            for (sbn in nm.activeNotifications) {
+                val extras = sbn.notification.extras ?: continue
+                val keys = listOfNotNull(extras.getString(EXTRA_ALERT), extras.getString(EXTRA_WINDOW))
+                if (keys.any { isAccountKey(it, id) }) ids += sbn.id
+            }
+        }
+        if (ids.isEmpty()) return
+        ids.forEach { nm.cancel(it) }
+        createChannels(context)
+        updateGroupSummary(context, nm, accountBase(id), removed = ids)
     }
 
     internal fun mute(context: Context, windowKey: String, resetsAtIso: String) {

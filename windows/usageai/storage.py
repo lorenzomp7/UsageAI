@@ -68,6 +68,8 @@ def load_settings() -> Settings:
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})
+    from . import conti   # mod. 20 e 60 (D14): account in più, le voci non valide si scartano
+    s.accounts = conti.parse_accounts(raw.get("accounts"))
     wd = raw.get("work_days")   # mod. 3
     if isinstance(wd, int) and not isinstance(wd, bool) and 4 <= wd <= 7:
         s.work_days = wd

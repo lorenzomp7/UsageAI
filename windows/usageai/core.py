@@ -128,6 +128,7 @@ class Settings:
     icon_style: str = "numero"   # mod. 31: "numero" o "barrette" (solo Windows)
     cost_enabled: bool = True   # mod. 12: costo stimato dai log locali di Claude Code e Codex (solo Windows)
     eur_per_usd: float = 0.92   # mod. 12: cambio 1 $ = … €; 0,92 è un'approssimazione, si cambia nelle Impostazioni
+    accounts: list[dict] = field(default_factory=list)   # mod. 20 e 60: account in più {service, n, name} (D14)
 
 
 @dataclass
@@ -421,7 +422,7 @@ def forget_last_util(state: dict[str, WindowState], provider: str) -> dict[str, 
     """Credenziale cambiata (forse un altro account): dimentica solo l'ultimo consumo delle finestre di provider,
     così il calo verso il nuovo account non sembra un reset. Soglie già avvisate, ritmo e quota di oggi restano:
     con lo stesso account non tornano avvisi già dati."""
-    return {k: (replace(v, last_util=None) if k.startswith(provider + ":") else v) for k, v in state.items()}
+    return {k: (replace(v, last_util=None) if k.startswith(provider + ":") and (":@" in provider or not k.startswith(provider + ":@")) else v) for k, v in state.items()}   # il principale non tocca gli account
 
 
 def accept_drop(ws: WindowState, utilization: float) -> WindowState:

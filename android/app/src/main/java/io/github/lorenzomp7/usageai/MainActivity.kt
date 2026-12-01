@@ -64,6 +64,10 @@ class MainActivity : Activity() {
     private lateinit var statusAlertBox: CheckBox
     private lateinit var backgroundBox: CheckBox
     private lateinit var updateText: TextView   // mod. 35
+    /** Mod. 61: mini-grafici della schermata in costruzione, riempiti dopo il ciclo da loadSparks. */
+    private val sparkTargets = mutableListOf<Pair<android.widget.ImageView, UsageWindow>>()
+    private var sparkJob: kotlinx.coroutines.Job? = null
+    private var protezioneBox: CheckBox? = null   // mod. 29
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -97,6 +101,12 @@ class MainActivity : Activity() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    /** Mod. 29: lo sblocco delle credenziali vale solo finché l'app resta in primo piano. */
+    override fun onStop() {
+        CredenzialiProtette.unlockedUntil = 0L
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -240,6 +250,11 @@ class MainActivity : Activity() {
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
         col.addView(button("Barra di stato, notifica fissa e Tasker…") { startActivity(Intent(this, BarraStatoActivity::class.java)) })   // mod. 25, 28, 39
+        protezioneBox = CheckBox(this).apply {   // mod. 29: subito, senza «Salva»
+            text = "Proteggi le credenziali con impronta o PIN del telefono"
+            isChecked = CredenzialiProtette.on(this@MainActivity)
+            setOnCheckedChangeListener { box, on -> cambiaProtezione(box as CheckBox, on) }
+        }.also { col.addView(it) }
 
         col.addView(section("Aggiornamenti"))   // mod. 35
         updateText = text("", 13f, dim = 0.7f)
@@ -306,6 +321,11 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 head.addView(text("${w.utilization.roundToInt()}%", 20f, bold = true))
+                head.addView(android.widget.ImageView(this).apply {   // mod. 61: nascosto finché non ci sono 3 punti
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(18)).apply { leftMargin = dp(8); bottomMargin = dp(4) }
+                    visibility = View.GONE
+                    sparkTargets += Pair(this, w)
+                })
                 row.addView(head)
                 // mod. 40: barra con il segno tratteggiato del ritmo costante
                 row.addView(PaceBarView(this).apply {
@@ -327,17 +347,19 @@ class MainActivity : Activity() {
             if (enabled) errors[s.id]?.let { servicesBox.addView(text("⚠ $it", 13f).apply { setPadding(0, dp(6), 0, 0) }) }
 
             val buttons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
-            if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { openLogin(s, null) })
-            s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { deviceLogin(s, login) }) }   // mod. 11
-            buttons.addView(smallButton("Incolla") { askCredential(s) })
-            if (credential != null) buttons.addView(smallButton("Cancella") { remove(s) })
+            if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { protetto { openLogin(s, null) } })   // mod. 29
+            s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { protetto { deviceLogin(s, login) } }) }   // mod. 11, 29
+            buttons.addView(smallButton("Incolla") { protetto { askCredential(s) } })
+            if (credential != null) buttons.addView(smallButton("Cancella") { protetto { remove(s) } })
             servicesBox.addView(buttons)
             val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             links.addView(smallButton("Pagina consumo") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(s.usagePage))) })
-            if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { askLoginLink(s) })
+            if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { protetto { askLoginLink(s) } })   // mod. 29: è un accesso
             links.addView(smallButton("Storico") { startActivity(Intent(this, StoricoActivity::class.java).putExtra(StoricoActivity.EXTRA_PROVIDER, s.id)) })   // mod. 21
             servicesBox.addView(links)
+            accountRows(s, credential != null, errors)   // mod. 20 e 60
         }
+        loadSparks(now)   // mod. 61
 
         val last = if (store.lastCheck > 0) {
             val t = Instant.ofEpochMilli(store.lastCheck).atZone(ZoneId.systemDefault())
@@ -585,6 +607,193 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    // ---------- mini-grafico (mod. 61) ----------
+
+    /** Legge lo storico una volta (fuori dal thread principale) e disegna i mini-grafici con almeno 3 punti. */
+    private fun loadSparks(now: Instant) {
+        val targets = sparkTargets.toList()
+        sparkTargets.clear()
+        sparkJob?.cancel()
+        if (targets.isEmpty()) return
+        val w56 = dp(56)
+        val h18 = dp(18)
+        val stroke = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.5f, resources.displayMetrics)
+        sparkJob = scope.launch {
+            val drawn = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val points = Storico.punti(applicationContext)
+                targets.mapNotNull { (view, w) ->
+                    val series = sparkSeries(points, w, now)
+                    if (series.isEmpty()) return@mapNotNull null
+                    val (start, end) = sparkRange(series, w, now)
+                    Triple(view, sparkBitmap(w56, h18, series, start, end, ringColor(w.utilization), stroke), sparkDescription(series))
+                }
+            }
+            for ((view, bmp, description) in drawn) {
+                view.setImageBitmap(bmp)
+                view.contentDescription = description
+                view.visibility = View.VISIBLE
+            }
+        }
+    }
+
+    // ---------- più account (mod. 20 e 60) ----------
+
+    /**
+     * Sotto i link del servizio: gli account in più (titolo, errore, «Incolla», «Codice», «Rinomina», «Togli») e
+     * «Aggiungi account». Le loro righe sono già sopra, nella sezione del servizio, con il nome davanti (D18).
+     */
+    private fun accountRows(s: Service, hasMain: Boolean, errors: Map<String, String>) {
+        val all = ContiPrefs.list(this)
+        val mine = all.filter { it.service == s.id }
+        for (acc in mine) {
+            val a = AccountService(s, acc, applicationContext)
+            servicesBox.addView(text("Account «${acc.name}»", 15f, bold = true).apply { setPadding(0, dp(12), 0, 0) })
+            if (!store.hasCredential(a.id)) {
+                servicesBox.addView(text("Non configurato: incolla la credenziale.", 13f, dim = 0.7f))
+            } else if (store.isEnabled(s.id)) {
+                errors[a.id]?.let { servicesBox.addView(text("⚠ $it", 13f).apply { setPadding(0, dp(4), 0, 0) }) }
+            }
+            val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; setPadding(0, dp(4), 0, 0) }
+            row.addView(smallButton("Incolla") { protetto { askCredential(a) } })
+            a.deviceLogin?.let { login -> row.addView(smallButton(login.buttonLabel) { protetto { deviceLogin(a, login) } }) }
+            row.addView(smallButton("Rinomina") { renameAccount(acc) })
+            row.addView(smallButton("Togli") { protetto { removeAccount(a) } })
+            servicesBox.addView(row)
+        }
+        val canAdd = hasMain && nextAccountNumber(all, s.id) != null
+        if (canAdd) servicesBox.addView(button("Aggiungi account") { protetto { addAccount(s) } })
+        if (canAdd || mine.isNotEmpty()) {
+            servicesBox.addView(text("Gli account in più si collegano con «Incolla» (o «Codice»): «Accedi» vale solo per il principale.",
+                12f, dim = 0.6f))
+        }
+    }
+
+    /** Nome dell'account, poi subito «Incolla». Al massimo MAX_ACCOUNTS account per servizio, compreso il principale. */
+    private fun addAccount(s: Service) {
+        val input = EditText(this).apply {
+            hint = "es. Lavoro"
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("${s.name}: nome dell'account")
+            .setMessage("Un nome per riconoscerlo, da 1 a 20 caratteri, senza : ; , =")
+            .setView(input)
+            .setPositiveButton("Avanti") { _, _ ->
+                val name = input.text.toString().trim()
+                val list = ContiPrefs.list(this)
+                val n = nextAccountNumber(list, s.id)
+                when {
+                    !ExtraAccount.validName(name) ->
+                        Toast.makeText(this, "Nome dell'account: da 1 a 20 caratteri, senza : ; , =", Toast.LENGTH_LONG).show()
+                    list.any { it.service == s.id && it.name.equals(name, ignoreCase = true) } ->
+                        Toast.makeText(this, "C'è già un account «$name» per ${s.name}", Toast.LENGTH_LONG).show()
+                    n == null ->
+                        Toast.makeText(this, "Al massimo $MAX_ACCOUNTS account per servizio (compreso il principale)", Toast.LENGTH_LONG).show()
+                    else -> {
+                        val acc = ExtraAccount(s.id, n, name)
+                        // Un resto di un account tolto con lo stesso numero non deve passare al nuovo.
+                        if (store.hasCredential(accountId(s.id, n))) store.setCredential(accountId(s.id, n), null)
+                        ContiPrefs.save(this, list + acc)
+                        render()
+                        askCredential(AccountService(s, acc, applicationContext))
+                    }
+                }
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    /** Solo il nome cambia (credenziale, storico e stato restano); le righe lo mostrano dal prossimo controllo. */
+    private fun renameAccount(acc: ExtraAccount) {
+        val input = EditText(this).apply {
+            setText(acc.name)
+            setSingleLine()
+            filters = arrayOf(android.text.InputFilter.LengthFilter(20))
+        }
+        AlertDialog.Builder(this)
+            .setTitle("Rinomina l'account «${acc.name}»")
+            .setView(input)
+            .setPositiveButton("Salva") { _, _ ->
+                val name = input.text.toString().trim()
+                val list = ContiPrefs.list(this)
+                when {
+                    !ExtraAccount.validName(name) ->
+                        Toast.makeText(this, "Nome dell'account: da 1 a 20 caratteri, senza : ; , =", Toast.LENGTH_LONG).show()
+                    list.any { it.service == acc.service && it.n != acc.n && it.name.equals(name, ignoreCase = true) } ->
+                        Toast.makeText(this, "C'è già un account «$name»", Toast.LENGTH_LONG).show()
+                    else -> {
+                        ContiPrefs.save(this, list.map { if (it.service == acc.service && it.n == acc.n) it.copy(name = name) else it })
+                        refresh()
+                    }
+                }
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    /** «Togli»: dimentica credenziale, cache e righe dell'account; il principale e gli altri account restano. */
+    private fun removeAccount(a: AccountService) {
+        AlertDialog.Builder(this)
+            .setTitle("Togliere l'account «${a.acc.name}» di ${a.base.name}?")
+            .setMessage("L'app dimentica la sua credenziale e le sue righe.")
+            .setPositiveButton("Togli") { _, _ ->
+                store.setCredential(a.id, null)   // toglie anche cache, errore e righe dell'account (windowOwner)
+                ContiPrefs.save(this, ContiPrefs.list(this).filter { accountId(it.service, it.n) != a.id })
+                UsageChecker.forgetAccount(applicationContext, a.id)   // stato, storico, notifiche e coda: il numero riparte da zero
+                UsageWidget.updateAll(this)
+                render()
+            }
+            .setNegativeButton("Annulla", null)
+            .show()
+    }
+
+    // ---------- credenziali protette (mod. 29) ----------
+
+    /**
+     * Esegue [azione] se la protezione è spenta o già sbloccata; altrimenti chiede impronta o PIN. Senza blocco
+     * schermo (tolto dopo averla accesa) la protezione non può funzionare: si spegne (anche la casella), l'azione
+     * parte e lo si dice.
+     */
+    private fun protetto(azione: () -> Unit) {
+        if (!CredenzialiProtette.on(this) || CredenzialiProtette.unlocked()) {
+            azione()
+            return
+        }
+        if (protezioneDaSpegnere(CredenzialiProtette.on(this), CredenzialiProtette.deviceSecure(this))) {
+            // Blocco schermo tolto dopo averla accesa: la protezione si spegne, anche nella casella.
+            CredenzialiProtette.setOn(this, false)
+            protezioneBox?.isChecked = false
+            Toast.makeText(this, "Nessun blocco schermo: la protezione con impronta o PIN è stata spenta", Toast.LENGTH_LONG).show()
+            azione()
+            return
+        }
+        CredenzialiProtette.richiedi(this) {
+            CredenzialiProtette.unlockedUntil = Long.MAX_VALUE   // fino a onStop
+            azione()
+        }
+    }
+
+    /** Accendere vuole un blocco schermo; spegnere chiede la conferma (altrimenti basterebbe togliere la spunta). */
+    private fun cambiaProtezione(box: CheckBox, on: Boolean) {
+        if (on == CredenzialiProtette.on(this)) return
+        if (on) {
+            if (!CredenzialiProtette.deviceSecure(this)) {
+                Toast.makeText(this, "Imposta un blocco schermo nel telefono per usare la protezione", Toast.LENGTH_LONG).show()
+                box.isChecked = false
+                return
+            }
+            CredenzialiProtette.setOn(this, true)
+            Toast.makeText(this, "Credenziali protette con impronta o PIN", Toast.LENGTH_SHORT).show()
+        } else {
+            box.isChecked = true   // resta accesa finché non arriva la conferma
+            protetto {
+                CredenzialiProtette.setOn(this, false)
+                box.isChecked = false
+            }
+        }
     }
 
     // ---------- aggiornamenti (mod. 35) ----------

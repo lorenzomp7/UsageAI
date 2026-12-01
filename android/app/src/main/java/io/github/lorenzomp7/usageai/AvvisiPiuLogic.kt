@@ -21,9 +21,6 @@ import kotlin.math.abs
 /** Riserva tenuta da parte sui periodi lunghi (settimana e mese), una sola per tutti i servizi (D11). */
 val RESERVE_OPTIONS: List<Int> = listOf(0, 10, 20, 30)
 
-/** «dal 70%», «dall'80%»: la preposizione «da» con l'articolo. */
-private fun pctDal(n: Int): String = "d" + pctAl(n)
-
 /**
  * Riga sotto la barra (solo periodi lunghi, con la riserva accesa):
  * «Riserva 20%: libera fino all'80% (ora 63%)», oppure «Sei nella riserva: 84% (libera fino all'80%)».
@@ -35,9 +32,6 @@ fun reserveLine(w: UsageWindow, reservePct: Int): String? {
     return if (w.utilization >= free) "Sei nella riserva: $now% (libera fino ${pctAl(free)})"
     else "Riserva $reservePct%: libera fino ${pctAl(free)} (ora $now%)"
 }
-
-/** Reset nella chiave dell'avviso: secondi, 0 se manca. */
-private fun resetKey(w: UsageWindow): Long = w.resetsAt?.epochSecond ?: 0L
 
 /**
  * Avvisi della riserva e nuovo insieme delle chiavi già avvisate. Per ogni periodo lungo: «5% prima della riserva»
@@ -62,8 +56,9 @@ fun reserveAlerts(
     val alerts = mutableListOf<Alert>()
     for (w in windows) {
         if (w.isInfo || !w.isLong) continue
-        val near = "${w.key}:riserva5:${resetKey(w)}"
-        val inside = "${w.key}:riserva:${resetKey(w)}"
+        val resetS: Long = w.resetsAt?.epochSecond ?: 0L   // reset nella chiave: secondi, 0 se manca
+        val near = "${w.key}:riserva5:$resetS"
+        val inside = "${w.key}:riserva:$resetS"
         val now100: Int = roundPct(w.utilization)
         val reset: String = formatReset(w.resetsAt, now, zone)
         if (w.utilization >= free) {
@@ -76,7 +71,8 @@ fun reserveAlerts(
         } else if (w.utilization >= free - 5) {
             if (near !in kept) {
                 alerts += Alert(near, "${w.fullLabel}: 5% prima della riserva",
-                    "Sei ${pctAl(now100)}: la riserva del $reservePct% parte ${pctDal(free)}. $reset")
+                    // «dal 70%», «dall'80%»: «d» + «al 70%», «all'80%»
+                    "Sei ${pctAl(now100)}: la riserva del $reservePct% parte d${pctAl(free)}. $reset")
             }
             kept += near
         }
@@ -126,15 +122,6 @@ fun roomyAlerts(
 
 // ---------- mod. 44: riepilogo del lunedì ----------
 
-/** Stesso reset di due misure dello storico (tolleranza di 30 minuti, come lo storico). */
-private fun sameResetS(a: Long?, b: Long?): Boolean = if (a == null || b == null) a == null && b == null else abs(a - b) <= 1800L
-
-/** «2026-W49»: settimana ISO (da lunedì) di [now] nell'ora locale. */
-private fun isoWeek(now: Instant, zone: ZoneId): String {
-    val d: LocalDate = now.atZone(zone).toLocalDate()
-    return "%d-W%02d".format(d.get(IsoFields.WEEK_BASED_YEAR), d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
-}
-
 /**
  * La settimana del riepilogo («2026-W49») se è lunedì fra le 8:00 e le 9:59 (ora locale), fuori dalle ore di silenzio
  * e il riepilogo di questa settimana non è già partito ([lastWeek]); altrimenti null.
@@ -143,7 +130,8 @@ fun weeklySummaryDue(now: Instant, lastWeek: String?, quiet: QuietHours, zone: Z
     val t = now.atZone(zone)
     if (t.dayOfWeek != DayOfWeek.MONDAY || t.hour !in 8..9) return null
     if (isQuiet(now, quiet, zone)) return null
-    val week: String = isoWeek(now, zone)
+    val d: LocalDate = t.toLocalDate()   // settimana ISO (da lunedì) nell'ora locale: «2026-W49»
+    val week: String = "%d-W%02d".format(d.get(IsoFields.WEEK_BASED_YEAR), d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
     return if (week == lastWeek) null else week
 }
 
@@ -154,6 +142,13 @@ fun weeklySummaryDue(now: Instant, lastWeek: String?, quiet: QuietHours, zone: Z
  * La chiave «riepilogo:<settimana>:riepilogo» va sul canale senza suono «info».
  */
 fun weeklySummary(points: List<Punto>, windows: List<UsageWindow>, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Alert? {
+    /** Stesso reset di due misure dello storico (tolleranza di 30 minuti, come lo storico). */
+    fun sameResetS(a: Long?, b: Long?): Boolean = if (a == null || b == null) a == null && b == null else abs(a - b) <= 1800L
+    /** «2026-W49»: settimana ISO (da lunedì) nell'ora locale, come in [weeklySummaryDue]. */
+    fun isoWeek(at: Instant, z: ZoneId): String {
+        val d: LocalDate = at.atZone(z).toLocalDate()
+        return "%d-W%02d".format(d.get(IsoFields.WEEK_BASED_YEAR), d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))
+    }
     val thisMonday: LocalDate = now.atZone(zone).toLocalDate().with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
     val from: Long = thisMonday.minusDays(7).atStartOfDay(zone).toEpochSecond()
     val to: Long = thisMonday.atStartOfDay(zone).toEpochSecond()
@@ -194,9 +189,6 @@ fun weeklySummary(points: List<Punto>, windows: List<UsageWindow>, now: Instant,
 /** Giorni con dati che servono per l'intervallo (D12). */
 const val RANGE_MIN_DAYS = 14
 
-/** Distanza massima fra due misure perché il loro aumento conti in un'ora (2 ore). */
-private const val RANGE_MAX_GAP_S = 2L * 3600L
-
 /**
  * Un profilo di 24 aumenti orari per ogni giorno passato con dati (ultimi 30 giorni, oggi escluso): gli aumenti fra
  * due misure consecutive della finestra [key] (stesso reset, al massimo 2 ore di distanza, aumento ≥ 0) vanno nell'ora
@@ -204,6 +196,8 @@ private const val RANGE_MAX_GAP_S = 2L * 3600L
  */
 fun hourlyProfiles(points: List<Punto>, key: String, now: Instant, zone: ZoneId = ZoneId.systemDefault(),
                    workDays: Int = 7): List<DoubleArray> {
+    val maxGapS = 2L * 3600L   // distanza massima fra due misure perché il loro aumento conti (2 ore)
+    fun sameResetS(a: Long?, b: Long?): Boolean = if (a == null || b == null) a == null && b == null else abs(a - b) <= 1800L
     val today: LocalDate = now.atZone(zone).toLocalDate()
     val first: LocalDate = today.minusDays(STORICO_DAYS.toLong())
     val mine: List<Punto> = points.filter { it.key == key && it.t <= now.epochSecond }.sortedBy { it.t }
@@ -211,22 +205,13 @@ fun hourlyProfiles(points: List<Punto>, key: String, now: Instant, zone: ZoneId 
     for (i in 1 until mine.size) {
         val a: Punto = mine[i - 1]
         val b: Punto = mine[i]
-        if (b.t - a.t > RANGE_MAX_GAP_S || !sameResetS(a.reset, b.reset) || b.u < a.u) continue
+        if (b.t - a.t > maxGapS || !sameResetS(a.reset, b.reset) || b.u < a.u) continue
         val z = Instant.ofEpochSecond(b.t).atZone(zone)
         val day: LocalDate = z.toLocalDate()
         if (!day.isBefore(today) || day.isBefore(first) || !isWorkDay(day.dayOfWeek, workDays)) continue
         days.getOrPut(day) { DoubleArray(24) }[z.hour] += b.u - a.u
     }
     return days.values.toList()
-}
-
-/** Percentile [p] (0..1) con interpolazione lineare su valori già in ordine. */
-private fun percentile(sorted: List<Double>, p: Double): Double {
-    if (sorted.size == 1) return sorted[0]
-    val pos: Double = p * (sorted.size - 1)
-    val lo: Int = pos.toInt()
-    val hi: Int = minOf(lo + 1, sorted.size - 1)
-    return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo)
 }
 
 /**
@@ -252,7 +237,15 @@ fun forecastRange(points: List<Punto>, w: UsageWindow, now: Instant, zone: ZoneI
         t = next
     }
     val values: List<Double> = profiles.map { p -> w.utilization + (0 until 24).sumOf { p[it] * weights[it] } }.sorted()
-    return percentile(values, 0.10).coerceIn(0.0, 999.0) to percentile(values, 0.90).coerceIn(0.0, 999.0)
+    /** Percentile [p] (0..1) con interpolazione lineare su [values], già in ordine. */
+    fun percentile(p: Double): Double {
+        if (values.size == 1) return values[0]
+        val pos: Double = p * (values.size - 1)
+        val lo: Int = pos.toInt()
+        val hi: Int = minOf(lo + 1, values.size - 1)
+        return values[lo] + (values[hi] - values[lo]) * (pos - lo)
+    }
+    return percentile(0.10).coerceIn(0.0, 999.0) to percentile(0.90).coerceIn(0.0, 999.0)
 }
 
 /** «Intervallo probabile al reset: tra il 70% e il 95%» (con gli articoli giusti: «tra il 70% e l'80%»). */

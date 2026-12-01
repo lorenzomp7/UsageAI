@@ -189,6 +189,11 @@ si salvano con «Salva».
     non tocca il principale. I nomi degli account non sono segreti e restano solo sul dispositivo.
   - Spegnendo un servizio («Controlla …») si fermano anche i suoi account; togliendo un account il principale e gli
     altri restano.
+- **Wear OS: rinviato**. Un riquadro e una complicazione per l'orologio vogliono un modulo nuovo dell'app, la libreria
+  Play Services Wearable (la prima dipendenza Google di UsageAI), un secondo APK da firmare e pubblicare e un orologio
+  Wear OS per provarli (l'emulatore non prova il collegamento con il telefono vero). Intanto gli avvisi di UsageAI
+  arrivano sull'orologio come le altre notifiche del telefono; la notifica fissa di solito no, perché Android non
+  inoltra le notifiche «in corso». Si riprende quando c'è un orologio per le prove.
 
 ## Scaricare le app
 

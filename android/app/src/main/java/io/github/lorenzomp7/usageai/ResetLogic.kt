@@ -109,4 +109,4 @@ fun shouldScheduleResetAlarm(settings: AlertSettings, notificationsEnabled: Bool
  * con lo stesso account non tornano avvisi già dati.
  */
 fun forgetLastUtil(state: Map<String, WindowState>, provider: String): Map<String, WindowState> =
-    state.mapValues { (k, v) -> if (k.startsWith("$provider:")) v.copy(lastUtil = null) else v }
+    state.mapValues { (k, v) -> if (k.startsWith("$provider:") && (isAccountId(provider) || !k.startsWith("$provider:@"))) v.copy(lastUtil = null) else v }   // il principale non tocca gli account

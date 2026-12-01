@@ -415,7 +415,7 @@ def forget_last_util(state: dict[str, WindowState], provider: str) -> dict[str, 
     """Credenziale cambiata (forse un altro account): dimentica solo l'ultimo consumo delle finestre di provider,
     così il calo verso il nuovo account non sembra un reset. Soglie già avvisate, ritmo e quota di oggi restano:
     con lo stesso account non tornano avvisi già dati."""
-    return {k: (replace(v, last_util=None) if k.startswith(provider + ":") else v) for k, v in state.items()}
+    return {k: (replace(v, last_util=None) if k.startswith(provider + ":") and (":@" in provider or not k.startswith(provider + ":@")) else v) for k, v in state.items()}   # il principale non tocca gli account
 
 
 def accept_drop(ws: WindowState, utilization: float) -> WindowState:

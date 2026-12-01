@@ -81,3 +81,20 @@ che non sia `@example.com`, la build fallisce.
 I test leggono da soli ogni fixture in `fixtures/codex|kimi|grok/registrate/` con il parser del servizio.
 Per gli altri servizi, il test del nuovo parser va scritto insieme al parser (modifiche del Piano collegate:
 UsageAI 34, 50, 52, 53, 56, 65).
+
+## 5. Antigravity: una prova da fare (mod. 19, rinviata)
+
+UsageAI non legge ancora Antigravity: il server locale dell'app (dalla versione 1.2.2 di `agy`) rifiuta le
+richieste senza un token CSRF che non è esposto, e `agy -p` può aprire il browser se l'accesso è scaduto e
+avviare server MCP che restano accesi. Per valutare un lettore solo per Windows, avviato a mano (pulsante «Leggi
+ora»), con le quote per modello, serve l'uscita vera di un comando.
+
+Se usi Antigravity, esegui **una volta** in un terminale, con l'accesso già fatto:
+
+```
+agy -p /usage --output-format json
+```
+
+e mandami l'uscita **dopo aver tolto email e nome dell'account** (le quote, i nomi dei modelli e gli orari di
+reset vanno bene). Dalle fonti di CodexBar ci si aspettano campi come `buckets[].remainingFraction` e
+`resetTime`: con un'uscita vera si confermano prima di scrivere il lettore.

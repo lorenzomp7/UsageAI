@@ -230,11 +230,12 @@ def test_gemini_cli_file_e_token(tmp_path):
     assert gc.creds_file(tmp_path) == tmp_path / ".gemini" / "oauth_creds.json"
     p = _creds(tmp_path)
     assert gc.leggi_token(p, ADESSO) == "ya29.token-finto"
-    with pytest.raises(AuthError, match="Accesso di Gemini CLI scaduto: apri Gemini CLI"):
+    # errori normali (ApiError), mai AuthError: niente notifica «accesso scaduto» (decisione della revisione)
+    with pytest.raises(ApiError, match="Accesso di Gemini CLI scaduto: apri Gemini CLI"):
         gc.leggi_token(_creds(tmp_path, scade_tra=-timedelta(seconds=1)), ADESSO)
-    with pytest.raises(AuthError, match="Gemini CLI non è collegata su questo PC"):
+    with pytest.raises(ApiError, match="Gemini CLI non è collegata su questo PC"):
         gc.leggi_token(tmp_path / "manca.json", ADESSO)
-    with pytest.raises(AuthError, match="non è collegata"):
+    with pytest.raises(ApiError, match="non è collegata"):
         gc.leggi_token(_creds(tmp_path, token=""), ADESSO)
     assert gc.dominio(_creds(tmp_path, hd="azienda.it")) == "azienda.it"
     assert gc.dominio(_creds(tmp_path)) is None
@@ -330,9 +331,12 @@ def test_gemini_cli_fuori_da_google_dal_18_06_2026(tmp_path):
     p_ws = _creds(tmp_path, hd="azienda.it")                     # Workspace: niente messaggio
     http = HttpPost([(200, unsupported), (200, {"buckets": [{"modelId": "gemini-2.5-pro", "remainingFraction": 1}]})])
     assert prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p_ws)[0].key == "geminicli:pro"
-    with pytest.raises(AuthError, match="Accesso di Gemini CLI scaduto"):
+    with pytest.raises(ApiError, match="Accesso di Gemini CLI scaduto"):
         prov.fetch(gc.AUTO, HttpPost([(401, "{}")]), {}, now=ADESSO, path=p)
-    with pytest.raises(AuthError, match="scaduto"):
+    with pytest.raises(ApiError, match="Accesso di Gemini CLI scaduto"):            # 401 su retrieveUserQuota
+        prov.fetch(gc.AUTO, HttpPost([(200, {"currentTier": {"id": "standard-tier"}}), (401, "{}")]), {},
+                   now=ADESSO, path=p)
+    with pytest.raises(ApiError, match="scaduto"):
         prov.fetch(gc.AUTO, HttpPost([]), {}, now=ADESSO, path=_creds(tmp_path, scade_tra=-timedelta(hours=1)))
 
 
@@ -340,7 +344,8 @@ def test_gemini_cli_auto_e_registro(tmp_path, monkeypatch):
     monkeypatch.setattr(gc.Path, "home", classmethod(lambda cls: tmp_path))
     assert BY_ID["geminicli"].auto_credential() is None
     _creds(tmp_path)
-    assert BY_ID["geminicli"].auto_credential() == gc.AUTO
+    assert BY_ID["geminicli"].auto_credential() is None   # mai da solo: solo con la spunta nelle Impostazioni
+    assert BY_ID["geminicli"].su_richiesta == gc.AUTO
     assert diag.servizio(gc.QUOTA_URL) == "geminicli" and diag.servizio(gc.LOAD_URL) == "geminicli"
     assert diag.servizio("https://gemini.google.com/_/x") == "gemini"
     assert sanifica.servizio_di(gc.QUOTA_URL) == ("geminicli", "retrieveUserQuota")

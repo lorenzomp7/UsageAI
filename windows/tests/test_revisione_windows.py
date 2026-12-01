@@ -151,3 +151,121 @@ def test_schermo_virtuale_da_getsystemmetrics():
     assert riquadro.schermo_virtuale(1366, 768, rotta) == (0, 0, 1366, 768)
     if riquadro.sys.platform != "win32":
         assert riquadro.schermo_virtuale(1366, 768) == (0, 0, 1366, 768)   # altrove: lo schermo principale
+
+
+# ---------- mod. 10: Gemini CLI solo con la spunta ----------
+
+class _Tray:
+    def __init__(self):
+        self.notes = []
+
+    def notify(self, text, title):
+        self.notes.append((title, text))
+
+    def update_menu(self):
+        pass
+
+    def stop(self):
+        pass
+
+
+def _creds_cli(home, scaduto=False):
+    import json
+    from datetime import datetime, timedelta, timezone
+    scade = datetime.now(timezone.utc) + (timedelta(hours=-1) if scaduto else timedelta(hours=1))
+    p = home / ".gemini" / "oauth_creds.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps({"access_token": "ya29.finto", "expiry_date": int(scade.timestamp() * 1000)}),
+                 encoding="utf-8")
+    return p
+
+
+def _app_gemini_cli(tmp_path, monkeypatch, creds):
+    from usageai import app as app_mod
+    from usageai import storage
+    from usageai.providers import BY_ID
+    from usageai.providers import gemini_cli as gc
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(gc.Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(storage, "get_credential", lambda pid: creds.get(pid))
+    return app_mod.UsageApp(providers=[BY_ID["geminicli"]], http=object(), tray=_Tray())
+
+
+def test_gemini_cli_non_si_attiva_da_solo(tmp_path, monkeypatch):
+    from usageai.providers import gemini_cli as gc
+    _creds_cli(tmp_path)                                   # Gemini CLI collegata su questo PC
+    a = _app_gemini_cli(tmp_path, monkeypatch, {})
+    assert a.active_providers() == []                      # senza la spunta non si controlla
+    a = _app_gemini_cli(tmp_path, monkeypatch, {"geminicli": gc.AUTO})
+    assert [(p.id, c) for p, c in a.active_providers()] == [("geminicli", gc.AUTO)]
+    # una credenziale incollata prima (qualsiasi valore) resta valida: si usa sempre il login della CLI
+    a = _app_gemini_cli(tmp_path, monkeypatch, {"geminicli": "incollata prima"})
+    assert [p.id for p, _ in a.active_providers()] == ["geminicli"]
+
+
+def test_gemini_cli_token_scaduto_senza_notifica(tmp_path, monkeypatch):
+    from usageai.providers import gemini_cli as gc
+    _creds_cli(tmp_path, scaduto=True)
+    a = _app_gemini_cli(tmp_path, monkeypatch, {"geminicli": gc.AUTO})
+    a.settings.auth_alerts_enabled = True
+    a.check_once()
+    assert a.errors["geminicli"] == gc.SCADUTO
+    assert not any("accesso" in t.lower() for t, _ in a.tray.notes)   # niente «accesso a Gemini CLI scaduto»
+    assert "geminicli" not in a.auth_warned
+
+
+def _impostazioni_gemini_cli(monkeypatch, configured, spunta):
+    """Apre le Impostazioni, mette o toglie la spunta di Gemini CLI se serve e salva; le credenziali di on_save."""
+    tk = pytest.importorskip("tkinter")
+    import gc as gcmod
+    from usageai import settings_ui
+    from usageai.providers import PROVIDERS
+    trovati: dict = {}
+    vero_bottone, vero_check = settings_ui.ttk.Button, settings_ui.ttk.Checkbutton
+
+    def spia_bottone(*a, **k):
+        if k.get("text") == "Salva":
+            trovati["salva"] = k["command"]
+        return vero_bottone(*a, **k)
+
+    def spia_check(*a, **k):
+        if k.get("text") == "Usa il login di Gemini CLI di questo PC":
+            trovati["spunta"] = k["variable"]
+        return vero_check(*a, **k)
+    monkeypatch.setattr(settings_ui.ttk, "Button", spia_bottone)
+    monkeypatch.setattr(settings_ui.ttk, "Checkbutton", spia_check)
+    vero_tk = tk.Tk
+
+    class TkCheSalva(vero_tk):
+        def mainloop(self, n=0):
+            def fai():
+                trovati["iniziale"] = trovati["spunta"].get()
+                if spunta is not None:
+                    trovati["spunta"].set(spunta)
+                trovati["salva"]()
+            self.after(200, fai)
+            super().mainloop(n)
+    monkeypatch.setattr(settings_ui.tk, "Tk", TkCheSalva)
+    salvate = []
+    try:
+        settings_ui.open_settings(Settings(), PROVIDERS, configured, {}, autostart=False,
+                                  on_save=lambda s, c, a: salvate.append(c), _autoclose_ms=4000)
+    except tk.TclError as e:   # nessun display
+        pytest.skip(f"nessun display: {e}")
+    finally:
+        trovati.pop("salva", None)
+        trovati.pop("spunta", None)
+        gcmod.collect()
+    return trovati.get("iniziale"), salvate
+
+
+def test_impostazioni_spunta_gemini_cli(monkeypatch):
+    from usageai.providers import gemini_cli as gc
+    iniziale, salvate = _impostazioni_gemini_cli(monkeypatch, {"claude": True}, None)
+    assert iniziale is False and salvate == [{}]                       # spenta di default, nulla cambia
+    iniziale, salvate = _impostazioni_gemini_cli(monkeypatch, {"claude": True}, True)
+    assert salvate == [{"geminicli": gc.AUTO}]                          # spunta messa: si attiva
+    iniziale, salvate = _impostazioni_gemini_cli(monkeypatch, {"geminicli": True}, None)
+    assert iniziale is True and salvate == [{}]                         # già attiva: resta com'è
+    iniziale, salvate = _impostazioni_gemini_cli(monkeypatch, {"geminicli": True}, False)
+    assert salvate == [{"geminicli": None}]                             # spunta tolta: credenziale cancellata

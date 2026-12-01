@@ -336,6 +336,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     cred_vars: dict[str, tk.StringVar] = {}
     remove_vars: dict[str, tk.BooleanVar] = {}
     enabled_vars: dict[str, tk.BooleanVar] = {}
+    richiesta_vars: dict[str, tuple] = {}   # mod. 10: servizi attivati solo dalla spunta (Gemini CLI)
     for p in providers:
         has = configured.get(p.id) or auto.get(p.id)
         on = p.id not in settings.disabled_providers
@@ -344,7 +345,11 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
         ev = tk.BooleanVar(master=root, value=on)
         ttk.Checkbutton(tab, text=f"Controlla {p.name}", variable=ev).grid(row=0, column=0, sticky="w")
         enabled_vars[p.id] = ev
-        if configured.get(p.id):
+        su_richiesta = getattr(p, "su_richiesta", None)
+        if su_richiesta:
+            status = ("Attivo: usa il login trovato su questo PC." if configured.get(p.id)
+                      else "Spento: metti la spunta qui sotto per attivarlo.")
+        elif configured.get(p.id):
             status = "Configurato. Lascia vuoto il campo per non cambiare la credenziale."
         elif auto.get(p.id):
             status = "Trovato da solo su questo PC: non serve fare nulla."
@@ -352,13 +357,19 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
             status = "Non configurato: incolla la credenziale per attivarlo."
         ttk.Label(tab, text=status, foreground="#2e7d32" if has else "#666").grid(
             row=1, column=0, sticky="w", pady=(6, 0))
-        ttk.Label(tab, text=p.credential_label).grid(row=2, column=0, sticky="w", pady=(10, 0))
-        var = tk.StringVar(master=root)
-        ttk.Entry(tab, textvariable=var, show="•", width=56).grid(row=3, column=0, sticky="we", pady=2)
-        cred_vars[p.id] = var
+        if su_richiesta:   # mod. 10: niente da incollare, solo la spunta (spenta di default)
+            sv = tk.BooleanVar(master=root, value=bool(configured.get(p.id)))
+            ttk.Checkbutton(tab, text=getattr(p, "su_richiesta_testo", "Attiva"), variable=sv).grid(
+                row=3, column=0, sticky="w", pady=(10, 0))
+            richiesta_vars[p.id] = (sv, su_richiesta)
+        else:
+            ttk.Label(tab, text=p.credential_label).grid(row=2, column=0, sticky="w", pady=(10, 0))
+            var = tk.StringVar(master=root)
+            ttk.Entry(tab, textvariable=var, show="•", width=56).grid(row=3, column=0, sticky="we", pady=2)
+            cred_vars[p.id] = var
         ttk.Label(tab, text=p.help, foreground="#444", justify="left", wraplength=430).grid(
             row=4, column=0, sticky="w", pady=(6, 0))
-        if configured.get(p.id):
+        if configured.get(p.id) and not su_richiesta:
             rv = tk.BooleanVar(master=root, value=False)
             ttk.Checkbutton(tab, text="Cancella la credenziale salvata", variable=rv).grid(
                 row=5, column=0, sticky="w", pady=(10, 0))
@@ -434,6 +445,9 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
             messagebox.showerror("Valore non valido", msg, parent=root)
             return
         creds: dict[str, str | None] = {}
+        for pid, (sv, valore) in richiesta_vars.items():   # mod. 10: spunta messa (salva) o tolta (cancella)
+            if sv.get() != bool(configured.get(pid)):
+                creds[pid] = valore if sv.get() else None
         for pid, var in cred_vars.items():
             value = var.get().strip()
             if value:

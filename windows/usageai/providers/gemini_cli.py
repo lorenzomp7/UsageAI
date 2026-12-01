@@ -11,9 +11,16 @@ mai (D21). Fonte: CodexBar docs/gemini.md («OAuth credentials», «API endpoint
   remainingFraction e resetTime; per modello vince la frazione più bassa; gruppi Pro, Flash e Flash Lite.
 
 Il token **non si rinnova** qui (servirebbe il client secret estratto dall'installazione della CLI): se è scaduto
-si chiede di aprire Gemini CLI. Dal 18/06/2026 Google non dà più queste quote agli account personali, AI Pro e
-Ultra: loadCodeAssist risponde 200 con ineligibleTiers[].reasonCode = UNSUPPORTED_CLIENT e retrieveUserQuota 403
-(SUBSCRIPTION_REQUIRED); restano gli account Standard, Enterprise e Workspace.
+si chiede di aprire Gemini CLI, come errore normale (ApiError): niente notifica «accesso scaduto», perché il token
+della CLI scade ogni ora e si rinnova solo usando la CLI.
+
+Non si attiva da solo (decisione della revisione): solo con la spunta «Usa il login di Gemini CLI di questo PC»
+nella scheda Gemini CLI delle Impostazioni (spenta di default), che salva la credenziale AUTO. Una credenziale già
+salvata prima resta valida.
+
+Dal 18/06/2026 Google non dà più queste quote agli account personali, AI Pro e Ultra: loadCodeAssist risponde
+200 con ineligibleTiers[].reasonCode = UNSUPPORTED_CLIENT e retrieveUserQuota 403 (SUBSCRIPTION_REQUIRED);
+restano gli account Standard, Enterprise e Workspace.
 
 Privacy: il token si legge al momento e non si copia; la risposta di loadCodeAssist (contiene l'id del progetto)
 non va nelle risposte salvate.
@@ -27,7 +34,7 @@ from pathlib import Path
 
 from ..core import Window, parse_datetime
 from . import base
-from .base import ApiError, AuthError, Provider, number, parse_json
+from .base import ApiError, Provider, number, parse_json
 
 AUTO = "auto:gemini-cli"
 LOAD_URL = "https://cloudcode-pa.googleapis.com/v1internal:loadCodeAssist"
@@ -57,18 +64,18 @@ def _leggi(path: Path) -> dict | None:
 
 
 def leggi_token(path, now: datetime) -> str:
-    """access_token del login della CLI. AuthError se il file o il token mancano, o se il token è scaduto
-    (expiry_date in millisecondi): niente rinnovo qui."""
+    """access_token del login della CLI. ApiError se il file o il token mancano, o se il token è scaduto
+    (expiry_date in millisecondi): niente rinnovo qui, e niente AuthError (nessuna notifica «accesso scaduto»)."""
     data = _leggi(Path(path))
     token = data.get("access_token") if data else None
     if not isinstance(token, str) or not token.strip():
-        raise AuthError(NON_COLLEGATA)
+        raise ApiError(NON_COLLEGATA)
     exp = number(data.get("expiry_date"))
     if exp is not None and exp > 0:
         if exp > 1e12:
             exp /= 1000
         if exp <= now.timestamp():
-            raise AuthError(SCADUTO)
+            raise ApiError(SCADUTO)
     return token.strip()
 
 
@@ -216,9 +223,12 @@ class GeminiCliProvider(Provider):
     help = ("Niente da incollare: serve Gemini CLI installata e collegata su questo PC (file "
             "%USERPROFILE%\\.gemini\\oauth_creds.json). È un conteggio diverso da quello dell'app web, e può essere "
             "un altro account.")
+    # Solo con la spunta nelle Impostazioni (spenta di default): settings_ui salva questo valore come credenziale.
+    su_richiesta = AUTO
+    su_richiesta_testo = "Usa il login di Gemini CLI di questo PC"
 
     def auto_credential(self) -> str | None:
-        return AUTO if creds_file().is_file() else None
+        return None   # mai da solo, anche se Gemini CLI è collegata
 
     def fetch(self, credential: str, http, cache: dict, now: datetime | None = None,
               path: Path | None = None) -> list[Window]:
@@ -230,7 +240,7 @@ class GeminiCliProvider(Provider):
 
         status, text = _post_json(http, LOAD_URL, headers, LOAD_BODY, salva=False)   # contiene l'id del progetto
         if status == 401:
-            raise AuthError(SCADUTO)
+            raise ApiError(SCADUTO, status, text)
         lca: dict = {}
         if status == 200:
             try:
@@ -247,7 +257,7 @@ class GeminiCliProvider(Provider):
         p = progetto(lca)
         status, text = _post_json(http, QUOTA_URL, headers, {"project": p} if p else {})
         if status == 401:
-            raise AuthError(SCADUTO)
+            raise ApiError(SCADUTO, status, text)
         if status != 200:
             if any(s in text for s in _SEGNALI) or (status == 403 and segnalato and _tier(lca) != "standard-tier"):
                 raise ApiError(FUORI_DA_GOOGLE, status, text)

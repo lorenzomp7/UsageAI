@@ -76,6 +76,8 @@ def load_settings() -> Settings:
         s.balance_low = float(bl)
     if isinstance(raw.get("expiry_alerts_enabled"), bool):   # mod. 52
         s.expiry_alerts_enabled = raw["expiry_alerts_enabled"]
+    if raw.get("reserve_pct") in (0, 10, 20, 30) and not isinstance(raw.get("reserve_pct"), bool):   # mod. 43
+        s.reserve_pct = int(raw["reserve_pct"])
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:

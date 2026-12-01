@@ -268,3 +268,106 @@ def test_upcoming_resets_menu_items():
     items = prossimi_reset.voci(App(), Pystray)
     assert items[0].text == "Oggi" or items[0].text == "Domani"
     assert all(not i.enabled for i in items)
+
+
+# ---------- mod. 43: riserva settimanale ----------
+
+from usageai import piu  # noqa: E402
+from usageai.core import Settings  # noqa: E402
+
+RESET_W = NOW + timedelta(days=2)
+
+
+def _reserve(util, notified=frozenset(), reserve=20, now=NOW, resets_at=RESET_W):
+    return piu.reserve_alerts([week(util, resets_at)], reserve, set(notified), now, UTC)
+
+
+def test_reserve_alerts_at_75_then_80_once():
+    alerts, keys = _reserve(74.9)
+    assert alerts == []
+    alerts, keys = _reserve(75.0, keys)
+    assert [a.title for a in alerts] == ["Claude · Settimana: 5% prima della riserva"]
+    assert alerts[0].text == "Sei al 75%: la riserva del 20% parte dall'80%. reset dom 12:00 (tra 2 g 0 h)"
+    assert _reserve(77.0, keys)[0] == []                       # nessuna ripetizione
+    alerts, keys = _reserve(81.0, keys)
+    assert [a.title for a in alerts] == ["Claude · Settimana: sei nella riserva"]
+    assert alerts[0].text == ("Sei all'81%: oltre questo punto usi il 20% tenuto per le emergenze. "
+                              "reset dom 12:00 (tra 2 g 0 h)")
+    assert _reserve(90.0, keys)[0] == []
+
+
+def test_reserve_jump_gives_only_inside():
+    _, keys = _reserve(70.0)
+    alerts, keys = _reserve(85.0, keys)
+    assert [a.title for a in alerts] == ["Claude · Settimana: sei nella riserva"]
+    assert any(":riserva5:" in k for k in keys)
+
+
+def test_reserve_keys_leave_after_reset_and_off_cases():
+    _, keys = _reserve(81.0)
+    assert len(keys) == 2
+    later = RESET_W + timedelta(minutes=1)
+    alerts, keys2 = piu.reserve_alerts([week(5.0, RESET_W + WEEK)], 20, keys, later, UTC)
+    assert alerts == [] and keys2 == set()
+    assert _reserve(95.0, reserve=0)[0] == []                  # riserva 0: niente
+    alerts, _ = piu.reserve_alerts([session(95.0, NOW + H5)], 20, set(), NOW, UTC)
+    assert alerts == []                                         # sessioni brevi escluse
+
+
+def test_reserve_line():
+    assert piu.reserve_line(week(63.0, RESET_W), 20) == "Riserva 20%: libera fino all'80% (ora 63%)"
+    assert piu.reserve_line(week(84.0, RESET_W), 20) == "Sei nella riserva: 84% (libera fino all'80%)"
+    assert piu.reserve_line(week(63.0, RESET_W), 30) == "Riserva 30%: libera fino al 70% (ora 63%)"
+    assert piu.reserve_line(week(63.0, RESET_W), 0) is None
+    assert piu.reserve_line(session(63.0, NOW + H5), 20) is None
+
+
+def test_reserve_settings_saved_and_read(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    storage.save_settings(Settings(reserve_pct=20))
+    assert storage.load_settings().reserve_pct == 20
+    for bad in (15, True, "20", None):
+        (storage.data_dir() / "config.json").write_text(json.dumps({"reserve_pct": bad}), encoding="utf-8")
+        assert storage.load_settings().reserve_pct == 0, bad
+
+
+def test_reserve_in_app_and_menu(tmp_path, monkeypatch):
+    now = datetime.now(UTC)
+    p = _Flaky([week(82.0, now + timedelta(days=2))])
+    a = _app(tmp_path, monkeypatch, [p])
+    a.settings = replace(a.settings, reserve_pct=20)
+    alerts = a.check_once()
+    assert [x.title for x in alerts if "riserva" in x.title] == ["Claude · Settimana: sei nella riserva"]
+    assert "      Sei nella riserva: 82% (libera fino all'80%)" in a.menu_lines()
+    assert not [x for x in a.check_once() if "riserva" in x.title]   # salvato in caches["piu"]
+    assert a.caches["piu"]["reserve_notified"]
+
+
+def _save_settings_window(monkeypatch, settings):
+    """Apre le Impostazioni, preme Invio (Salva) e restituisce le impostazioni salvate e gli errori mostrati."""
+    tk = pytest.importorskip("tkinter")
+    from usageai import settings_ui
+    from usageai.providers import PROVIDERS
+    saved, errors = [], []
+    monkeypatch.setattr(settings_ui.messagebox, "showerror", lambda *a, **k: errors.append(a))
+
+    def fake_mainloop(self, n=0):
+        self.update()
+        self.event_generate("<Return>")
+        self.update()
+        try:
+            self.destroy()
+        except tk.TclError:
+            pass
+    monkeypatch.setattr(tk.Tk, "mainloop", fake_mainloop)
+    try:
+        settings_ui.open_settings(settings, PROVIDERS, {}, {}, autostart=False,
+                                  on_save=lambda s, c, a: saved.append(s))
+    except tk.TclError as e:  # nessun display (Linux senza X)
+        pytest.skip(f"nessun display: {e}")
+    return saved, errors
+
+
+def test_settings_window_keeps_reserve(monkeypatch):
+    saved, errors = _save_settings_window(monkeypatch, Settings(reserve_pct=20))
+    assert errors == [] and [s.reserve_pct for s in saved] == [20]

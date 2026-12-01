@@ -106,6 +106,7 @@ class Settings:
     auth_alerts_enabled: bool = True     # avviso quando l'accesso a un servizio scade
     expiry_alerts_enabled: bool = False   # mod. 52: avviso 3 giorni prima della scadenza dei crediti
     balance_low: float = 5.0             # mod. 14: sotto questa cifra il saldo è «basso»
+    reserve_pct: int = 0                 # mod. 43: riserva dei periodi lunghi (0, 10, 20 o 30)
     unused_alerts_enabled: bool = False  # mod. 5: avviso di quota non usata (spento di default)
     unused_long_hours: int = 12
     unused_long_pct: int = 40

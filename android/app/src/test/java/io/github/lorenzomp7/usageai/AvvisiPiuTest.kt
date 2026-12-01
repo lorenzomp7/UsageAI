@@ -132,4 +132,52 @@ class AvvisiPiuTest {
         assertEquals(20, upcomingResets(many, now, utc).sumOf { it.second.size })
         assertTrue(upcomingResets(emptyList(), now, utc).isEmpty())
     }
+
+    // ---------- mod. 43: riserva settimanale ----------
+
+    private val resetW: Instant = now.plus(Duration.ofDays(2))
+
+    private fun reserve(util: Double, notified: Set<String> = emptySet(), pct: Int = 20, at: Instant = now) =
+        reserveAlerts(listOf(week(util, resetW)), pct, notified, at, utc)
+
+    @Test fun reserveAlertsAt75Then80Once() {
+        var (alerts, keys) = reserve(74.9)
+        assertTrue(alerts.isEmpty())
+        reserve(75.0, keys).let { alerts = it.first; keys = it.second }
+        assertEquals(listOf("Claude · Settimana: 5% prima della riserva"), alerts.map { it.title })
+        assertEquals("Sei al 75%: la riserva del 20% parte dall'80%. reset dom 12:00 (tra 2 g 0 h)", alerts[0].text)
+        assertTrue(reserve(77.0, keys).first.isEmpty())
+        reserve(81.0, keys).let { alerts = it.first; keys = it.second }
+        assertEquals(listOf("Claude · Settimana: sei nella riserva"), alerts.map { it.title })
+        assertEquals("Sei all'81%: oltre questo punto usi il 20% tenuto per le emergenze. reset dom 12:00 (tra 2 g 0 h)",
+            alerts[0].text)
+        assertTrue(reserve(90.0, keys).first.isEmpty())
+    }
+
+    @Test fun reserveJumpGivesOnlyInside() {
+        val keys = reserve(70.0).second
+        val (alerts, next) = reserve(85.0, keys)
+        assertEquals(listOf("Claude · Settimana: sei nella riserva"), alerts.map { it.title })
+        assertTrue(next.any { it.contains(":riserva5:") })
+    }
+
+    @Test fun reserveKeysLeaveAfterResetAndOffCases() {
+        val keys = reserve(81.0).second
+        assertEquals(2, keys.size)
+        val later = resetW.plus(min(1))
+        val (alerts, next) = reserveAlerts(listOf(week(5.0, resetW.plus(Duration.ofDays(7)))), 20, keys, later, utc)
+        assertTrue(alerts.isEmpty())
+        assertTrue(next.isEmpty())
+        assertTrue(reserve(95.0, pct = 0).first.isEmpty())
+        assertTrue(reserveAlerts(listOf(session(95.0, now.plus(h(5)))), 20, emptySet(), now, utc).first.isEmpty())
+    }
+
+    @Test fun reserveLineText() {
+        assertEquals("Riserva 20%: libera fino all'80% (ora 63%)", reserveLine(week(63.0, resetW), 20))
+        assertEquals("Sei nella riserva: 84% (libera fino all'80%)", reserveLine(week(84.0, resetW), 20))
+        assertEquals("Riserva 30%: libera fino al 70% (ora 63%)", reserveLine(week(63.0, resetW), 30))
+        assertNull(reserveLine(week(63.0, resetW), 0))
+        assertNull(reserveLine(session(63.0, now.plus(h(5))), 20))
+        assertEquals(listOf(0, 10, 20, 30), RESERVE_OPTIONS)
+    }
 }

@@ -53,6 +53,7 @@ class MainActivity : Activity() {
     private lateinit var expiryBox: CheckBox                 // mod. 52
     private lateinit var balanceLowField: EditText           // mod. 14
     private lateinit var prossimiBox: LinearLayout           // mod. 49
+    private lateinit var reserveSpinner: android.widget.Spinner   // mod. 43
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
@@ -219,6 +220,14 @@ class MainActivity : Activity() {
         expiryBox = check("Crediti in scadenza: avviso 3 giorni prima (Perplexity, reset di Codex)")   // mod. 52 e 46
         col.addView(indent(text("Saldo prepagato basso sotto (nella valuta del saldo)", 14f)))
         balanceLowField = field("5").apply { inputType = InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL }.also { col.addView(indent(it)) }
+        // mod. 43: riserva dei periodi lunghi, una per tutti i servizi
+        col.addView(text("Riserva settimanale (periodi lunghi)", 14f).apply { setPadding(0, dp(8), 0, 0) })
+        reserveSpinner = android.widget.Spinner(this).apply {
+            adapter = android.widget.ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                RESERVE_OPTIONS.map { if (it == 0) "Nessuna" else "$it%" })
+        }.also { col.addView(it) }
+        col.addView(text("Avviso quando mancano 5 punti alla riserva e quando ci entri; la barra mostra la parte tenuta da parte.",
+            12f, dim = 0.6f))
         col.addView(button("Salva impostazioni") { saveSettings() })
 
         col.addView(text(
@@ -298,12 +307,14 @@ class MainActivity : Activity() {
                 row.addView(PaceBarView(this).apply {
                     set(w.utilization, paceMarker(w, now))
                     setPadding(0, dp(4), 0, dp(4))
+                    reservePct = if (w.isLong) AvvisiPiuPrefs.reserve(this@MainActivity) else 0   // mod. 43
                 })
                 row.addView(text(formatReset(w.resetsAt, now), 13f, dim = 0.7f))
                 forecastText(w, now)?.let { row.addView(text(it, 13f, dim = 0.7f)) }
                 // mod. 2: riserva o deficit e budget, sempre per i periodi lunghi
                 if (w.isLong) paceLine(w, now)?.let { row.addView(text("Ritmo: $it", 13f, dim = 0.7f)) }
                 todayText(w, state[w.key])?.let { row.addView(text("Oggi: ${it.removePrefix("oggi ")}", 13f, dim = 0.7f)) }
+                reserveLine(w, AvvisiPiuPrefs.reserve(this))?.let { row.addView(text(it, 13f, dim = 0.7f)) }   // mod. 43
                 // mod. 7: servizio in errore da più di 2 controlli, da quando il dato è fermo
                 if (windowHasError(w, errors.keys)) staleDataText(w.fetchedAt, now, 2 * CHECK_INTERVAL_MS)?.let { row.addView(text(it, 13f, dim = 0.5f)) }
                 servicesBox.addView(row)
@@ -371,6 +382,7 @@ class MainActivity : Activity() {
         }
         expiryBox.isChecked = SaldiPrefs.expiryAlertOn(this)   // mod. 52
         balanceLowField.setText(SaldiPrefs.lowThresholdText(this))   // mod. 14
+        reserveSpinner.setSelection(RESERVE_OPTIONS.indexOf(AvvisiPiuPrefs.reserve(this)).coerceAtLeast(0))   // mod. 43
     }
 
     private fun saveSettings() {
@@ -421,6 +433,7 @@ class MainActivity : Activity() {
             store.quietHours = QuietHours(quietBox.isChecked, quietStart, quietEnd)
             SaldiPrefs.setLowThreshold(this, balanceLow)   // mod. 14
             SaldiPrefs.setExpiryAlertOn(this, expiryBox.isChecked)   // mod. 52
+            AvvisiPiuPrefs.setReserve(this, RESERVE_OPTIONS[reserveSpinner.selectedItemPosition.coerceIn(0, RESERVE_OPTIONS.size - 1)])   // mod. 43
             UsageWorker.applySetting(this)
             ResetAlarm.update(this)
             // mod. 25 e 39: notifiche spente → notifica fissa e icone spariscono subito (riaccese: tornano subito)

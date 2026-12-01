@@ -15,7 +15,7 @@ from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from . import saldi   # mod. 14 e 52
-from . import dato_fermo, prossimi_reset   # mod. 7, 49
+from . import dato_fermo, piu, prossimi_reset   # mod. 7, 43, 49
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
@@ -171,6 +171,7 @@ class UsageApp:
         storico.registra(storage.data_dir(), fresh, now)   # mod. 21
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
         alerts = alerts + saldi.avvisi(self, now)   # mod. 52
+        alerts = alerts + piu.avvisi(self, now)   # mod. 43, 44, 55, 58
         storage.save_state(self.state, self.caches)
         self.deliver(alerts, now)   # mod. 5, 38
         return alerts
@@ -320,6 +321,9 @@ class UsageApp:
                     pt = pace_line(w, now)
                     if pt:
                         lines.append(f"      Ritmo: {pt}")
+                rl = piu.reserve_line(w, self.settings.reserve_pct)   # mod. 43
+                if rl:
+                    lines.append(f"      {rl}")
                 if w.is_long:
                     tt = today_text(w, self.state.get(w.key))
                     if tt:

@@ -1,0 +1,106 @@
+"""Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43).
+
+È la stessa logica di AvvisiPiuLogic.kt dell'app Android (stessi nomi in snake_case). Gli insiemi delle chiavi già
+avvisate stanno in caches["piu"] (state.json), che l'app salva subito dopo il controllo.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+
+from .core import Alert, Window, format_reset, pct_al, round_pct
+
+log = logging.getLogger("usageai")
+
+# ---------- mod. 43: riserva settimanale ----------
+
+# Riserva tenuta da parte sui periodi lunghi (settimana e mese), una sola per tutti i servizi (D11).
+RESERVE_OPTIONS = [0, 10, 20, 30]
+
+
+def _pct_dal(n: int) -> str:
+    """«dal 70%», «dall'80%»: la preposizione «da» con l'articolo."""
+    return "d" + pct_al(n)
+
+
+def reserve_line(w: Window, reserve_pct: int) -> str | None:
+    """«Riserva 20%: libera fino all'80% (ora 63%)», oppure «Sei nella riserva: 84% (libera fino all'80%)»."""
+    if reserve_pct <= 0 or w.is_info or not w.is_long:
+        return None
+    free = 100 - reserve_pct
+    now = round_pct(w.utilization)
+    if w.utilization >= free:
+        return f"Sei nella riserva: {now}% (libera fino {pct_al(free)})"
+    return f"Riserva {reserve_pct}%: libera fino {pct_al(free)} (ora {now}%)"
+
+
+def _reset_key(w: Window) -> int:
+    return int(w.resets_at.timestamp()) if w.resets_at is not None else 0
+
+
+def reserve_alerts(windows: list[Window], reserve_pct: int, notified: set[str], now: datetime,
+                   tz=None) -> tuple[list[Alert], set[str]]:
+    """Avvisi della riserva e nuovo insieme delle chiavi già avvisate (come reserveAlerts in AvvisiPiuLogic.kt).
+
+    «5% prima della riserva» a 100 − R − 5, «sei nella riserva» a 100 − R; una volta per finestra. Chi salta tutte
+    e due le soglie insieme riceve solo «sei nella riserva». Le chiavi con il reset passato (o senza reset e senza
+    più la finestra) escono dall'insieme."""
+    keys = {w.key for w in windows}
+
+    def still_valid(k: str) -> bool:
+        tail = k.rsplit(":", 1)[-1]
+        if not tail.isdigit():
+            return False
+        reset = int(tail)
+        return reset > now.timestamp() if reset > 0 else k.split(":riserva")[0] in keys
+    kept = {k for k in notified if isinstance(k, str) and still_valid(k)}
+    if not 1 <= reserve_pct <= 99:
+        return [], kept
+    free = 100 - reserve_pct
+    alerts: list[Alert] = []
+    for w in windows:
+        if w.is_info or not w.is_long:
+            continue
+        near = f"{w.key}:riserva5:{_reset_key(w)}"
+        inside = f"{w.key}:riserva:{_reset_key(w)}"
+        now_pct = round_pct(w.utilization)
+        reset = format_reset(w.resets_at, now, tz)
+        if w.utilization >= free:
+            if inside not in kept:
+                alerts.append(Alert(inside, f"{w.full_label}: sei nella riserva",
+                                    f"Sei {pct_al(now_pct)}: oltre questo punto usi il {reserve_pct}% "
+                                    f"tenuto per le emergenze. {reset}"))
+            kept |= {inside, near}
+        elif w.utilization >= free - 5:
+            if near not in kept:
+                alerts.append(Alert(near, f"{w.full_label}: 5% prima della riserva",
+                                    f"Sei {pct_al(now_pct)}: la riserva del {reserve_pct}% parte "
+                                    f"{_pct_dal(free)}. {reset}"))
+            kept.add(near)
+    return alerts, kept
+
+
+# ---------- tutto insieme, per l'app ----------
+
+# Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio).
+PIU_CACHE = "piu"
+
+
+def _saved_set(cache: dict, name: str) -> set[str]:
+    v = cache.get(name)
+    return {k for k in v if isinstance(k, str)} if isinstance(v, list) else set()
+
+
+def avvisi(app, now: datetime) -> list[Alert]:
+    """Avvisi in più di un controllo. Un errore qui non ferma mai il controllo: finisce nel log."""
+    cache = app.caches.setdefault(PIU_CACHE, {})
+    windows = [w for ws in app.windows.values() for w in ws]
+    out: list[Alert] = []
+    try:   # mod. 43: riserva settimanale
+        alerts, new = reserve_alerts(windows, app.settings.reserve_pct, _saved_set(cache, "reserve_notified"), now)
+        if new or "reserve_notified" in cache:
+            cache["reserve_notified"] = sorted(new)
+        out += alerts
+    except Exception:
+        log.exception("avvisi della riserva")
+    return out

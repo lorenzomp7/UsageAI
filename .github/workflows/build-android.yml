@@ -86,7 +86,8 @@ jobs:
           "$BUILD_TOOLS/zipalign" -c -p 4 UsageAI-Wear-non-firmato.apk
 
       # Mod. 30: i permessi dell'APK del telefono sono fissati in app/permessi-attesi.txt (uno per riga, in ordine):
-      # se una libreria nuova ne aggiunge uno, la build si ferma qui. Le dimensioni degli APK restano nel log.
+      # se una libreria nuova ne aggiunge uno, la build si ferma qui. L'APK dell'orologio non deve averne nessuno
+      # (neanche dichiarati): altrimenti la build si ferma. Le dimensioni degli APK restano nel log.
       - name: Permessi e dimensioni degli APK
         run: |
           "$BUILD_TOOLS/aapt2" dump permissions UsageAI-non-firmato.apk \
@@ -102,11 +103,19 @@ jobs:
             echo "::error::I permessi dell'APK del telefono sono cambiati (confronto con android/app/permessi-attesi.txt)"
             exit 1
           }
-          ls -l UsageAI-non-firmato.apk UsageAI-Wear-non-firmato.apk 2>/dev/null || true
-          if [ -f UsageAI-Wear-non-firmato.apk ]; then   # mod. 30: solo da leggere (l'orologio non chiede permessi)
-            echo "Permessi dell'APK dell'orologio:"
-            "$BUILD_TOOLS/aapt2" dump permissions UsageAI-Wear-non-firmato.apk || true
+          "$BUILD_TOOLS/aapt2" dump permissions UsageAI-Wear-non-firmato.apk > permessi-wear-aapt2.txt
+          echo "Permessi dell'APK dell'orologio (atteso: nessuno):"
+          cat permessi-wear-aapt2.txt
+          if ! grep -q '^package: ' permessi-wear-aapt2.txt; then
+            echo "::error::aapt2 non ha dato un elenco di permessi leggibile per l'APK dell'orologio"
+            exit 1
           fi
+          grep -v -e '^package: ' -e '^[[:space:]]*$' permessi-wear-aapt2.txt > permessi-wear.txt || true
+          diff -u /dev/null permessi-wear.txt || {
+            echo "::error::L'APK dell'orologio deve avere un elenco di permessi vuoto, invece ha: $(tr '\n' ' ' < permessi-wear.txt)(una libreria nuova nel modulo wear? Va tolta, oppure la scelta va rivista e questo controllo aggiornato)"
+            exit 1
+          }
+          ls -l UsageAI-non-firmato.apk UsageAI-Wear-non-firmato.apk
 
       # Fuori da main: APK di prova firmato con debug.keystore, installabile ma non pubblicabile.
       - name: Firma di prova (debug.keystore)

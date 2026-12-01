@@ -294,8 +294,8 @@ che corrisponde (tabella di CodexBar, `docs/refresh-loop.md`):
 | …da 1 a 4 ore | 15 min |
 | Altrimenti | 30 min |
 
-Dei log di Claude Code e Codex si guardano solo i nomi e le date dei file di oggi e di ieri (al massimo 200 voci),
-mai il contenuto. Il menu dell'icona non segnala quando si apre: conta il clic sull'icona (che fa «Aggiorna ora»).
+Dei log di Claude Code e Codex si guardano solo i nomi e le date dei file di oggi e di ieri (al massimo 200 voci
+per Claude Code e 200 per Codex; i progetti di Claude Code dal più attivo), mai il contenuto. Il menu dell'icona non segnala quando si apre: conta il clic sull'icona (che fa «Aggiorna ora»).
 Con l'avviso di reset acceso vale sempre il controllo più vicino fra i due. Ogni scelta finisce in
 `%APPDATA%\UsageAI\usageai.log` («controllo adattivo: prossimo controllo fra 2 min»).
 

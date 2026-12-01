@@ -16,11 +16,12 @@ Windows (D19):
 delle Impostazioni: pystray non segnala l'apertura del menu.
 
 Privacy: dei log di Claude Code e Codex si leggono solo i nomi e le date dei file (stat), mai il contenuto, al
-massimo 200 voci per controllo.
+massimo 200 file di Claude Code e 200 di Codex per controllo.
 """
 from __future__ import annotations
 
 import logging
+import os
 import sys
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -31,7 +32,7 @@ MINIMO_MIN = 2
 MASSIMO_MIN = 30
 INATTIVO_S = 3600            # PC inattivo da più di 1 ora: come a batteria
 ATTIVITA_RECENTE = timedelta(minutes=5)
-VOCI_MAX = 200               # voci delle cartelle dei log guardate al massimo per controllo
+VOCI_MAX = 200               # voci delle cartelle dei log guardate al massimo per controllo, per Claude e per Codex
 
 
 def ritardo_min(now: datetime, ultima_interazione: datetime | None, ultima_attivita: datetime | None,
@@ -51,67 +52,81 @@ def ritardo_min(now: datetime, ultima_interazione: datetime | None, ultima_attiv
     return MASSIMO_MIN
 
 
-def _mtime(p: Path) -> float | None:
-    try:
-        st = p.stat()
-    except OSError:
-        return None
-    return st.st_mtime
-
-
 def _cartelle_del_giorno(sessions: Path, giorni: list[date]) -> list[Path]:
     """Codex scrive in sessions/AAAA/MM/GG: solo le cartelle di oggi e di ieri."""
     return [sessions / f"{g.year:04d}" / f"{g.month:02d}" / f"{g.day:02d}" for g in giorni]
 
 
-def attivita_locale(now: datetime, cartelle_c, cartelle_x, limite: int = VOCI_MAX, tz=None) -> datetime | None:
+def _voci(d: Path, resto: list[int] | None = None):
+    """(percorso, è una cartella, data di modifica) delle voci di d, una alla volta, solo nomi e date (os.scandir:
+    su Windows la data arriva con l'elenco). Con `resto` ogni voce costa 1 e ci si ferma a 0."""
+    try:
+        with os.scandir(d) as it:
+            for e in it:
+                if resto is not None:
+                    if resto[0] <= 0:
+                        return
+                    resto[0] -= 1
+                try:
+                    yield Path(e.path), e.is_dir(), e.stat().st_mtime
+                except OSError:
+                    continue
+    except OSError:
+        return
+
+
+PROGETTI_MAX = 2000          # cartelle dei progetti di Claude Code elencate al massimo (solo nomi e date)
+_RECENTI: dict[str, float] = {}   # progetto di Claude Code → data del suo .jsonl più recente all'ultimo controllo
+
+
+def attivita_locale(now: datetime, cartelle_c, cartelle_x, limite: int = VOCI_MAX, tz=None,
+                    memoria: dict | None = None) -> datetime | None:
     """Data di modifica più recente dei log *.jsonl di Claude Code e Codex di oggi e ieri, o None.
 
-    Solo nomi e date dei file (nessun contenuto letto), al massimo `limite` voci in tutto. Claude Code: le cartelle
-    dei progetti dalla modificata più di recente, poi i loro file. Codex: le cartelle sessions/AAAA/MM/GG di oggi e
-    di ieri. Un file modificato prima di ieri non conta.
+    Solo nomi e date dei file (nessun contenuto letto). Limite separato: al massimo `limite` file di Claude Code e
+    `limite` file di Codex, così tanti progetti di Claude Code non lasciano Codex senza controllo.
+    Claude Code: le cartelle dei progetti (al massimo PROGETTI_MAX, solo nomi e date) in ordine di data del loro
+    .jsonl più recente visto al controllo prima (un file che cresce non cambia la data della cartella), poi della
+    cartella; poi i loro file. Codex: le cartelle sessions/AAAA/MM/GG di oggi e di ieri. Un file modificato prima di
+    ieri non conta. `memoria`: le date dei .jsonl per progetto fra un controllo e l'altro (per i test).
     """
+    memoria = _RECENTI if memoria is None else memoria
     oggi = now.astimezone(tz).date()
     giorni = [oggi, oggi - timedelta(days=1)]
     inizio = datetime.combine(giorni[-1], datetime.min.time(), tzinfo=now.astimezone(tz).tzinfo).timestamp()
-    resto = [max(0, limite)]
     migliore: list[float] = []
 
-    def guarda(p: Path) -> None:
-        if resto[0] <= 0:
-            return
-        resto[0] -= 1
-        if p.suffix != ".jsonl":
-            return
-        m = _mtime(p)
-        if m is not None and m >= inizio:
-            migliore.append(m)
-
-    def figli(d: Path):
-        """Voci della cartella una alla volta (si smette di leggere appena finisce il limite)."""
-        try:
-            if d.is_dir():
-                for p in d.iterdir():
-                    if resto[0] <= 0:
-                        return
-                    yield p
-        except OSError:
-            return
-
+    # Claude Code
+    resto = [max(0, limite)]
+    progetti: list[tuple[float, Path]] = []
+    elencati = [PROGETTI_MAX]
     for base in cartelle_c:
-        progetti = []
-        for d in figli(Path(base)):
-            resto[0] -= 1
-            m = _mtime(d)
-            if m is not None and d.is_dir():
-                progetti.append((m, d))
-        for _, d in sorted(progetti, key=lambda x: -x[0]):
-            for f in figli(d):
-                guarda(f)
+        for d, cartella, m in _voci(Path(base), elencati):
+            if cartella:
+                progetti.append((max(m, memoria.get(str(d), 0.0)), d))
+    visto: dict[str, float] = {}
+    for _, d in sorted(progetti, key=lambda x: -x[0]):
+        if resto[0] <= 0:
+            break
+        for f, cartella, m in _voci(d, resto):
+            if not cartella and f.suffix == ".jsonl":
+                if visto.get(str(d), -1.0) < m:   # il .jsonl più recente del progetto in questo controllo
+                    visto[str(d)] = m
+                if m >= inizio:
+                    migliore.append(m)
+    # la memoria tiene solo i progetti che ci sono ancora; quelli non guardati questa volta restano come prima
+    nuova = {str(d): memoria[str(d)] for _, d in progetti if str(d) in memoria}
+    nuova.update(visto)
+    memoria.clear()
+    memoria.update(nuova)
+
+    # Codex: limite tutto suo
+    resto = [max(0, limite)]
     for base in cartelle_x:
         for d in _cartelle_del_giorno(Path(base) / "sessions", giorni):
-            for f in figli(d):
-                guarda(f)
+            for f, cartella, m in _voci(d, resto):
+                if not cartella and f.suffix == ".jsonl" and m >= inizio:
+                    migliore.append(m)
     if not migliore:
         return None
     return datetime.fromtimestamp(max(migliore), tz=timezone.utc)

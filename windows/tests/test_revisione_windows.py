@@ -398,3 +398,79 @@ def test_prezzi_personali_scarta_solo_le_voci_non_valide_e_avvisa_una_volta(tmp_
             {"aggiornato": None, "prezzi": {}, "scartate": ["x"]}
     finally:
         prezzi.carica_locali(tmp_path / "manca")
+
+
+# ---------- mod. 32: controllo adattivo con tanti progetti ----------
+
+def _log(path, quando):
+    import os
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("{}", encoding="utf-8")
+    os.utime(path, (quando.timestamp(), quando.timestamp()))
+
+
+def _data_cartella(d, quando):
+    import os
+    os.utime(d, (quando.timestamp(), quando.timestamp()))
+
+
+def test_attivita_locale_oltre_200_progetti_codex_non_resta_senza_controllo(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from usageai import adattivo
+    adesso = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    claude, codex = tmp_path / "projects", tmp_path / "codex"
+    for i in range(250):   # più progetti del limite, con log vecchi (prima di ieri)
+        _log(claude / f"p{i:03d}" / "s.jsonl", adesso - timedelta(days=5))
+    _log(codex / "sessions" / "2026" / "12" / "01" / "r.jsonl", adesso - timedelta(minutes=3))
+    t = adattivo.attivita_locale(adesso, [claude], [codex], tz=timezone.utc, memoria={})
+    assert t is not None and abs((t - (adesso - timedelta(minutes=3))).total_seconds()) < 1
+
+
+def test_attivita_locale_ordina_per_data_dei_file_non_della_cartella(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from usageai import adattivo
+    adesso = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    claude = tmp_path / "projects"
+    for i in range(250):
+        _log(claude / f"p{i:03d}" / "s.jsonl", adesso - timedelta(hours=3))
+        _data_cartella(claude / f"p{i:03d}", adesso - timedelta(hours=3))
+    attivo = claude / "p-attivo" / "sessione.jsonl"
+    _log(attivo, adesso - timedelta(minutes=30))
+    _data_cartella(attivo.parent, adesso - timedelta(minutes=30))   # sessione appena creata: cartella recente
+    memoria: dict = {}
+    t = adattivo.attivita_locale(adesso, [claude], [], tz=timezone.utc, memoria=memoria)
+    assert abs((t - (adesso - timedelta(minutes=30))).total_seconds()) < 1
+    assert memoria[str(attivo.parent)] == pytest.approx((adesso - timedelta(minutes=30)).timestamp())
+    # Dopo: la sessione continua (il file cresce, la cartella resta vecchia) e le cartelle degli altri progetti
+    # cambiano data (file tolti o rinominati). Con l'ordine per data della cartella p-attivo finirebbe oltre il
+    # limite; con la data del suo .jsonl visto al controllo prima resta in testa.
+    dopo = adesso + timedelta(minutes=20)
+    _log(attivo, dopo - timedelta(minutes=1))
+    _data_cartella(attivo.parent, adesso - timedelta(days=3))
+    for i in range(250):
+        _data_cartella(claude / f"p{i:03d}", adesso - timedelta(hours=1))
+    t = adattivo.attivita_locale(dopo, [claude], [], tz=timezone.utc, memoria=memoria)
+    assert abs((t - (dopo - timedelta(minutes=1))).total_seconds()) < 1
+    senza_memoria = adattivo.attivita_locale(dopo, [claude], [], tz=timezone.utc, memoria={})
+    assert senza_memoria is not None and senza_memoria < dopo - timedelta(hours=1)   # la prova: serve la memoria
+    # la memoria tiene solo i progetti che ci sono ancora
+    import shutil
+    shutil.rmtree(attivo.parent)
+    adattivo.attivita_locale(dopo, [claude], [], tz=timezone.utc, memoria=memoria)
+    assert str(attivo.parent) not in memoria and len(memoria) <= 250
+
+
+def test_attivita_locale_limite_per_claude_e_per_codex(tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from usageai import adattivo
+    adesso = datetime(2026, 12, 1, 12, 0, tzinfo=timezone.utc)
+    claude, codex = tmp_path / "projects", tmp_path / "codex"
+    for i in range(10):
+        _log(claude / "p" / f"s{i}.jsonl", adesso - timedelta(hours=1))
+        _log(codex / "sessions" / "2026" / "12" / "01" / f"r{i}.jsonl", adesso - timedelta(hours=2))
+    assert adattivo.attivita_locale(adesso, [claude], [codex], limite=0, tz=timezone.utc, memoria={}) is None
+    # limite 3: 3 file di Claude Code e 3 di Codex
+    t = adattivo.attivita_locale(adesso, [], [codex], limite=3, tz=timezone.utc, memoria={})
+    assert abs((t - (adesso - timedelta(hours=2))).total_seconds()) < 1
+    t = adattivo.attivita_locale(adesso, [claude], [codex], limite=3, tz=timezone.utc, memoria={})
+    assert abs((t - (adesso - timedelta(hours=1))).total_seconds()) < 1

@@ -11,7 +11,7 @@ package io.github.lorenzomp7.usageai
  * - L'account principale non cambia: chiavi e stato di oggi restano.
  */
 
-const val MAX_ACCOUNTS = 2   // compreso il principale
+const val MAX_ACCOUNTS = 3   // compreso il principale (mod. 60)
 
 /** Account in più di [service], numero [n] (2..MAX_ACCOUNTS), con il nome scelto dall'utente. */
 data class ExtraAccount(val service: String, val n: Int, val name: String) {

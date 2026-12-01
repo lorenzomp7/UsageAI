@@ -55,6 +55,20 @@ def test_next_account_number():
     assert conti.next_account_number(full[1:], "claude") == 2
 
 
+def test_up_to_three_accounts_per_service():
+    """Mod. 60: fino a 3 account per servizio, compreso il principale."""
+    assert conti.MAX_ACCOUNTS == 3
+    cliente = {"service": "claude", "n": 3, "name": "Cliente"}
+    assert conti.is_account_id("claude:@3") and not conti.is_account_id("claude:@4")
+    assert conti.next_account_number([LAVORO], "claude") == 3
+    assert conti.next_account_number([LAVORO, cliente], "claude") is None
+    nuovi, creds = conti.applica_scheda([LAVORO], set(), "claude", "Cliente", "sk-3")
+    assert nuovi == [LAVORO, cliente] and creds == {"claude:@3": "sk-3"}
+    assert conti.parse_accounts([LAVORO, cliente, {"service": "claude", "n": 3, "name": "Doppio"}]) == [LAVORO, cliente]
+    s = Settings(accounts=[cliente, LAVORO])
+    assert [p.id for p in conti.con_account([FakeProvider("claude", "Claude")], s)] == ["claude", "claude:@3", "claude:@2"]
+
+
 def test_con_account_puts_accounts_after_their_service():
     claude, codex = FakeProvider("claude", "Claude"), FakeProvider("codex", "ChatGPT/Codex")
     s = Settings(accounts=[{"service": "codex", "n": 2, "name": "Casa"}, LAVORO])
@@ -114,8 +128,8 @@ def test_applica_scheda():
         (([], set(), "claude", "Lavoro", ""), "Credenziale"),
         (([LAVORO], set(), "claude", "lavoro", "sk"), "C'è già"),
     ]
-    if conti.MAX_ACCOUNTS == 2:
-        errors.append((([LAVORO], set(), "claude", "Altro", "sk"), "Al massimo 2 account"))
+    cliente = {"service": "claude", "n": 3, "name": "Cliente"}
+    errors.append((([LAVORO, cliente], set(), "claude", "Altro", "sk"), "Al massimo 3 account"))
     for args, text in errors:
         with pytest.raises(ValueError, match=text):
             conti.applica_scheda(*args)

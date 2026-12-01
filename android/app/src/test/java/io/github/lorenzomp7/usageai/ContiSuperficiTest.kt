@@ -188,4 +188,55 @@ class ContiSuperficiTest {
         assertNull(after["claude:@2:five_hour"]?.lastUtil)
         assertEquals(10.0, after["codex:primary"]?.lastUtil)
     }
+    // ---------- mod. 60: fino a 3 account e scelta dell'account nel widget ----------
+
+    @Test fun upToThreeAccountsPerService() {
+        assertEquals(3, MAX_ACCOUNTS)
+        val two = ExtraAccount("claude", 2, "Lavoro")
+        val three = ExtraAccount("claude", 3, "Cliente")
+        assertEquals(2, nextAccountNumber(emptyList(), "claude"))
+        assertEquals(3, nextAccountNumber(listOf(two), "claude"))
+        assertNull(nextAccountNumber(listOf(two, three), "claude"))
+        assertTrue(isAccountId("claude:@3"))
+        assertFalse(isAccountId("claude:@4"))
+        assertEquals(listOf(two, three), decodeAccounts(encodeAccounts(listOf(two, three))))
+        // Stesso nome nello stesso servizio: vince il primo.
+        assertEquals(listOf(two), decodeAccounts("claude:@2=Lavoro;claude:@3=lavoro"))
+    }
+
+    @Test fun multiWidgetCanShowAnAccount() {
+        val spec = decodeMultiSpec("look=bar;auto=0;count=1;services=claude:@2,codex,claude:@9,nessuno:@2")
+        assertFalse(spec.auto)
+        assertEquals(listOf("claude:@2", "codex"), spec.services)
+        assertEquals(spec, decodeMultiSpec(encodeMultiSpec(spec)))
+
+        val main70 = win("claude", "seven_day", 70.0)
+        val acc = accountWindows(listOf(win("claude", "five_hour", 30.0, label = "Sessione 5 ore"),
+            win("claude", "seven_day", 90.0)), lavoro)
+        val codex = win("codex", "primary", 50.0)
+        val windows = listOf(main70) + acc + codex
+        val names = mapOf("claude" to "Claude", "claude:@2" to "Claude · Lavoro", "codex" to "ChatGPT/Codex")
+        val active = setOf("claude", "claude:@2", "codex")
+
+        val chosen = multiSlots(MultiSpec(auto = false, services = listOf("claude:@2", "claude", "codex")), windows, active, now, names)
+        assertEquals(listOf("claude:@2", "claude", "codex"), chosen.map { it.provider })
+        assertEquals(acc[1], chosen[0].window)        // la più critica dell'account (90%)
+        assertEquals(main70, chosen[1].window)        // il servizio scelto: solo il principale (non il 90% dell'account)
+        assertEquals("Claude · Lavoro", slotCaption(chosen[0], now).first)
+        assertEquals("Claude", slotCaption(chosen[1], now).first)
+
+        // Account spento o tolto: «servizio spento», con il nome se noto.
+        val off = multiSlots(MultiSpec(auto = false, services = listOf("claude:@2")), windows, setOf("claude"), now, names)
+        assertEquals(MultiSlot("claude:@2", null, "servizio spento", "Claude · Lavoro"), off.single())
+        // Senza nomi passati il posto resta com'era (compatibile con i widget già configurati).
+        assertEquals(MultiSlot("codex", codex, null), multiSlots(MultiSpec(auto = false, services = listOf("codex")),
+            windows, active, now).single())
+        // Nome da names in slotCaption, poi PROVIDER_NAMES, poi l'id.
+        assertEquals("Claude · Lavoro", slotCaption(MultiSlot("claude:@2", null, "nessun dato"), now, names = names).first)
+        assertEquals("claude:@2", slotCaption(MultiSlot("claude:@2", null, "nessun dato"), now).first)
+
+        // Più critici in automatico: resta la più critica di tutto il servizio (account compresi).
+        val auto = multiSlots(MultiSpec(auto = true, count = 3), windows, active, now, names)
+        assertEquals(listOf(acc[1], codex), auto.map { it.window })
+    }
 }

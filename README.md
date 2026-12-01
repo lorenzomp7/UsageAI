@@ -28,7 +28,7 @@ Ci sono due app che fanno la stessa cosa:
 | Dove la vedi | Notifiche + widget nella Home (la finestra più critica di ogni servizio, la più critica in alto) | Icona nella barra delle notifiche con la % della finestra più critica; menu con tutti i servizi |
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
-| Più account | Fino a 2 per servizio (pulsante «Aggiungi account») | Fino a 2 per servizio (scheda «Account») |
+| Più account | Fino a 3 per servizio (pulsante «Aggiungi account») | Fino a 3 per servizio (scheda «Account») |
 | Costo | Gratis | Gratis |
 | Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
 | Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
@@ -170,12 +170,17 @@ si salvano con «Salva».
   conosce), letto dallo storico. Compare da 3 misure in su. Non c'è nel widget elenco ridotto a una riga, nel widget
   3×3, nell'anello né nel menu di Windows (lì c'è la finestra «Storico…»).
 - **Più account per lo stesso servizio**: per esempio un Claude personale e uno «Lavoro». Oltre al principale puoi
-  aggiungere un account per servizio, con un nome (da 1 a 20 caratteri, senza `: ; , =`). Su Android: pulsante
+  aggiungere fino a 2 account per servizio (3 in tutto), ognuno con un nome (da 1 a 20 caratteri, senza `: ; , =`). Su Android: pulsante
   «Aggiungi account» nella sezione del servizio (c'è quando il principale è configurato), poi «Incolla» la sua
   credenziale; ogni account ha «Incolla», «Codice» (se il servizio lo ha), «Rinomina» e «Togli». Su Windows: scheda
   «Account» delle Impostazioni (servizio, nome e credenziale; per togliere, la casella accanto all'account), poi ogni
   account ha una sua scheda per cambiare la credenziale. Le righe dell'account stanno con quelle del servizio, con il
   nome davanti («Lavoro · Sessione 5 ore»); avvisi, storico e widget funzionano come per il principale.
+  - **Widget per account (solo Android)**: nel widget «UsageAI · più servizi», con «Servizi scelti da te», ogni
+    account è una scelta a sé («Claude · Lavoro», subito dopo il suo servizio); scegliendo il servizio («Claude») si
+    vede solo il principale. Con «I più critici» conta la finestra più critica di tutto il servizio, account
+    compresi. Il widget ad anello e quello 3×3 restano per servizio; non c'è un selettore dell'account in alto:
+    tutte le righe stanno nella sezione del servizio.
   - **Niente «Accedi» per gli account in più**: il login nell'app usa i cookie del sito, che sono uno solo per sito,
     e un secondo accesso sostituirebbe il principale. Si usano «Incolla» o «Codice». Anche il login trovato sul PC
     (CLI di Codex, Grok, Kimi) vale solo per il principale.

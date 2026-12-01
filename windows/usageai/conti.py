@@ -1,6 +1,6 @@
 """Account in più per lo stesso servizio (mod. 20 e 60, D13 e D14). Come ContiLogic.kt e Conti.kt su Android.
 
-- Un account in più ha il numero 2 (fino a MAX_ACCOUNTS compreso il principale) e l'id «servizio:@n», es. «claude:@2».
+- Un account in più ha il numero 2 o 3 (MAX_ACCOUNTS compreso il principale) e l'id «servizio:@n», es. «claude:@2».
   È la chiave della sua credenziale nella Gestione credenziali di Windows («cred:claude:@2»), del suo errore, della
   sua cache e del suo stato. Nome e numero stanno in chiaro in config.json (Settings.accounts): non sono segreti.
 - Le sue finestre hanno provider = servizio («claude») e chiave «claude:@2:five_hour», etichetta «Lavoro · …».
@@ -13,7 +13,7 @@ from dataclasses import replace
 from .core import PROVIDER_NAMES
 from .providers.base import AuthError, Provider
 
-MAX_ACCOUNTS = 2   # compreso il principale
+MAX_ACCOUNTS = 3   # compreso il principale (mod. 60)
 FORBIDDEN = ":;,="
 
 

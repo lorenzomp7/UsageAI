@@ -93,7 +93,10 @@ class MultiWidgetConfigActivity : Activity() {
         col.addView(text("Widget con più servizi", 24f, bold = true))
 
         val savedSpec = MultiConfig.spec(this, widgetId)
-        val services = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }
+        // mod. 60: anche gli account in più, subito dopo il loro servizio («Claude · Lavoro»)
+        val accounts = Conti.servizi(this)
+        val services = SERVICES.flatMap { s -> listOf(s) + accounts.filter { accountBase(it.id) == s.id } }
+            .filter { store.isEnabled(it.id) && store.hasCredential(it.id) }
         if (services.isEmpty()) {
             val explanation = if (savedSpec == null) {
                 "Nessun servizio è configurato e attivo in UsageAI, quindi il widget non viene aggiunto. " +
@@ -169,8 +172,9 @@ class MultiWidgetConfigActivity : Activity() {
             setPadding(dp(32), 0, 0, 0)
         }
         // Servizi configurati e accesi; uno scelto prima e ora spento resta in elenco, segnato, per poterlo togliere.
+        val accountNames = ContiPrefs.list(this).associate { accountId(it.service, it.n) to "${PROVIDER_NAMES[it.service] ?: it.service} · ${it.name}" }
         val options = services.map { it.id to it.name } +
-            chosen.filter { c -> services.none { it.id == c } }.map { it to "${PROVIDER_NAMES[it] ?: it} (spento)" }
+            chosen.filter { c -> services.none { it.id == c } }.map { it to "${accountNames[it] ?: PROVIDER_NAMES[it] ?: it} (spento)" }
         for ((sid, name) in options) {
             serviceNames[sid] = name
             val cb = CheckBox(this).apply {

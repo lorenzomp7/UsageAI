@@ -51,7 +51,8 @@ fun decodeMultiSpec(text: String?): MultiSpec {
     }.toMap()
     val count = map["count"]?.toIntOrNull()?.takeIf { it in MULTI_COUNTS } ?: 1
     val services = (map["services"] ?: "").split(',').map { it.trim() }
-        .filter { it in PROVIDER_NAMES.keys }.distinct().take(MULTI_MAX)
+        .filter { it in PROVIDER_NAMES.keys || isAccountId(it) && accountBase(it) in PROVIDER_NAMES.keys }   // mod. 60
+        .distinct().take(MULTI_MAX)
     val auto = map["auto"] != "0" || services.isEmpty()
     return MultiSpec(look = WidgetLook.of(map["look"]), auto = auto, count = count, services = if (auto) emptyList() else services)
 }
@@ -59,23 +60,32 @@ fun decodeMultiSpec(text: String?): MultiSpec {
 private val MULTI_COUNTS = setOf(1, 3, 4)
 private const val MULTI_MAX = 4
 
-/** Un posto nel widget: la finestra da disegnare, oppure null con il motivo («nessun dato», «servizio spento»). */
-data class MultiSlot(val provider: String, val window: UsageWindow?, val message: String?)
+/**
+ * Un posto nel widget: la finestra da disegnare, oppure null con il motivo («nessun dato», «servizio spento»).
+ * [provider] è il servizio o l'id di un account in più («claude:@2», mod. 60); [name] il nome da mostrare, se noto.
+ */
+data class MultiSlot(val provider: String, val window: UsageWindow?, val message: String?, val name: String? = null)
 
 /**
- * Posti da disegnare. Più critici: la finestra più critica di ogni servizio attivo, poi le più critiche fra
- * queste ([criticalFirst]), al massimo [MultiSpec.count]. Servizi scelti: la più critica di ognuno, nell'ordine
- * scelto; un servizio spento o non configurato (fuori da [active]) dice «servizio spento», uno senza finestre «nessun dato».
+ * Posti da disegnare. Più critici: la finestra più critica di ogni servizio attivo (account in più compresi), poi
+ * le più critiche fra queste ([criticalFirst]), al massimo [MultiSpec.count]. Servizi scelti: la più critica di
+ * ognuno, nell'ordine scelto; un servizio spento o non configurato (fuori da [active]) dice «servizio spento», uno
+ * senza finestre «nessun dato». Mod. 60: un servizio scelto mostra solo le finestre del principale, un account in più
+ * («claude:@2») solo le sue (windowOwner); [names] dà il nome da mostrare («Claude · Lavoro»).
  */
-fun multiSlots(spec: MultiSpec, windows: List<UsageWindow>, active: Set<String>, now: Instant): List<MultiSlot> {
+fun multiSlots(
+    spec: MultiSpec, windows: List<UsageWindow>, active: Set<String>, now: Instant, names: Map<String, String> = emptyMap(),
+): List<MultiSlot> {
     if (spec.auto) {
         val perService = windows.filter { it.provider in active }.groupBy { it.provider }.values
             .mapNotNull { mostCritical(it, now) }
-        return criticalFirst(perService, now).take(spec.count).map { MultiSlot(it.provider, it, null) }
+        return criticalFirst(perService, now).take(spec.count).map { MultiSlot(it.provider, it, null, names[it.provider]) }
     }
     return spec.services.map { p ->
-        if (p !in active) MultiSlot(p, null, "servizio spento")
-        else mostCriticalOf(p, windows, now)?.let { MultiSlot(p, it, null) } ?: MultiSlot(p, null, "nessun dato")
+        val name = names[p]
+        if (p !in active) MultiSlot(p, null, "servizio spento", name)
+        else mostCritical(windows.filter { windowOwner(it) == p }, now)?.let { MultiSlot(p, it, null, name) }
+            ?: MultiSlot(p, null, "nessun dato", name)
     }
 }
 
@@ -115,8 +125,11 @@ private const val MULTI_MAX_AREA = 1_200_000.0
  * Le due righe sotto il disegno (mod. 63.3): il servizio e quando arriva il reset in forma compatta
  * («tra 3h20», «ven 09:00»); senza reset «nessun reset»; senza finestra il motivo («nessun dato»).
  */
-fun slotCaption(slot: MultiSlot, now: Instant, zone: ZoneId = ZoneId.systemDefault()): Pair<String, String> {
-    val name = PROVIDER_NAMES[slot.provider] ?: slot.provider
+fun slotCaption(
+    slot: MultiSlot, now: Instant, zone: ZoneId = ZoneId.systemDefault(), names: Map<String, String> = PROVIDER_NAMES,
+): Pair<String, String> {
+    // mod. 60: «Claude · Lavoro» per un account in più (nome nel posto o in [names])
+    val name = slot.name ?: names[slot.provider] ?: PROVIDER_NAMES[slot.provider] ?: slot.provider
     val w = slot.window ?: return name to (slot.message ?: "")
     return name to (compactWhen(w.resetsAt, now, zone) ?: "nessun reset")
 }

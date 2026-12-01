@@ -51,6 +51,10 @@ PROVIDER_NAMES = {
     "kimi": "Kimi Code",
     "zai": "z.ai",
     "deepseek": "DeepSeek",
+    "moonshot": "Moonshot (API)",   # mod. 47: saldi prepagati delle API
+    "xai": "xAI (API)",
+    "deepinfra": "DeepInfra",
+    "fal": "fal",
 }
 
 

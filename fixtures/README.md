@@ -15,6 +15,7 @@ Risposte d'esempio dei servizi, usate dai test di **entrambe** le app
 | `claude/usage-extra-reset.codexbar_docs.json` | Spesa extra attiva e blocco `cedar_ember` dei reset | Costruita sui nomi dei campi della documentazione e dei test di [CodexBar](https://github.com/steipete/CodexBar) (MIT) |
 | `copilot/user-*.CopilotUsageModelsTests_swift.json` | Copilot con crediti AI (`token_based_billing`, `credits_used`, quote del mese) | Test `CopilotUsageModelsTests.swift` di CodexBar (MIT) |
 | `zai/quota-limit*.codexbar_tests.json` | z.ai con le finestre del Coding Plan (`TOKENS_LIMIT` e `CREDIT_LIMIT`) e gli strumenti MCP (`TIME_LIMIT`) | Test `ProviderPluginDetailsParityTests.swift` di CodexBar (MIT) |
+| `moonshot/balance*.costruita.json`, `xai/prepaid-balance.costruita.json`, `deepinfra/checklist*.costruita.json`, `fal/billing*.costruita.json` | Mod. 47: saldi prepagati di Moonshot (anche con debito), xAI (centesimi con il segno invertito), DeepInfra (anche sospeso e da pagare) e fal (saldo come stringa e risposta senza `credits`) | **Costruite**, non registrate: forma dai plugin e dalla documentazione di CodexBar (MIT, `moonshot.ts`, `xai.js`, `deepinfra.js`, `fal.js`), numeri inventati. **Da confermare con una registrazione** (campo `_nota` in ogni file) |
 | `<servizio>/registrate/` | Risposte vere registrate con Proxelar e pulite | `tools/sanifica_registrazione.py`, vedi `docs/registrare-risposte.md` |
 
 Le fixture prese dai test di altri progetti riportano solo dati d'esempio (numeri e date inventati da quei

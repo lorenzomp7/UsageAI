@@ -119,7 +119,7 @@ class DiagnosiTest {
         assertEquals("mistral", serviceOfUrl("https://admin.mistral.ai/subscription"))
         assertEquals("openrouter", serviceOfUrl("https://openrouter.ai/api/v1/key"))
         assertEquals("kimi", serviceOfUrl("https://api.kimi.com/coding/v1/usages"))
-        assertEquals("kimi", serviceOfUrl("https://api.moonshot.cn/v1/x"))
+        assertEquals("moonshot", serviceOfUrl("https://api.moonshot.cn/v1/x"))   // mod. 47: saldo della piattaforma API
         assertEquals("aggiornamenti",
             serviceOfUrl("https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/update-android.json"))
         assertEquals("example.org", serviceOfUrl("https://Example.org/a"))

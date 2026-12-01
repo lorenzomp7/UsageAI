@@ -18,6 +18,10 @@ Servizi supportati:
 | **Kimi Code** | Settimana, finestre brevi (es. 5 ore), spesa extra del mese e credito extra | Chiave API di Kimi Code | Da solo, se usi la CLI di Kimi Code; altrimenti chiave API |
 | **z.ai** (GLM Coding Plan) | Sessione 5 ore, settimana e strumenti MCP del Coding Plan | Chiave API («cn:» davanti per bigmodel.cn) | Chiave API |
 | **DeepSeek** | Saldo prepagato (ricaricato e omaggio) | Chiave API | Chiave API |
+| **Moonshot (API)** | Saldo prepagato della piattaforma API (contanti, buoni, debito) | Chiave API («cn:» davanti per moonshot.cn) | Chiave API |
+| **xAI (API)** | Saldo prepagato della piattaforma API di xAI (non Grok) | Team ID e chiave di gestione | Team ID e chiave di gestione |
+| **DeepInfra** | Saldo prepagato, importo da pagare, sospensione | Chiave API | Chiave API |
+| **fal** | Saldo dei crediti | Chiave API (con la lettura della fatturazione) | Chiave API (con la lettura della fatturazione) |
 
 La chat normale di ChatGPT non ha un contatore di consumo: di OpenAI si leggono solo i limiti di Codex.
 
@@ -202,6 +206,10 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **OpenRouter**: crea una chiave su openrouter.ai/settings/keys. Per avere un avviso utile dalle un limite di spesa (giornaliero, settimanale o mensile).
 - **z.ai**: crea una chiave API su z.ai (GLM Coding Plan) e incollala. Se il tuo account è sulla piattaforma cinese (open.bigmodel.cn), scrivi `cn:` prima della chiave, per esempio `cn:abc123…`.
 - **DeepSeek**: crea una chiave su platform.deepseek.com → API keys (inizia con `sk-`) e incollala. UsageAI legge solo il saldo prepagato.
+- **Moonshot (API)**: crea una chiave API su platform.moonshot.ai (Console → API keys) e incollala. Per la piattaforma cinese scrivi `cn:` prima della chiave. È diversa dalla chiave di Kimi Code.
+- **xAI (API)**: su console.x.ai → Settings → Management Keys crea una chiave di gestione con la lettura della fatturazione. Incolla il team ID, uno spazio e la chiave (per esempio `team-123 xai-…`). Le chiavi delle API normali non funzionano. È un servizio diverso da Grok (abbonamento SuperGrok).
+- **DeepInfra**: crea una chiave API su deepinfra.com/dash e incollala.
+- **fal**: su fal.ai/dashboard/keys crea una chiave con il permesso di lettura della fatturazione (preset BILLING o READONLY) e incollala.
 
 ## Claude Code: limiti dalla barra di stato (solo Windows)
 
@@ -353,6 +361,7 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - Mistral legge i budget dalla pagina web dell'abbonamento (non da un'API): è la seconda più fragile dopo Gemini.
 - OpenRouter usa l'API ufficiale e documentata. Gli orari di reset dei limiti della chiave sono calcolati (mezzanotte UTC, lunedì per i settimanali, il primo del mese per i mensili).
 - z.ai e DeepSeek usano le chiavi API ufficiali; per z.ai i limiti arrivano da un indirizzo non documentato (lo stesso di CodexBar), il saldo di DeepSeek dall'API documentata. DeepSeek ha solo la riga informativa del saldo, senza percentuale: se lo scegli in un widget mostra «nessun dato». Il reset della sessione di 5 ore viene scartato se z.ai lo dà più lontano di 5 ore.
+- Moonshot (API), xAI (API), DeepInfra e fal usano le API documentate dei saldi, una chiamata per controllo; come DeepSeek hanno solo la riga informativa «Saldo» (valgono la soglia del saldo basso, nella valuta del saldo). xAI legge il saldo «registrato», che a metà del ciclo di fatturazione può essere più alto di quello che vedi nella console. Le risposte d'esempio dei test sono costruite: vanno confermate con una registrazione vera. Il saldo delle API di Anthropic e OpenAI non si può leggere con una chiave API: per questo non ci sono.
 - Grok legge solo i crediti di SuperGrok tramite il login della CLI (o «Codice», che usa lo stesso accesso); i limiti dell'app grok.com non sono ancora coperti.
 - «Codice» per Codex e Grok usa gli identificativi client delle CLI ufficiali: i produttori potrebbero cambiarli o limitarli. Per questo restano anche gli altri modi di accesso.
 - Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi.
@@ -367,6 +376,8 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - Le risposte d'esempio condivise dalle due app stanno in `fixtures/`. Per registrarne di vere dal browser (con Proxelar) e pulirle da token e cookie: [docs/registrare-risposte.md](docs/registrare-risposte.md).
 
 Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar, il saldo di DeepSeek dalla documentazione ufficiale di DeepSeek. Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
+
+Saldi di Moonshot, xAI, DeepInfra e fal: dai plugin e dalla documentazione di CodexBar; adattivo e server locale da CodexBar (`docs/refresh-loop.md`, `docs/cli.md`); `pricing.json` e riquadro dall'idea di Token View.
 
 ## Sviluppo
 

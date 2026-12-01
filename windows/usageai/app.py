@@ -38,6 +38,10 @@ USAGE_PAGES = {
     "kimi": "https://www.kimi.com/code",
     "zai": "https://z.ai",
     "deepseek": "https://platform.deepseek.com",
+    "moonshot": "https://platform.moonshot.ai/console",   # mod. 47
+    "xai": "https://console.x.ai",
+    "deepinfra": "https://deepinfra.com/dash/billing",
+    "fal": "https://fal.ai/dashboard/billing",
 }
 log = logging.getLogger("usageai")
 

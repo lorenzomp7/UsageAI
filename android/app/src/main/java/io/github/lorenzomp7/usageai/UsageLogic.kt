@@ -53,6 +53,10 @@ val PROVIDER_NAMES = linkedMapOf(
     "kimi" to "Kimi Code",
     "zai" to "z.ai",
     "deepseek" to "DeepSeek",
+    "moonshot" to "Moonshot (API)",   // mod. 47: saldi prepagati delle API
+    "xai" to "xAI (API)",
+    "deepinfra" to "DeepInfra",
+    "fal" to "fal",
 )
 
 data class UsageWindow(

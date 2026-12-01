@@ -11,6 +11,7 @@ from .kimi import KimiProvider
 from .mistral import MistralProvider
 from .openrouter import OpenRouterProvider
 from .perplexity import PerplexityProvider
+from .saldi_api import DeepInfraProvider, FalProvider, MoonshotProvider, XaiProvider   # mod. 47
 from .zai import ZaiProvider
 
 PROVIDERS: list[Provider] = [
@@ -26,6 +27,10 @@ PROVIDERS: list[Provider] = [
     KimiProvider(),
     ZaiProvider(),
     DeepSeekProvider(),
+    MoonshotProvider(),   # mod. 47
+    XaiProvider(),
+    DeepInfraProvider(),
+    FalProvider(),
 ]
 BY_ID = {p.id: p for p in PROVIDERS}
 

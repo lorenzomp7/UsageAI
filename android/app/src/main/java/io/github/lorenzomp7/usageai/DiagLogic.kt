@@ -99,12 +99,13 @@ private val diagServices = listOf(
     "cursor.com" to "cursor",
     "api.github.com" to "copilot", "github.com" to "copilot",
     "perplexity.ai" to "perplexity",
-    "grok.com" to "grok", "x.ai" to "grok",
+    "grok.com" to "grok", "management-api.x.ai" to "xai", "x.ai" to "grok",
     "mistral.ai" to "mistral",
     "openrouter.ai" to "openrouter",
-    "kimi.com" to "kimi", "moonshot.cn" to "kimi", "moonshot.ai" to "kimi",
+    "kimi.com" to "kimi", "moonshot.cn" to "moonshot", "moonshot.ai" to "moonshot",
     "z.ai" to "zai", "bigmodel.cn" to "zai",
     "deepseek.com" to "deepseek",
+    "deepinfra.com" to "deepinfra", "fal.ai" to "fal",
 )
 
 private fun diagIsId(key: String): Boolean =

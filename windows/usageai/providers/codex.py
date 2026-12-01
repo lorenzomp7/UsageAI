@@ -18,7 +18,6 @@ from __future__ import annotations
 import json
 import os
 import queue
-import shutil
 import subprocess
 import sys
 import threading
@@ -28,7 +27,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..core import Window, parse_datetime, window_label
-from .base import ApiError, AuthError, Provider, cookie_header, from_epoch, number, parse_json, request
+from .base import ApiError, AuthError, Provider, cookie_header, from_epoch, number, parse_json, path_executable, request
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 # Mod. 46: scadenza dei reset dei limiti (forma da CodexBar, MIT: CodexOAuthUsageFetcher.swift). Solo lettura:
@@ -254,7 +253,8 @@ def parse_app_server(result: dict) -> list[Window]:
 # ---------------- codex app-server (JSON-RPC su stdin/stdout) ----------------
 
 def codex_executable() -> str | None:
-    return shutil.which("codex") or shutil.which("codex.cmd") or shutil.which("codex.exe")
+    """La CLI di Codex nelle sole cartelle di PATH, mai nella cartella corrente (vedi base.path_executable)."""
+    return path_executable("codex")
 
 
 def read_with_app_server(exe: str, timeout: float = APP_SERVER_TIMEOUT, popen=subprocess.Popen) -> dict:

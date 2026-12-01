@@ -421,7 +421,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     ttk.Label(acc_tab, text="Aggiungi un account").grid(row=acc_row + 1, column=0, columnspan=2, sticky="w")
     # Solo i servizi che hanno già una credenziale (salvata o trovata sul PC).
     servizi_acc = [(p.name, p.id) for p in providers
-                   if not conti.is_account_id(p.id) and (configured.get(p.id) or auto.get(p.id))]
+                   if not conti.is_account_id(p.id) and p.id not in conti.SENZA_ACCOUNT
+                   and (configured.get(p.id) or auto.get(p.id))]
     acc_service_var = tk.StringVar(value=servizi_acc[0][0] if servizi_acc else "")
     acc_name_var, acc_cred_var = tk.StringVar(), tk.StringVar()
     for i, (label, widget) in enumerate((

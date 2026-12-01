@@ -14,6 +14,8 @@ from .core import PROVIDER_NAMES
 from .providers.base import AuthError, Provider
 
 MAX_ACCOUNTS = 3   # compreso il principale (mod. 60)
+# Servizi letti solo dal login del PC (nessuna credenziale da incollare): un account in più vedrebbe gli stessi dati.
+SENZA_ACCOUNT = frozenset({"geminicli"})
 FORBIDDEN = ":;,="
 
 
@@ -83,7 +85,7 @@ def parse_accounts(raw) -> list[dict]:
         if not isinstance(x, dict):
             continue
         service, n, name = x.get("service"), x.get("n"), x.get("name")
-        if service not in PROVIDER_NAMES or isinstance(n, bool) or not isinstance(n, int):
+        if service not in PROVIDER_NAMES or service in SENZA_ACCOUNT or isinstance(n, bool) or not isinstance(n, int):
             continue
         if not 2 <= n <= MAX_ACCOUNTS or not valid_name(name):
             continue
@@ -95,6 +97,8 @@ def parse_accounts(raw) -> list[dict]:
 
 def next_account_number(accounts: list[dict], service: str) -> int | None:
     """Primo numero libero per un account in più di service, o None se ci sono già MAX_ACCOUNTS account."""
+    if service in SENZA_ACCOUNT:
+        return None
     used = {a["n"] for a in accounts if a.get("service") == service}
     return next((n for n in range(2, MAX_ACCOUNTS + 1) if n not in used), None)
 

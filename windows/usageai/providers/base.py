@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import sys
 from datetime import datetime, timezone
 
 
@@ -169,3 +171,28 @@ def bearer_token(credential: str, what: str) -> str:
     if has_control_chars(token):
         raise AuthError(f"{what} contiene caratteri non validi (a capo, tabulazioni o simili): incollalo di nuovo.")
     return token
+
+
+def _same_dir(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def path_executable(stem: str) -> str | None:
+    """Un programma («amp», «codex») nelle sole cartelle assolute di PATH, mai nella cartella corrente. Non usa
+    shutil.which: su Windows which() guarda sempre prima la cartella corrente, anche con path=, quindi un «.cmd»
+    lasciato lì (per esempio in Download) verrebbe eseguito o nasconderebbe quello vero."""
+    if sys.platform == "win32":
+        exts = [e.strip().lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";") if e.strip()]
+        names = [stem + e for e in (".exe", ".cmd", ".bat", ".com") if not exts or e in exts]
+    else:
+        names = [stem]
+    cwd = os.getcwd()
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip().strip('"')
+        if not folder or not os.path.isabs(folder) or _same_dir(folder, cwd):
+            continue
+        for name in names:
+            found = os.path.join(folder, name)
+            if os.path.isfile(found) and (sys.platform == "win32" or os.access(found, os.X_OK)):
+                return found
+    return None

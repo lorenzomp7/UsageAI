@@ -65,6 +65,8 @@ def load_settings() -> Settings:
     eur = raw.get("eur_per_usd")
     if isinstance(eur, (int, float)) and not isinstance(eur, bool) and math.isfinite(eur) and 0.5 <= eur <= 2:
         s.eur_per_usd = float(eur)
+    if isinstance(raw.get("interval_adaptive"), bool):   # mod. 32
+        s.interval_adaptive = raw["interval_adaptive"]
     dp = raw.get("disabled_providers")
     if isinstance(dp, list):
         s.disabled_providers = sorted({x for x in dp if isinstance(x, str)})

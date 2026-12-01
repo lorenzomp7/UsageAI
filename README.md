@@ -26,7 +26,7 @@ Ci sono due app che fanno la stessa cosa:
 | | Android (`android/`) | Windows (`windows/`) |
 |---|---|---|
 | Dove la vedi | Notifiche + widget nella Home (la finestra più critica di ogni servizio, la più critica in alto) | Icona nella barra delle notifiche con la % della finestra più critica; menu con tutti i servizi |
-| Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
+| Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default), oppure adattivo (2-30) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Costo | Gratis | Gratis |
 | Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
@@ -62,6 +62,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
 | Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
 | Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
+| Controllo adattivo (solo Windows) | spento | L'intervallo che cambia da solo fra 2 e 30 minuti secondo l'uso (vedi sotto) |
 
 Come funzionano:
 
@@ -265,6 +266,26 @@ degli ultimi 7 giorni e i modelli senza prezzo.
   (`message.usage`, `message.model`, `token_count`, `turn_context`…) e i test usano righe costruite. Se con log
   veri i totali restano a 0, mandami una riga di log di Claude Code e una di Codex ripulite dal testo.
 - Si spegne con «Costo stimato dai log di Claude Code e Codex» nelle Impostazioni: da spento non legge nulla.
+
+## Controllo adattivo, server locale e riquadro (solo Windows)
+
+**Controllo adattivo** (Impostazioni → Avvisi, sotto «Controlla ogni (minuti)»; spento di default): al posto
+dell'intervallo fisso UsageAI sceglie da solo ogni quanto controllare, sempre fra 2 e 30 minuti. Vale la prima riga
+che corrisponde (tabella di CodexBar, `docs/refresh-loop.md`):
+
+| Situazione | Prossimo controllo |
+|---|---|
+| PC a batteria, o senza tastiera né mouse da più di un'ora | 30 min |
+| Clic sull'icona, «Aggiorna ora» o Impostazioni salvate da al massimo 5 minuti | 2 min |
+| …da al massimo un'ora | 5 min |
+| Claude Code o Codex hanno scritto un log negli ultimi 5 minuti | 5 min |
+| …da 1 a 4 ore | 15 min |
+| Altrimenti | 30 min |
+
+Dei log di Claude Code e Codex si guardano solo i nomi e le date dei file di oggi e di ieri (al massimo 200 voci),
+mai il contenuto. Il menu dell'icona non segnala quando si apre: conta il clic sull'icona (che fa «Aggiorna ora»).
+Con l'avviso di reset acceso vale sempre il controllo più vicino fra i due. Ogni scelta finisce in
+`%APPDATA%\UsageAI\usageai.log` («controllo adattivo: prossimo controllo fra 2 min»).
 
 ## Registro diagnostico
 

@@ -23,6 +23,7 @@ from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
 from . import costi, storico   # mod. 12 e 21
+from . import adattivo   # mod. 32
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -87,6 +88,7 @@ class UsageApp:
         self.claude_session_windows = None   # mod. 9: finestre di Claude lette col sessionKey
         self.claude_session_time = None      # mod. 9: quando sono state lette
         self.update_info = None              # mod. 35: build nuova trovata in update-windows.json
+        self.ultima_interazione = None   # mod. 32: ultimo clic sull'icona, «Aggiorna ora» o salvataggio
 
     def enable_recording(self, folder=None) -> Registratore:
         """Salva (pulite) le risposte con campi nuovi, finché l'impostazione è accesa."""
@@ -189,7 +191,7 @@ class UsageApp:
     def next_wait(self) -> float:
         """Secondi fino al prossimo controllo. Con l'avviso di reset acceso (mod. 57) il controllo
         parte subito dopo il reset di una finestra quasi esaurita, invece di aspettare l'intervallo."""
-        wait = float(self.settings.interval_min * 60)
+        wait = adattivo.attesa_s(self, datetime.now(timezone.utc)) if self.settings.interval_adaptive else float(self.settings.interval_min * 60)   # mod. 32
         if self.settings.reset_alerts_enabled and self.settings.notifications_enabled:
             now = datetime.now(timezone.utc)
             at = next_reset_check(self.all_windows(), now, self.state)
@@ -248,6 +250,7 @@ class UsageApp:
                 yield pystray.MenuItem(text, lambda *_, page=s.page: webbrowser.open(page))
 
     def refresh_now(self, *_):
+        self.ultima_interazione = datetime.now(timezone.utc)   # mod. 32
         self._wake.set()
 
     # ---------- interfaccia ----------

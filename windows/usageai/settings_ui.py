@@ -289,6 +289,10 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     interval = tk.StringVar(value=str(settings.interval_min))
     ttk.Entry(alerts, textvariable=interval, width=16).grid(row=r, column=1, sticky="w", padx=(8, 0))
     r += 1
+    adaptive_var = check("Adattivo: da 2 a 30 minuti secondo l'uso (al posto del numero qui sopra)",
+                         settings.interval_adaptive, pad=4)   # mod. 32
+    note("2 min dopo un clic sull'icona o «Aggiorna ora», 5 min nell'ora dopo o se Claude Code o Codex stanno "
+         "lavorando, 15 min fino a 4 ore, poi 30 min; 30 min anche a batteria o con il PC inattivo da più di un'ora.")
     auto_var = check("Avvia con Windows", autostart)
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
@@ -383,6 +387,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                 quiet_end=int(quiet_end.get()),
                 disabled_providers=sorted(pid for pid, v in enabled_vars.items() if not v.get()),
                 interval_min=int(interval.get()),
+                interval_adaptive=adaptive_var.get(),   # mod. 32
                 record_responses=record_var.get(),
                 icon_style=next((k for k, v in icon_styles.items() if v == icon_var.get()), "numero"),
                 cost_enabled=cost_var.get(),   # mod. 12

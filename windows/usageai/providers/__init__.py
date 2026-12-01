@@ -9,17 +9,20 @@ from .opencode import OpenCodeProvider
 from .windsurf import WindsurfProvider
 from .deepseek import DeepSeekProvider
 from .gemini import GeminiProvider
+from .gemini_cli import GeminiCliProvider   # mod. 10
 from .grok import GrokProvider
 from .kimi import KimiProvider
 from .mistral import MistralProvider
 from .openrouter import OpenRouterProvider
 from .perplexity import PerplexityProvider
+from .saldi_api import DeepInfraProvider, FalProvider, MoonshotProvider, XaiProvider   # mod. 47
 from .zai import ZaiProvider
 
 PROVIDERS: list[Provider] = [
     ClaudeProvider(),
     CodexProvider(),
     GeminiProvider(),
+    GeminiCliProvider(),   # mod. 10 (solo Windows)
     CursorProvider(),
     CopilotProvider(),
     OpenCodeProvider(),
@@ -32,6 +35,10 @@ PROVIDERS: list[Provider] = [
     KimiProvider(),
     ZaiProvider(),
     DeepSeekProvider(),
+    MoonshotProvider(),   # mod. 47
+    XaiProvider(),
+    DeepInfraProvider(),
+    FalProvider(),
 ]
 BY_ID = {p.id: p for p in PROVIDERS}
 

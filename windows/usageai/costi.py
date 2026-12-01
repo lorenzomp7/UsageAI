@@ -38,6 +38,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from .core import parse_datetime
+from . import prezzi   # mod. 59
 from .prezzi import prezzo
 
 log = logging.getLogger("usageai")
@@ -641,6 +642,15 @@ def loop(app, wait=None, folder: Path | None = None, cartelle=None) -> None:
     while not app._stop.is_set():
         pausa = max(60, app.settings.interval_min * 60)
         if app.settings.cost_enabled:
+            # Mod. 59: prezzi personali e copia di pricing.json a ogni passata (file piccoli); il download lo fa
+            # solo l'app vera (aggiorna_prezzi), al massimo ogni 6 ore, prima della scansione.
+            try:
+                prezzi.carica_locali(folder)
+                scarica = getattr(app, "aggiorna_prezzi", None)
+                if scarica is not None:
+                    scarica()
+            except Exception:
+                log.exception("costo stimato: prezzi non aggiornati")
             try:
                 cc, cx = cartelle if cartelle is not None else (cartelle_claude(), cartelle_codex())
                 nuovo = scansiona(stato, cc, cx)   # non tocca stato: il menu intanto legge quello vecchio

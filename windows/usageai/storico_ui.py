@@ -71,15 +71,15 @@ def open_storico(windows: list, points: list, now: datetime, _autoclose_ms: int 
         root.mainloop()
         return
     labels = [w.full_label for w in windows]
-    choice = tk.StringVar(value=labels[0])
+    choice = tk.StringVar(master=root, value=labels[0])
     ttk.Combobox(outer, textvariable=choice, values=labels, state="readonly", width=50).grid(
         row=0, column=0, sticky="w")
-    header = tk.StringVar()
+    header = tk.StringVar(master=root)
     ttk.Label(outer, textvariable=header).grid(row=1, column=0, sticky="w", pady=(8, 4))
     canvas = tk.Canvas(outer, width=WIDTH, height=HEIGHT, background="white", highlightthickness=0)
     canvas.grid(row=2, column=0)
     ttk.Label(outer, text=storico.LEGENDA, foreground="#666").grid(row=3, column=0, sticky="w", pady=(6, 0))
-    empty = tk.StringVar()
+    empty = tk.StringVar(master=root)
     ttk.Label(outer, textvariable=empty, foreground="#444").grid(row=4, column=0, sticky="w", pady=(4, 0))
 
     def show(*_):

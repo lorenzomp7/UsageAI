@@ -9,6 +9,7 @@ Servizi supportati:
 | **Claude** | Sessione 5 ore, settimana, settimane per modello (anche Fable), spesa extra del mese, reset dei limiti disponibili | Login nell'app, link email o `sessionKey` | `sessionKey`; in più, facoltativa, la barra di stato di Claude Code |
 | **ChatGPT / Codex** | Sessione 5 ore e settimana di Codex, limiti aggiuntivi, spesa del workspace, crediti, reset disponibili | **Codice** (accesso dal browser), login nell'app o cookie | Da solo, se usi la CLI di Codex (tramite `codex app-server`); altrimenti cookie |
 | **Gemini** | Sessione 5 ore e settimana del piano Google AI | Cookie (Google blocca il login nelle app); se la query interna cambia, legge la pagina dei consumi | Cookie |
+| **Gemini CLI** (solo Windows) | Quote per modello della CLI (Pro, Flash, Flash Lite) | – | Spunta «Usa il login di Gemini CLI di questo PC» (spenta di default) |
 | **Cursor** | Uso incluso del mese, pool API e Auto, spesa extra | Login nell'app o `WorkosCursorSessionToken` | `WorkosCursorSessionToken` |
 | **GitHub Copilot** | Crediti AI del mese (o richieste premium), uso aggiuntivo oltre i compresi | **Accedi con GitHub** (codice, vedi sotto) o token GitHub | **Accedi con GitHub** (codice, vedi sotto) o token GitHub |
 | **OpenCode** (anche OpenCode Go) | Sessione 5 ore, settimana e mese di OpenCode Go, saldo Zen | Chiave API di OpenCode Go, login nell'app o cookie | Chiave API o cookie |
@@ -21,6 +22,10 @@ Servizi supportati:
 | **Kimi Code** | Settimana, finestre brevi (es. 5 ore), spesa extra del mese e credito extra | Chiave API di Kimi Code | Da solo, se usi la CLI di Kimi Code; altrimenti chiave API |
 | **z.ai** (GLM Coding Plan) | Sessione 5 ore, settimana e strumenti MCP del Coding Plan | Chiave API («cn:» davanti per bigmodel.cn) | Chiave API |
 | **DeepSeek** | Saldo prepagato (ricaricato e omaggio) | Chiave API | Chiave API |
+| **Moonshot (API)** | Saldo prepagato della piattaforma API (contanti, buoni, debito) | Chiave API («cn:» davanti per moonshot.cn) | Chiave API |
+| **xAI (API)** | Saldo prepagato della piattaforma API di xAI (non Grok) | Team ID e chiave di gestione | Team ID e chiave di gestione |
+| **DeepInfra** | Saldo prepagato, importo da pagare, sospensione | Chiave API | Chiave API |
+| **fal** | Saldo dei crediti | Chiave API (con la lettura della fatturazione) | Chiave API (con la lettura della fatturazione) |
 
 La chat normale di ChatGPT non ha un contatore di consumo: di OpenAI si leggono solo i limiti di Codex.
 
@@ -29,7 +34,7 @@ Ci sono due app che fanno la stessa cosa:
 | | Android (`android/`) | Windows (`windows/`) |
 |---|---|---|
 | Dove la vedi | Notifiche + widget nella Home (la finestra più critica di ogni servizio, la più critica in alto) | Icona nella barra delle notifiche con la % della finestra più critica; menu con tutti i servizi |
-| Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default) |
+| Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default), oppure adattivo (2-30) |
 | Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
 | Più account | Fino a 3 per servizio (pulsante «Aggiungi account») | Fino a 3 per servizio (scheda «Account») |
 | Costo | Gratis | Gratis |
@@ -70,6 +75,9 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
 | Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
 | Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
+| Controllo adattivo (solo Windows) | spento | L'intervallo che cambia da solo fra 2 e 30 minuti secondo l'uso (vedi sotto) |
+| Server locale (solo Windows) | spento | I valori in JSON su `http://127.0.0.1:8787/usage`, solo per i programmi di questo PC |
+| Riquadro sempre in primo piano (solo Windows) | spento | Il piccolo riquadro con le 3 finestre più critiche, sopra alle altre finestre (si accende dal menu dell'icona) |
 
 Come funzionano:
 
@@ -243,6 +251,7 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **Claude**: claude.ai → `F12` → Application → Cookies → `https://claude.ai` → valore di `sessionKey`.
 - **ChatGPT/Codex**: su Android il modo più semplice è **«Codice»**: l'app mostra un codice, apri la pagina di OpenAI, accedi e lo inserisci. Va abilitato una volta in ChatGPT → Impostazioni → Sicurezza («accesso con codice dispositivo per Codex»). In alternativa: chatgpt.com → `F12` → Network → ricarica → clicca una richiesta a chatgpt.com → Request Headers → tutto il valore di `cookie`. Su Windows non serve se usi la CLI di Codex: UsageAI chiede i limiti a `codex app-server` (il token resta alla CLI, che lo rinnova da sola); se non parte, legge `%USERPROFILE%\.codex\auth.json`.
 - **Gemini**: gemini.google.com/usage → `F12` → Network → ricarica → richiesta «usage» → tutto il valore di `cookie`. Google rinnova spesso questi cookie: quando l'app segnala l'accesso scaduto, ricopiali.
+- **Gemini CLI** (solo Windows): niente da incollare, e non si attiva da sola. Serve Gemini CLI installata e collegata su questo PC (`gemini`, poi il login con Google); poi, nella scheda Gemini CLI delle Impostazioni, metti la spunta «Usa il login di Gemini CLI di questo PC» (spenta di default; togliendola si disattiva). UsageAI legge `%USERPROFILE%\.gemini\oauth_creds.json` al momento, non copia il token e non lo rinnova: se è scaduto la scheda dice di aprire Gemini CLI, senza la notifica «accesso scaduto» (il token della CLI scade ogni ora e si rinnova usando la CLI). È un conteggio diverso da quello dell'app web, e può essere un altro account.
 - **Cursor**: cursor.com/dashboard → `F12` → Application → Cookies → `https://cursor.com` → valore di `WorkosCursorSessionToken`.
 - **Copilot**: il modo più semplice è **«Accedi con GitHub»** (Android: pulsante sotto Copilot; Windows: Impostazioni → scheda Copilot): l'app mostra un codice, apri github.com/login/device, accedi e lo inserisci; l'app controlla ogni 5 secondi e riceve un token che legge solo il profilo (permesso `read:user`), salvato cifrato come quello incollato (su Windows premi «Salva»). Funziona dal telefono senza PC. **Il pulsante compare solo quando UsageAI ha l'identificativo (`client_id`) della sua OAuth App su GitHub**, con il device flow attivo: finché manca (oggi è così) resta solo il token. In alternativa: installa GitHub CLI, `gh auth login`, poi `gh auth token` e incolla il token.
 - **OpenCode**: il modo più semplice è una chiave API di OpenCode Go: opencode.ai → console → API keys, crea la chiave e incollala (legge le finestre di Go). Per il saldo Zen serve la console: su Android usa **«Accedi»**; dal PC apri opencode.ai/console → `F12` → Network → ricarica → una richiesta a opencode.ai → Request Headers → tutto il valore di `cookie` (deve contenere `__Host-console_session` o `auth`). L'app riconosce da sola se hai incollato una chiave o un cookie.
@@ -259,6 +268,10 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **OpenRouter**: crea una chiave su openrouter.ai/settings/keys. Per avere un avviso utile dalle un limite di spesa (giornaliero, settimanale o mensile).
 - **z.ai**: crea una chiave API su z.ai (GLM Coding Plan) e incollala. Se il tuo account è sulla piattaforma cinese (open.bigmodel.cn), scrivi `cn:` prima della chiave, per esempio `cn:abc123…`.
 - **DeepSeek**: crea una chiave su platform.deepseek.com → API keys (inizia con `sk-`) e incollala. UsageAI legge solo il saldo prepagato.
+- **Moonshot (API)**: crea una chiave API su platform.moonshot.ai (Console → API keys) e incollala. Per la piattaforma cinese scrivi `cn:` prima della chiave. È diversa dalla chiave di Kimi Code.
+- **xAI (API)**: su console.x.ai → Settings → Management Keys crea una chiave di gestione con la lettura della fatturazione. Incolla il team ID, uno spazio e la chiave (per esempio `team-123 xai-…`). Le chiavi delle API normali non funzionano. È un servizio diverso da Grok (abbonamento SuperGrok).
+- **DeepInfra**: crea una chiave API su deepinfra.com/dash e incollala.
+- **fal**: su fal.ai/dashboard/keys crea una chiave con il permesso di lettura della fatturazione (preset BILLING o READONLY) e incollala.
 
 ## Claude Code: limiti dalla barra di stato (solo Windows)
 
@@ -326,6 +339,63 @@ degli ultimi 7 giorni e i modelli senza prezzo.
   veri i totali restano a 0, mandami una riga di log di Claude Code e una di Codex ripulite dal testo.
 - Si spegne con «Costo stimato dai log di Claude Code e Codex» nelle Impostazioni: da spento non legge nulla.
 
+## Controllo adattivo, server locale e riquadro (solo Windows)
+
+**Controllo adattivo** (Impostazioni → Avvisi, sotto «Controlla ogni (minuti)»; spento di default): al posto
+dell'intervallo fisso UsageAI sceglie da solo ogni quanto controllare, sempre fra 2 e 30 minuti. Vale la prima riga
+che corrisponde (tabella di CodexBar, `docs/refresh-loop.md`):
+
+| Situazione | Prossimo controllo |
+|---|---|
+| PC a batteria, o senza tastiera né mouse da più di un'ora | 30 min |
+| Clic sull'icona, «Aggiorna ora» o Impostazioni salvate da al massimo 5 minuti | 2 min |
+| …da al massimo un'ora | 5 min |
+| Claude Code o Codex hanno scritto un log negli ultimi 5 minuti | 5 min |
+| …da 1 a 4 ore | 15 min |
+| Altrimenti | 30 min |
+
+Dei log di Claude Code e Codex si guardano solo i nomi e le date dei file di oggi e di ieri (al massimo 200 voci
+per Claude Code e 200 per Codex; i progetti di Claude Code dal più attivo), mai il contenuto. Il menu dell'icona non segnala quando si apre: conta il clic sull'icona (che fa «Aggiorna ora»).
+Con l'avviso di reset acceso vale sempre il controllo più vicino fra i due. Ogni scelta finisce in
+`%APPDATA%\UsageAI\usageai.log` («controllo adattivo: prossimo controllo fra 2 min»).
+
+**Server locale** (Impostazioni → Avvisi; spento di default; porta 8787, da 1024 a 65535): per una barra di stato,
+uno script o Rainmeter. Risponde solo a `GET`:
+
+```
+curl http://127.0.0.1:8787/usage
+{"app": "UsageAI", "updated_at": "2026-11-30T10:15:00Z", "windows": [{"service": "claude",
+ "service_name": "Claude", "key": "claude:five_hour", "label": "Sessione 5 ore", "percent": 82.0,
+ "resets_at": "2026-11-30T11:20:00Z", "info": null}, …], "errors": {"codex": "…"}}
+```
+
+`/health` risponde `{"status":"ok"}`; tutto il resto 404, gli altri metodi 405. Le righe informative (saldi,
+crediti) hanno `percent` vuoto e il testo in `info`. **Perché solo questo PC**: il server è legato a `127.0.0.1`
+(mai alla rete), accetta solo le richieste con `Host: 127.0.0.1:<porta>` o `localhost:<porta>` (così una pagina web
+non può leggerlo con un trucco DNS), non manda intestazioni CORS e non contiene credenziali: solo percentuali,
+reset ed errori come nel menu. Per questo non serve un token. Una connessione che non manda niente si chiude dopo 10
+secondi. Se la porta è occupata arriva una notifica (se le notifiche sono accese) e una riga nel registro: cambiala
+nelle Impostazioni.
+
+**Riquadro sempre in primo piano** (menu dell'icona → «Riquadro sempre in primo piano»; spento di default; idea di
+Token View): un piccolo riquadro scuro, senza bordi e trasparente al 90%, che resta sopra alle altre finestre con le
+3 finestre più critiche (lo stesso ordine dell'icona), per esempio «Claude 5 h · 82% · 1 h 05» e
+«ChatGPT/Codex sett. · 63% · ven 09:00»; senza dati «UsageAI · nessun dato». Si aggiorna ogni 5 secondi, si
+trascina con il mouse (la posizione resta anche dopo un riavvio) e un doppio clic su una riga apre la pagina del
+consumo di quel servizio. Se tkinter dà un errore il riquadro si spegne da solo, con una riga nel registro.
+
+**Prezzi del costo stimato** (idea di Token View): i prezzi stanno anche in `pricing.json` in cima a questa repo,
+con gli stessi valori di `windows/usageai/prezzi.py`. L'app lo scarica da
+`raw.githubusercontent.com/lorenzomp7/UsageAI/main/pricing.json` all'avvio e ogni 6 ore (solo HTTPS, anche dopo i
+redirect, al massimo 256 KB, solo numeri convalidati: 4 numeri fra 0 e 10000 per modello, al massimo 500 modelli) e
+ne tiene una copia in `%APPDATA%\UsageAI\prezzi.json`; un file non valido si scarta e restano i prezzi di prima. Così
+un prezzo nuovo arriva senza aggiornare l'app. **Prezzi tuoi**: Impostazioni → Avvisi → «Prezzi personalizzati…»
+crea e apre `%APPDATA%\UsageAI\prezzi_personali.json` (stessa forma, con una nota e un esempio); valgono prima di
+quelli della repo, che valgono prima dei predefiniti. Una voce scritta male (non 4 numeri fra 0 e 10000) si scarta da
+sola e le altre valgono; il registro lo dice una volta sola, finché il file non cambia. Per tornare ai predefiniti
+cancella il file. La finestra «Costo stimato» dice da dove vengono: «Prezzi: dalla repo, aggiornati al 30/11/2026
+(+ 2 personali); cambio 1 $ = 0,92 €».
+
 ## Registro diagnostico
 
 Quando un servizio smette di funzionare («Risposta di … cambiata», «Accesso scaduto»), il registro dice cosa è successo
@@ -356,6 +426,8 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - Mistral legge i budget dalla pagina web dell'abbonamento (non da un'API): è la seconda più fragile dopo Gemini.
 - OpenRouter usa l'API ufficiale e documentata. Gli orari di reset dei limiti della chiave sono calcolati (mezzanotte UTC, lunedì per i settimanali, il primo del mese per i mensili).
 - z.ai e DeepSeek usano le chiavi API ufficiali; per z.ai i limiti arrivano da un indirizzo non documentato (lo stesso di CodexBar), il saldo di DeepSeek dall'API documentata. DeepSeek ha solo la riga informativa del saldo, senza percentuale: se lo scegli in un widget mostra «nessun dato». Il reset della sessione di 5 ore viene scartato se z.ai lo dà più lontano di 5 ore.
+- Moonshot (API), xAI (API), DeepInfra e fal usano le API documentate dei saldi, una chiamata per controllo; come DeepSeek hanno solo la riga informativa «Saldo» (valgono la soglia del saldo basso, nella valuta del saldo). xAI legge il saldo «registrato», che a metà del ciclo di fatturazione può essere più alto di quello che vedi nella console. Le risposte d'esempio dei test sono costruite: vanno confermate con una registrazione vera. Il saldo delle API di Anthropic e OpenAI non si può leggere con una chiave API: per questo non ci sono.
+- Gemini CLI (solo Windows) usa gli indirizzi interni della CLI (`cloudcode-pa.googleapis.com`, `loadCodeAssist` e `retrieveUserQuota`), gli stessi di CodexBar. **Dal 18/06/2026 Google non dà più queste quote agli account personali, AI Pro e Ultra**: con questi account compare «Google non dà più le quote di Gemini CLI…: usa la scheda «Gemini»». Funziona con gli account Standard, Enterprise e Workspace. Le durate dei periodi non arrivano (solo l'ora del reset) e le risposte d'esempio dei test sono costruite.
 - Grok legge solo i crediti di SuperGrok tramite il login della CLI (o «Codice», che usa lo stesso accesso); i limiti dell'app grok.com non sono ancora coperti.
 - «Codice» per Codex e Grok usa gli identificativi client delle CLI ufficiali: i produttori potrebbero cambiarli o limitarli. Per questo restano anche gli altri modi di accesso.
 - Le righe come «Crediti ChatGPT», «Reset dei limiti disponibili» o «Credito extra» sono solo informative: niente percentuale e niente avvisi. La riga dei reset di Codex dice anche quando scade il primo («1 (il primo scade il 12/12)», su Android e su Windows) e, con «Crediti in scadenza» acceso, avvisa 3 giorni prima. UsageAI non riscatta mai un reset.
@@ -374,6 +446,8 @@ come l'attesa di un accesso con codice, diventano una riga sola con «(×N)»):
 - Le risposte d'esempio condivise dalle due app stanno in `fixtures/`. Per registrarne di vere dal browser (con Proxelar) e pulirle da token e cookie: [docs/registrare-risposte.md](docs/registrare-risposte.md).
 
 Gli indirizzi e i formati delle risposte sono stati ricavati dal progetto open source [CodexBar](https://github.com/steipete/CodexBar) (licenza MIT), che fa la stessa cosa su macOS. I formati di Codex (limiti aggiuntivi, crediti, spesa, `app-server`, accesso con codice) vengono dal codice di [Codex CLI](https://github.com/openai/codex) (Apache-2.0), quelli di Kimi da [Kimi Code](https://github.com/MoonshotAI/kimi-code) (MIT), l'accesso con codice di Grok dalla CLI di Grok (Apache-2.0), z.ai dalla documentazione e dal plugin di CodexBar, il saldo di DeepSeek dalla documentazione ufficiale di DeepSeek, OpenCode, Amp e Windsurf dal codice di CodexBar (indirizzi, nomi dei campi, frasi di Amp e, per Windsurf, numeri dei campi protobuf). Nessun codice copiato: solo i nomi dei campi e i passi delle chiamate.
+
+Saldi di Moonshot, xAI, DeepInfra e fal e Gemini CLI: dai plugin e dalla documentazione di CodexBar; adattivo e server locale da CodexBar (`docs/refresh-loop.md`, `docs/cli.md`); `pricing.json` e riquadro dall'idea di Token View.
 
 ## Sviluppo
 

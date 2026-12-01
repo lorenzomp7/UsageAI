@@ -42,6 +42,7 @@ PROVIDER_NAMES = {
     "claude": "Claude",
     "codex": "ChatGPT/Codex",
     "gemini": "Gemini",
+    "geminicli": "Gemini CLI",   # mod. 10: quote della CLI (solo Windows), mai mescolate con l'app web
     "cursor": "Cursor",
     "copilot": "Copilot",
     "opencode": "OpenCode",
@@ -54,6 +55,10 @@ PROVIDER_NAMES = {
     "kimi": "Kimi Code",
     "zai": "z.ai",
     "deepseek": "DeepSeek",
+    "moonshot": "Moonshot (API)",   # mod. 47: saldi prepagati delle API
+    "xai": "xAI (API)",
+    "deepinfra": "DeepInfra",
+    "fal": "fal",
 }
 
 
@@ -124,6 +129,12 @@ class Settings:
     status_alerts_enabled: bool = False  # mod. 8: notifica quando inizia un disservizio grave (spenta)
     disabled_providers: list[str] = field(default_factory=list)   # servizi spenti (credenziale tenuta)
     interval_min: int = 5      # solo Windows
+    interval_adaptive: bool = False   # mod. 32: controllo adattivo da 2 a 30 minuti (solo Windows)
+    server_enabled: bool = False      # mod. 33: valori in JSON su http://127.0.0.1:<porta>/usage (solo Windows)
+    server_port: int = 8787
+    hud_enabled: bool = False         # mod. 48: riquadro sempre in primo piano (solo Windows)
+    hud_x: int | None = None          # mod. 48: posizione del riquadro (None = in alto a destra)
+    hud_y: int | None = None
     record_responses: bool = True   # solo Windows: salva (pulite) le risposte con campi nuovi
     icon_style: str = "numero"   # mod. 31: "numero" o "barrette" (solo Windows)
     cost_enabled: bool = True   # mod. 12: costo stimato dai log locali di Claude Code e Codex (solo Windows)

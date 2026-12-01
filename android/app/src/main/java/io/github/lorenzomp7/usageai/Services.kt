@@ -599,6 +599,87 @@ object KimiService : Service(
     }
 }
 
+// ---------------- Saldi prepagati delle API (mod. 47): logica in SaldiApiLogic.kt ----------------
+
+object MoonshotService : Service(
+    id = "moonshot",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Chiave API di Moonshot (piattaforma API)",
+    pasteHelp = "Crea una chiave API su platform.moonshot.ai (Console → API keys) e incollala. Per la piattaforma " +
+        "cinese scrivi «cn:» prima della chiave. È diversa dalla chiave di Kimi Code.",
+    usagePage = "https://platform.moonshot.ai/console",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val (url, key) = moonshotTarget(credential)
+        val r = http.get(url, mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"))
+        if (r.status == 401 || r.status == 403) throw AuthException("La chiave di $name non è valida.")
+        return listOf(moonshotBalance(Http.require(r), if (url.contains("api.moonshot.cn")) "CNY" else "USD"))
+    }
+}
+
+object XaiService : Service(
+    id = "xai",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Team ID e chiave di gestione di xAI",
+    pasteHelp = "Su console.x.ai → Settings → Management Keys crea una chiave di gestione con la lettura della " +
+        "fatturazione. Incolla il team ID, uno spazio e la chiave. Le chiavi delle API normali non funzionano.",
+    usagePage = "https://console.x.ai",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val (team, key) = xaiParts(credential)
+            ?: throw ApiException("xAI: scrivi il team ID, uno spazio e la chiave di gestione.")
+        val teamPath = URLEncoder.encode(team, "UTF-8").replace("+", "%20")
+        val r = http.get("https://management-api.x.ai/v1/billing/teams/$teamPath/prepaid/balance",
+            mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"))
+        if (r.status == 401 || r.status == 403) throw AuthException("La chiave di $name non è valida.")
+        if (r.status == 404) throw ApiException("xAI non trova questo team: controlla il team ID.", 404, r.body)
+        return listOf(xaiBalance(Http.require(r)))
+    }
+}
+
+object DeepInfraService : Service(
+    id = "deepinfra",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Chiave API di DeepInfra",
+    pasteHelp = "Crea una chiave API su deepinfra.com/dash e incollala.",
+    usagePage = "https://deepinfra.com/dash/billing",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val r = http.get("https://api.deepinfra.com/payment/checklist?compute_owed=true",
+            mapOf("Authorization" to "Bearer ${credential.trim()}", "Accept" to "application/json"))
+        if (r.status == 401 || r.status == 403) throw AuthException("La chiave di $name non è valida.")
+        return listOf(deepInfraBalance(Http.require(r)))
+    }
+}
+
+object FalService : Service(
+    id = "fal",
+    loginUrl = null,
+    cookieUrl = null,
+    loginCookies = emptyList(),
+    pasteLabel = "Chiave API di fal",
+    pasteHelp = "Su fal.ai/dashboard/keys crea una chiave con il permesso di lettura della fatturazione (preset " +
+        "BILLING o READONLY) e incollala.",
+    usagePage = "https://fal.ai/dashboard/billing",
+) {
+    override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
+        val r = http.get("https://api.fal.ai/v1/account/billing?expand=credits",
+            mapOf("Authorization" to "Key ${credential.trim()}", "Accept" to "application/json"))
+        if (r.status == 401) throw AuthException("La chiave di $name non è valida.")
+        if (r.status == 403) throw ApiException("fal: alla chiave manca il permesso di lettura della fatturazione.", 403, r.body)
+        return listOf(falBalance(Http.require(r)))
+    }
+}
+
+/** Mod. 47: dichiarata prima di SERVICES (le val di primo livello si inizializzano in ordine nello stesso file). */
+val SALDI_API_SERVICES: List<Service> = listOf(MoonshotService, XaiService, DeepInfraService, FalService)
+
 object ZaiService : Service(
     id = "zai",
     loginUrl = null,
@@ -774,4 +855,4 @@ object WindsurfService : Service(
 val SERVICES: List<Service> = listOf(
     ClaudeService, CodexService, GeminiService, CursorService, CopilotService, OpenCodeService, AmpService, WindsurfService,
     PerplexityService, GrokService, MistralService, OpenRouterService, KimiService, ZaiService, DeepSeekService,
-)
+) + SALDI_API_SERVICES   // mod. 47

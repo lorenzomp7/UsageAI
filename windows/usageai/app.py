@@ -25,11 +25,13 @@ from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
 from . import costi, storico   # mod. 12 e 21
+from . import adattivo, prezzi, riquadro, server_locale   # mod. 32, 33, 59 e 48
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
     "codex": "https://chatgpt.com/codex/settings/usage",
     "gemini": "https://gemini.google.com/usage",
+    "geminicli": "https://developers.google.com/gemini-code-assist/resources/quotas",   # mod. 10
     "cursor": "https://cursor.com/dashboard",
     "copilot": "https://github.com/settings/copilot",
     "opencode": "https://opencode.ai/console",
@@ -42,6 +44,10 @@ USAGE_PAGES = {
     "kimi": "https://www.kimi.com/code",
     "zai": "https://z.ai",
     "deepseek": "https://platform.deepseek.com",
+    "moonshot": "https://platform.moonshot.ai/console",   # mod. 47
+    "xai": "https://console.x.ai",
+    "deepinfra": "https://deepinfra.com/dash/billing",
+    "fal": "https://fal.ai/dashboard/billing",
 }
 log = logging.getLogger("usageai")
 
@@ -95,6 +101,7 @@ class UsageApp:
         self.claude_session_windows = None   # mod. 9: finestre di Claude lette col sessionKey
         self.claude_session_time = None      # mod. 9: quando sono state lette
         self.update_info = None              # mod. 35: build nuova trovata in update-windows.json
+        self.ultima_interazione = None   # mod. 32: ultimo clic sull'icona, «Aggiorna ora» o salvataggio
 
     def enable_recording(self, folder=None) -> Registratore:
         """Salva (pulite) le risposte con campi nuovi, finché l'impostazione è accesa."""
@@ -198,7 +205,7 @@ class UsageApp:
     def next_wait(self) -> float:
         """Secondi fino al prossimo controllo. Con l'avviso di reset acceso (mod. 57) il controllo
         parte subito dopo il reset di una finestra quasi esaurita, invece di aspettare l'intervallo."""
-        wait = float(self.settings.interval_min * 60)
+        wait = adattivo.attesa_s(self, datetime.now(timezone.utc)) if self.settings.interval_adaptive else float(self.settings.interval_min * 60)   # mod. 32
         if self.settings.reset_alerts_enabled and self.settings.notifications_enabled:
             now = datetime.now(timezone.utc)
             at = next_reset_check(self.all_windows(), now, self.state)
@@ -281,6 +288,7 @@ class UsageApp:
                 yield pystray.MenuItem(text, lambda *_, page=s.page: webbrowser.open(page))
 
     def refresh_now(self, *_):
+        self.ultima_interazione = datetime.now(timezone.utc)   # mod. 32
         self._wake.set()
 
     # ---------- interfaccia ----------
@@ -417,6 +425,7 @@ class UsageApp:
                 except OSError:
                     log.exception("avvio automatico non impostato")
                 self.refresh_tray()   # mod. 31: lo stile dell'icona cambia subito
+                server_locale.applica(self)   # mod. 33: acceso, spento o sulla porta nuova
                 self.refresh_now()
 
             configured = {p.id: storage.get_credential(p.id) is not None for p in self.providers}
@@ -429,6 +438,11 @@ class UsageApp:
     def quit(self, *_):
         self._stop.set()
         self._wake.set()
+        for ferma in (riquadro.ferma, server_locale.ferma):   # mod. 48 e 33: riquadro e porta chiusi subito
+            try:
+                ferma()
+            except Exception:
+                log.exception("chiusura non completa")
         if self.tray is not None:
             self.tray.stop()
 
@@ -498,6 +512,28 @@ class UsageApp:
         finally:
             self._costi_open.release()
 
+    # ---------- prezzi del costo stimato (mod. 59) ----------
+
+    def aggiorna_prezzi(self) -> bool:
+        """Scarica pricing.json dalla repo (al massimo ogni 6 ore); lo chiama costi.loop prima della scansione."""
+        return prezzi.aggiorna(storage.data_dir())
+
+    def open_prezzi_personali(self, *_):
+        try:
+            prezzi.apri_personali(storage.data_dir())
+        except OSError:
+            log.exception("prezzi personali non aperti")
+
+    # ---------- riquadro sempre in primo piano (mod. 48) ----------
+
+    def toggle_riquadro(self, *_):
+        self.settings.hud_enabled = not self.settings.hud_enabled
+        storage.save_settings(self.settings)
+        if self.settings.hud_enabled:
+            riquadro.avvia(self)
+        else:
+            riquadro.ferma()
+
 
 def run():
     import pystray
@@ -530,6 +566,7 @@ def run():
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)
         yield pystray.MenuItem("Storico…", app.open_storico)   # mod. 21
         yield pystray.MenuItem("Costo stimato…", app.open_costi)   # mod. 12
+        yield pystray.MenuItem("Riquadro sempre in primo piano", app.toggle_riquadro, checked=lambda _i: app.settings.hud_enabled)   # mod. 48
         yield pystray.MenuItem("Apri il registro", app.open_diag)   # mod. 41
         yield pystray.MenuItem("Cancella il registro", app.clear_diag)
         yield pystray.MenuItem("Esci", app.quit)
@@ -547,5 +584,7 @@ def run():
         threading.Thread(target=statusline.watch, args=(app, storage.data_dir(), app._stop), daemon=True).start()
         threading.Thread(target=updater.loop, args=(app,), daemon=True).start()
         threading.Thread(target=costi.loop, args=(app,), daemon=True).start()   # mod. 12
+        server_locale.applica(app)   # mod. 33
+        riquadro.avvia_se_acceso(app)   # mod. 48
 
     tray.run(setup=setup)

@@ -205,7 +205,7 @@ def test_servizio_e_percorso():
     assert diag.servizio("https://user:pw@api.github.com:443/copilot_internal/user") == "copilot"
     assert diag.servizio("https://cli-chat-proxy.grok.com/v1/billing") == "grok"
     assert diag.servizio("https://api.x.ai/v1/x") == "grok"
-    assert diag.servizio("https://api.moonshot.cn/v1/x") == "kimi"
+    assert diag.servizio("https://api.moonshot.cn/v1/x") == "moonshot"   # mod. 47: saldo della piattaforma API
     assert diag.servizio("https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/u.json") == "aggiornamenti"
     assert diag.servizio("https://Example.org/a") == "example.org"
     assert diag.servizio("nonsense") == "sconosciuto"

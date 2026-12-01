@@ -83,17 +83,19 @@ SERVIZI = (
     ("claude.ai", "claude"),
     ("chatgpt.com", "codex"), ("auth.openai.com", "codex"),
     ("gemini.google.com", "gemini"),
+    ("cloudcode-pa.googleapis.com", "geminicli"),   # mod. 10
     ("cursor.com", "cursor"),
     ("api.github.com", "copilot"), ("github.com", "copilot"),
     ("opencode.ai", "opencode"), ("ampcode.com", "amp"),
     ("windsurf.com", "windsurf"), ("app.devin.ai", "windsurf"),
     ("perplexity.ai", "perplexity"),
-    ("grok.com", "grok"), ("x.ai", "grok"),
+    ("grok.com", "grok"), ("management-api.x.ai", "xai"), ("x.ai", "grok"),
     ("mistral.ai", "mistral"),
     ("openrouter.ai", "openrouter"),
-    ("kimi.com", "kimi"), ("moonshot.cn", "kimi"), ("moonshot.ai", "kimi"),
+    ("kimi.com", "kimi"), ("moonshot.cn", "moonshot"), ("moonshot.ai", "moonshot"),
     ("z.ai", "zai"), ("bigmodel.cn", "zai"),
     ("deepseek.com", "deepseek"),
+    ("deepinfra.com", "deepinfra"), ("fal.ai", "fal"),
 )
 
 

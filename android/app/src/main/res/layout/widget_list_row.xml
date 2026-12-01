@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- Una riga del widget «UsageAI · elenco» (mod. 24): servizio · finestra e %, barra, motivo e reset. -->
+<!-- Una riga del widget «UsageAI · elenco» (mod. 24): servizio · finestra, mini-grafico (mod. 61) e %, barra, motivo e reset. -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row_root"
     android:layout_width="match_parent"
@@ -22,6 +22,16 @@
             android:maxLines="1"
             android:textColor="#CCFFFFFF"
             android:textSize="12sp" />
+
+        <!-- mod. 61: mini-grafico del periodo (nascosto con meno di 3 punti nello storico) -->
+        <ImageView
+            android:id="@+id/row_spark"
+            android:layout_width="40dp"
+            android:layout_height="12dp"
+            android:layout_gravity="center_vertical"
+            android:layout_marginStart="6dp"
+            android:importantForAccessibility="no"
+            android:visibility="gone" />
 
         <TextView
             android:id="@+id/row_value"

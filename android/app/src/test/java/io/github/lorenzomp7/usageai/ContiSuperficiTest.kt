@@ -71,4 +71,32 @@ class ContiSuperficiTest {
         assertFalse(base == liveSignature(w, now.plus(Duration.ofMinutes(10)), zone))
         assertTrue(base.contains("82%"))
     }
+    // ---------- mod. 61: mini-grafico ----------
+
+    @Test fun sparkSeriesNeedsThreePointsOfThePeriod() {
+        val reset = now.plus(Duration.ofHours(2))
+        val w = UsageWindow("claude", "claude:five_hour", "Sessione 5 ore", 63.0, reset, Duration.ofHours(5))
+        val r = reset.epochSecond
+        val t0 = now.minus(Duration.ofHours(2)).epochSecond
+        val p1 = Punto(t0, w.key, 12.0, r)
+        val p2 = Punto(t0 + 1800, w.key, 30.0, r)
+        val p3 = Punto(now.epochSecond, w.key, 63.0, r)
+        val old = Punto(now.minus(Duration.ofHours(4)).epochSecond, w.key, 99.0, r - 5 * 3600)   // periodo prima
+        val other = Punto(t0 + 60, "codex:primary", 50.0, r)
+        assertEquals(emptyList<Pair<Long, Double>>(), sparkSeries(listOf(p1, p2, old, other), w, now))
+        // In disordine nel file: si ordinano per tempo.
+        val series = sparkSeries(listOf(p3, old, p1, other, p2), w, now)
+        assertEquals(listOf(t0 to 12.0, t0 + 1800 to 30.0, now.epochSecond to 63.0), series)
+        // Range: dall'inizio del periodo (reset − durata) ad adesso.
+        assertEquals(Pair(reset.minus(Duration.ofHours(5)).epochSecond, now.epochSecond), sparkRange(series, w, now))
+        assertEquals("Andamento del periodo: da 12% a 63%", sparkDescription(series))
+        // Senza durata: dal primo all'ultimo punto (ultimi 30 giorni).
+        val noLen = w.copy(length = null)
+        val s2 = sparkSeries(listOf(p1, p2, p3), noLen, now)
+        assertEquals(3, s2.size)
+        assertEquals(Pair(t0, now.epochSecond), sparkRange(s2, noLen, now))
+        assertEquals(Pair(now.epochSecond, now.epochSecond), sparkRange(emptyList(), noLen, now))
+        assertEquals("Andamento del periodo: da 13% a 64%",
+            sparkDescription(listOf(1L to 12.5, 2L to 40.0, 3L to 63.5)))
+    }
 }

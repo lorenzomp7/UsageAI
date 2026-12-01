@@ -164,6 +164,10 @@ si salvano con «Salva».
 - **Barra a colori su Android 16**: la barra della notifica fissa è divisa in segmenti, verde fino alla soglia della
   notifica, arancione dalla soglia a 90% e rosso da 90% a 100%. La notifica si ripubblica solo se cambiano titolo,
   testo o percentuale (o se è stata tolta). Prima di Android 16 resta la barra normale.
+- **Mini-grafico (solo Android)**: accanto alla % di ogni riga dell'app e del widget «UsageAI · elenco» una piccola
+  linea con l'andamento del periodo attuale (dall'inizio del periodo ad adesso; ultimi 30 giorni se la durata non si
+  conosce), letto dallo storico. Compare da 3 misure in su. Non c'è nel widget elenco ridotto a una riga, nel widget
+  3×3, nell'anello né nel menu di Windows (lì c'è la finestra «Storico…»).
 
 ## Scaricare le app
 

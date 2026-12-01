@@ -60,6 +60,9 @@ class MainActivity : Activity() {
     private lateinit var statusAlertBox: CheckBox
     private lateinit var backgroundBox: CheckBox
     private lateinit var updateText: TextView   // mod. 35
+    /** Mod. 61: mini-grafici della schermata in costruzione, riempiti dopo il ciclo da loadSparks. */
+    private val sparkTargets = mutableListOf<Pair<android.widget.ImageView, UsageWindow>>()
+    private var sparkJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -301,6 +304,11 @@ class MainActivity : Activity() {
                     layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
                 })
                 head.addView(text("${w.utilization.roundToInt()}%", 20f, bold = true))
+                head.addView(android.widget.ImageView(this).apply {   // mod. 61: nascosto finché non ci sono 3 punti
+                    layoutParams = LinearLayout.LayoutParams(dp(56), dp(18)).apply { leftMargin = dp(8); bottomMargin = dp(4) }
+                    visibility = View.GONE
+                    sparkTargets += Pair(this, w)
+                })
                 row.addView(head)
                 // mod. 40: barra con il segno tratteggiato del ritmo costante
                 row.addView(PaceBarView(this).apply {
@@ -328,6 +336,7 @@ class MainActivity : Activity() {
             links.addView(smallButton("Storico") { startActivity(Intent(this, StoricoActivity::class.java).putExtra(StoricoActivity.EXTRA_PROVIDER, s.id)) })   // mod. 21
             servicesBox.addView(links)
         }
+        loadSparks(now)   // mod. 61
 
         val last = if (store.lastCheck > 0) {
             val t = Instant.ofEpochMilli(store.lastCheck).atZone(ZoneId.systemDefault())
@@ -569,6 +578,35 @@ class MainActivity : Activity() {
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    // ---------- mini-grafico (mod. 61) ----------
+
+    /** Legge lo storico una volta (fuori dal thread principale) e disegna i mini-grafici con almeno 3 punti. */
+    private fun loadSparks(now: Instant) {
+        val targets = sparkTargets.toList()
+        sparkTargets.clear()
+        sparkJob?.cancel()
+        if (targets.isEmpty()) return
+        val w56 = dp(56)
+        val h18 = dp(18)
+        val stroke = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, 1.5f, resources.displayMetrics)
+        sparkJob = scope.launch {
+            val drawn = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val points = Storico.punti(applicationContext)
+                targets.mapNotNull { (view, w) ->
+                    val series = sparkSeries(points, w, now)
+                    if (series.isEmpty()) return@mapNotNull null
+                    val (start, end) = sparkRange(series, w, now)
+                    Triple(view, sparkBitmap(w56, h18, series, start, end, ringColor(w.utilization), stroke), sparkDescription(series))
+                }
+            }
+            for ((view, bmp, description) in drawn) {
+                view.setImageBitmap(bmp)
+                view.contentDescription = description
+                view.visibility = View.VISIBLE
+            }
+        }
     }
 
     // ---------- credenziali protette (mod. 29) ----------

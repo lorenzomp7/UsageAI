@@ -23,7 +23,7 @@ from .registra import Registratore
 from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
 from . import costi, storico   # mod. 12 e 21
-from . import adattivo, server_locale   # mod. 32 e 33
+from . import adattivo, prezzi, server_locale   # mod. 32, 33 e 59
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -454,6 +454,18 @@ class UsageApp:
             log.exception("finestra Costo stimato non aperta")
         finally:
             self._costi_open.release()
+
+    # ---------- prezzi del costo stimato (mod. 59) ----------
+
+    def aggiorna_prezzi(self) -> bool:
+        """Scarica pricing.json dalla repo (al massimo ogni 6 ore); lo chiama costi.loop prima della scansione."""
+        return prezzi.aggiorna(storage.data_dir())
+
+    def open_prezzi_personali(self, *_):
+        try:
+            prezzi.apri_personali(storage.data_dir())
+        except OSError:
+            log.exception("prezzi personali non aperti")
 
 
 def run():

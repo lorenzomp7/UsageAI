@@ -297,6 +297,18 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
                        "(solo questo PC)", settings.server_enabled)   # mod. 33
     server_port = entry("Porta", str(settings.server_port))
     note("Nessuna credenziale nel JSON. Il server risponde solo a programmi su questo PC.")
+
+    def prezzi_personali():   # mod. 59
+        from . import prezzi, storage
+        try:
+            prezzi.apri_personali(storage.data_dir())
+        except OSError as e:
+            messagebox.showerror("Prezzi personalizzati", str(e), parent=root)
+    ttk.Button(alerts, text="Prezzi personalizzati…", command=prezzi_personali).grid(
+        row=r, column=0, sticky="w", pady=(6, 0), padx=(24, 0))
+    r += 1
+    note("Costo stimato: i prezzi arrivano dalla repo (pricing.json) ogni 6 ore; i tuoi in prezzi_personali.json "
+         "valgono prima. Per tornare ai predefiniti cancella il file.")
     auto_var = check("Avvia con Windows", autostart)
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)

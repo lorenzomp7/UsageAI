@@ -287,3 +287,149 @@ def test_server_spento_di_default(tmp_path, monkeypatch):
     assert (storage.load_settings().server_enabled, storage.load_settings().server_port) == (True, 9000)
     (tmp_path / "UsageAI" / "config.json").write_text('{"server_port": 80}', encoding="utf-8")
     assert storage.load_settings().server_port == 8787
+
+
+# ---------- mod. 59: pricing.json e prezzi personali ----------
+
+import math as _math   # noqa: E402
+from pathlib import Path   # noqa: E402
+
+from usageai import costi, prezzi   # noqa: E402
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+@pytest.fixture
+def prezzi_puliti(tmp_path):
+    vuota = tmp_path / "vuota"
+    vuota.mkdir()
+    prezzi.carica_locali(vuota)
+    prezzi._tentativi.clear()
+    yield
+    prezzi.carica_locali(vuota)
+    prezzi._tentativi.clear()
+
+
+def _pj(prezzi_dict, agg="01/12/2026"):
+    return {"aggiornato": agg, "fonte": "prova", "prezzi": prezzi_dict}
+
+
+def test_valida():
+    ok = prezzi.valida(_pj({"Claude-X-1": [1, 0.1, 1.25, 5], "gpt-y": [0, 0, 0, 0]}))
+    assert ok == {"aggiornato": "01/12/2026", "prezzi": {"claude-x-1": (1.0, 0.1, 1.25, 5.0),
+                                                          "gpt-y": (0.0, 0.0, 0.0, 0.0)}}
+    for male in (
+        _pj({"m": [_math.nan, 0, 0, 0]}), _pj({"m": [_math.inf, 0, 0, 0]}), _pj({"m": [-1, 0, 0, 0]}),
+        _pj({"m": [10000.5, 0, 0, 0]}), _pj({"m": [1, 2, 3]}), _pj({"m": [1, 2, 3, 4, 5]}),
+        _pj({"m": [True, 0, 0, 0]}), _pj({"m": ["1", 0, 0, 0]}), _pj({"m": {"a": 1}}),
+        {1: [1, 1, 1, 1]}, _pj({"": [1, 1, 1, 1]}), _pj({f"m{i}": [1, 1, 1, 1] for i in range(501)}),
+        _pj([]), {"aggiornato": "x"}, [], None, "testo",
+    ):
+        assert prezzi.valida(male) is None, male
+    assert prezzi.valida({"prezzi": {1: [1, 1, 1, 1]}}) is None   # chiave non stringa
+    assert prezzi.valida(_pj({f"m{i}": [1, 1, 1, 1] for i in range(500)})) is not None
+    assert prezzi.valida(_pj({"m": [10000, 0, 0, 0]})) is not None
+
+
+class _Risposta:
+    def __init__(self, corpo: bytes):
+        self.corpo = corpo
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+    def read(self, n=-1):
+        return self.corpo if n < 0 else self.corpo[:n]
+
+
+def _finto(corpi):
+    chiamate = []
+
+    def urlopen(req, timeout=None):
+        chiamate.append((req.full_url, timeout))
+        c = corpi.pop(0)
+        if isinstance(c, Exception):
+            raise c
+        return _Risposta(c)
+    return urlopen, chiamate
+
+
+def test_aggiorna_ogni_6_ore_e_file_non_valido(tmp_path, prezzi_puliti):
+    t0 = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+    buono = json.dumps(_pj({"claude-opus-5-5": [9, 0.9, 9, 90]})).encode()
+    urlopen, chiamate = _finto([buono, b"{non json", json.dumps(_pj({"m": [-1, 0, 0, 0]})).encode(),
+                                b"x" * (256 * 1024 + 1), OSError("rete")])
+    assert prezzi.aggiorna(tmp_path, urlopen, t0) is True
+    assert chiamate == [(prezzi.URL_PREZZI, 10)] and prezzi.URL_PREZZI.startswith("https://")
+    salvato = json.loads((tmp_path / "prezzi.json").read_text(encoding="utf-8"))
+    assert salvato["prezzi"]["claude-opus-5-5"] == [9, 0.9, 9, 90]
+    assert prezzi.prezzo("claude-opus-5-5-20261201") == (9, 0.9, 9, 90)
+    assert prezzi.aggiorna(tmp_path, urlopen, t0 + timedelta(hours=1)) is False   # dopo 1 h non scarica
+    assert len(chiamate) == 1
+    prezzi._tentativi.clear()   # anche dopo un riavvio vale la data della copia locale
+    assert prezzi.aggiorna(tmp_path, urlopen, t0 + timedelta(hours=5)) is False
+    assert len(chiamate) == 1
+    for ore in (6, 12, 18, 24):   # JSON rotto, prezzo negativo, oltre 256 KB, rete: il file vecchio resta
+        assert prezzi.aggiorna(tmp_path, urlopen, t0 + timedelta(hours=ore)) is False
+        assert json.loads((tmp_path / "prezzi.json").read_text(encoding="utf-8"))["prezzi"] == salvato["prezzi"]
+    assert len(chiamate) == 5
+    assert prezzi.prezzo("claude-opus-5-5") == (9, 0.9, 9, 90)
+
+
+def test_priorita_e_origine(tmp_path, prezzi_puliti):
+    assert prezzi.origine() == f"predefiniti del {prezzi.AGGIORNATO}"
+    assert prezzi.prezzo("claude-opus-5-5") == prezzi.PREZZI["claude-opus-5-5"]
+    (tmp_path / "prezzi.json").write_text(json.dumps(_pj({"claude-opus-5-5": [7, 0.7, 7, 70],
+                                                         "claude-nuovo-6": [1, 1, 1, 1]}, "30/11/2026")),
+                                          encoding="utf-8")
+    prezzi.carica_locali(tmp_path)
+    assert prezzi.origine() == "dalla repo, aggiornati al 30/11/2026"
+    assert prezzi.prezzo("claude-opus-5-5") == (7, 0.7, 7, 70)                  # remoti > predefiniti
+    assert prezzi.prezzo("claude-nuovo-6") == (1, 1, 1, 1)
+    assert prezzi.prezzo("gpt-5") == prezzi.PREZZI["gpt-5"]                     # il resto resta
+    path = prezzi.crea_personali(tmp_path)
+    modello = json.loads(path.read_text(encoding="utf-8"))
+    assert "_nota" in modello and modello["prezzi"] == {}
+    prezzi.carica_locali(tmp_path)
+    assert prezzi.prezzo("claude-opus-5-5") == (7, 0.7, 7, 70)                  # l'esempio non vale come prezzo
+    assert prezzi.origine() == "dalla repo, aggiornati al 30/11/2026"
+    modello["prezzi"] = {"claude-opus-5-5": [1, 0.1, 1, 10], "anthropic/claude-mio-1-20260101": [2, 2, 2, 2]}
+    path.write_text(json.dumps(modello), encoding="utf-8")
+    prezzi.carica_locali(tmp_path)
+    assert prezzi.prezzo("claude-opus-5-5") == (1, 0.1, 1, 10)                  # personali > remoti
+    assert prezzi.prezzo("claude-mio-1") == (2, 2, 2, 2)
+    assert prezzi.origine() == "dalla repo, aggiornati al 30/11/2026 (+ 2 personali)"
+    modello["prezzi"] = {"claude-opus-5-5": [1, 0.1, 1, 10]}
+    path.write_text(json.dumps(modello), encoding="utf-8")
+    prezzi.carica_locali(tmp_path)
+    assert prezzi.origine().endswith("(+ 1 personale)")
+    path.write_text('{"prezzi": {"x": [1, 2]}}', encoding="utf-8")              # non valido: ignorato
+    prezzi.carica_locali(tmp_path)
+    assert prezzi.prezzo("claude-opus-5-5") == (7, 0.7, 7, 70)
+    crea_di_nuovo = prezzi.crea_personali(tmp_path)                            # il file esistente non si tocca
+    assert crea_di_nuovo.read_text(encoding="utf-8") == '{"prezzi": {"x": [1, 2]}}'
+
+
+def test_pricing_json_della_repo_uguale_a_prezzi(prezzi_puliti):
+    data = json.loads((REPO / "pricing.json").read_text(encoding="utf-8"))
+    v = prezzi.valida(data)
+    assert v is not None and v["aggiornato"] == prezzi.AGGIORNATO
+    assert v["prezzi"] == {k: tuple(float(x) for x in p) for k, p in prezzi.PREZZI.items()}
+    assert len((REPO / "pricing.json").read_bytes()) <= prezzi.BYTE_MAX
+
+
+def test_costi_loop_carica_i_prezzi_e_scarica_solo_con_l_app_vera(tmp_path, prezzi_puliti):
+    from types import SimpleNamespace
+    (tmp_path / "prezzi_personali.json").write_text(json.dumps({"prezzi": {"claude-opus-5-5": [3, 3, 3, 3]}}),
+                                                    encoding="utf-8")
+    scaricati = []
+    app = SimpleNamespace(settings=Settings(), refresh_tray=lambda: None, aggiorna_prezzi=lambda: scaricati.append(1),
+                          _stop=SimpleNamespace(is_set=lambda: False))
+    costi.loop(app, wait=lambda s: True, folder=tmp_path, cartelle=([], []))
+    assert scaricati == [1] and prezzi.prezzo("claude-opus-5-5") == (3, 3, 3, 3)
+    del app.aggiorna_prezzi                     # i test e le app finte non scaricano mai
+    costi.loop(app, wait=lambda s: True, folder=tmp_path, cartelle=([], []))
+    assert scaricati == [1]

@@ -68,6 +68,6 @@ def open_costi(r: dict, eur_per_usd: float, attivo: bool = True, _autoclose_ms: 
     for modello, n in r["mancanti"]:
         label(f"Prezzo mancante: {modello} ({costi.fmt_token(n)} token)", foreground="#a33")
     label(NOTA, foreground="#444")
-    label(f"Prezzi aggiornati al {prezzi.AGGIORNATO}; cambio 1 $ = {_cambio(eur_per_usd)} €", foreground="#666")
+    label(f"Prezzi: {prezzi.origine()}; cambio 1 $ = {_cambio(eur_per_usd)} €", foreground="#666")   # mod. 59
     ttk.Button(outer, text="Chiudi", command=root.destroy).grid(row=row, column=0, sticky="e", pady=(10, 0))
     root.mainloop()

@@ -15,7 +15,15 @@ Limiti noti (da rivedere se servono):
 """
 from __future__ import annotations
 
+import json
+import logging
+import math
 import re
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+log = logging.getLogger("usageai")
 
 FONTE = ("https://platform.claude.com/docs/en/about-claude/pricing e "
          "https://developers.openai.com/api/docs/pricing")
@@ -93,12 +101,15 @@ def prezzo(modello: str) -> tuple[float, float, float, float] | None:
 
     Un prefisso vale solo se dopo viene «-» seguito da una lettera, e non una taglia: così «gpt-5-codex» prende
     il prezzo di gpt-5, ma «claude-opus-4-9» (versione nuova) o «gpt-5.1-codex-mini» restano senza prezzo.
+    Mod. 59: il listino è quello dei prezzi personali, poi quello della repo (pricing.json), poi PREZZI; a parità
+    di nome vince il primo.
     """
+    tabella = _tabella()
     m = normalizza(modello)
-    if m in PREZZI:
-        return PREZZI[m]
+    if m in tabella:
+        return tabella[m]
     best = None
-    for k in PREZZI:
+    for k in tabella:
         if not m.startswith(k + "-"):
             continue
         resto = m[len(k) + 1:]
@@ -106,4 +117,185 @@ def prezzo(modello: str) -> tuple[float, float, float, float] | None:
             continue
         if best is None or len(k) > len(best):
             best = k
-    return PREZZI[best] if best else None
+    return tabella[best] if best else None
+
+
+# ---------- mod. 59: pricing.json della repo e prezzi personali ----------
+#
+# Idea di Token View: i prezzi stanno in un file della repo (pricing.json, stessi valori di PREZZI), scaricato
+# all'avvio e ogni 6 ore; così un prezzo nuovo arriva senza una versione nuova dell'app. Solo numeri convalidati,
+# solo HTTPS, al massimo 256 KB; mai codice. I prezzi personali sono un file locale con la stessa forma.
+
+URL_PREZZI = "https://raw.githubusercontent.com/lorenzomp7/UsageAI/main/pricing.json"
+FILE_REMOTI = "prezzi.json"                 # copia locale dell'ultimo pricing.json valido
+FILE_PERSONALI = "prezzi_personali.json"
+OGNI = timedelta(hours=6)
+BYTE_MAX = 256 * 1024
+TIMEOUT_S = 10
+VOCI_MAX = 500
+PREZZO_MAX = 10000.0
+
+_lock = threading.Lock()
+_remoti: dict[str, tuple[float, float, float, float]] = {}
+_remoti_data: str | None = None              # «aggiornato» del pricing.json scaricato
+_personali: dict[str, tuple[float, float, float, float]] = {}
+_tentativi: dict[str, datetime] = {}         # cartella → ultimo download provato (anche non riuscito)
+
+NOTA_PERSONALI = (
+    "Prezzi personali per il costo stimato di UsageAI, in USD per milione di token: [ingresso, ingresso letto "
+    "dalla cache, scrittura nella cache, uscita]. Aggiungi i modelli dentro «prezzi» con la forma di «_esempio» "
+    "(nome senza data, es. claude-opus-5-5). Valgono prima di quelli della repo e dei predefiniti. Per tornare ai "
+    "predefiniti cancella questo file.")
+
+
+def _tabella() -> dict[str, tuple[float, float, float, float]]:
+    with _lock:
+        return {**PREZZI, **_remoti, **_personali}
+
+
+def _numero(v) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    f = float(v)
+    return f if math.isfinite(f) and 0 <= f <= PREZZO_MAX else None
+
+
+def valida(data) -> dict | None:
+    """Convalida un pricing.json (o i prezzi personali): {"aggiornato": str | None, "prezzi": {nome: 4 numeri}}.
+
+    «prezzi» deve avere al massimo 500 voci, nomi stringa (fino a 200 caratteri) e per ognuno 4 numeri finiti fra 0
+    e 10000; altrimenti None (il file intero si scarta). Gli altri campi («fonte», «_nota»…) si ignorano.
+    """
+    if not isinstance(data, dict):
+        return None
+    prezzi = data.get("prezzi")
+    if not isinstance(prezzi, dict) or len(prezzi) > VOCI_MAX:
+        return None
+    out: dict[str, tuple[float, float, float, float]] = {}
+    for k, v in prezzi.items():
+        if not isinstance(k, str) or not k.strip() or len(k) > 200:
+            return None
+        if not isinstance(v, list) or len(v) != 4:
+            return None
+        nums = [_numero(x) for x in v]
+        if any(n is None for n in nums):
+            return None
+        out[normalizza(k)] = tuple(nums)   # type: ignore[assignment]
+    agg = data.get("aggiornato")
+    agg = agg.strip()[:40] if isinstance(agg, str) and agg.strip() else None
+    return {"aggiornato": agg, "prezzi": out}
+
+
+def _leggi(path: Path) -> dict | None:
+    try:
+        return valida(json.loads(path.read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return None
+
+
+def carica_locali(folder) -> tuple[dict, dict]:
+    """Legge la copia locale di pricing.json e i prezzi personali e li mette in uso: (remoti, personali).
+    Un file che manca o non è valido vale come vuoto (con una riga nel registro se non è valido)."""
+    global _remoti, _remoti_data, _personali
+    folder = Path(folder)
+    remoti = _leggi(folder / FILE_REMOTI)
+    personali_path = folder / FILE_PERSONALI
+    personali = _leggi(personali_path)
+    if personali is None and personali_path.exists():
+        log.warning("prezzi personali non validi: %s ignorato", FILE_PERSONALI)
+    with _lock:
+        _remoti = dict(remoti["prezzi"]) if remoti else {}
+        _remoti_data = remoti["aggiornato"] if remoti else None
+        _personali = dict(personali["prezzi"]) if personali else {}
+        return dict(_remoti), dict(_personali)
+
+
+def _ultimo_download(folder: Path) -> datetime | None:
+    """Quando è stato scaricato l'ultimo pricing.json valido (campo «scaricato» della copia locale)."""
+    try:
+        raw = json.loads((folder / FILE_REMOTI).read_text(encoding="utf-8"))
+        t = datetime.fromisoformat(str(raw.get("scaricato")).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
+
+
+def aggiorna(folder, urlopen=None, now: datetime | None = None) -> bool:
+    """Scarica pricing.json dalla repo, al massimo ogni 6 ore (anche dopo un tentativo non riuscito).
+
+    Solo HTTPS, al massimo 256 KB, timeout 10 s. Scrive la copia locale solo se il file è valido e lo mette in uso;
+    altrimenti resta quella vecchia. True se ha scritto un file nuovo.
+    """
+    folder = Path(folder)
+    now = now or datetime.now(timezone.utc)
+    chiave = str(folder)
+    ultimi = [t for t in (_tentativi.get(chiave), _ultimo_download(folder)) if t is not None]
+    if ultimi and now - max(ultimi) < OGNI and max(ultimi) <= now:
+        return False
+    _tentativi[chiave] = now
+    if not URL_PREZZI.startswith("https://"):
+        return False
+    import urllib.request
+    urlopen = urlopen or urllib.request.urlopen
+    try:
+        req = urllib.request.Request(URL_PREZZI, headers={"User-Agent": "UsageAI", "Accept": "application/json"})
+        with urlopen(req, timeout=TIMEOUT_S) as r:
+            corpo = r.read(BYTE_MAX + 1)
+    except Exception as e:
+        log.info("pricing.json non scaricato (%s): restano i prezzi di prima", type(e).__name__)
+        return False
+    if len(corpo) > BYTE_MAX:
+        log.warning("pricing.json oltre 256 KB: ignorato")
+        return False
+    try:
+        data = json.loads(corpo.decode("utf-8"))
+    except (ValueError, UnicodeDecodeError):
+        data = None
+    v = valida(data)
+    if v is None:
+        log.warning("pricing.json non valido: restano i prezzi di prima")
+        return False
+    copia = {"aggiornato": v["aggiornato"], "fonte": URL_PREZZI, "scaricato": now.isoformat(),
+             "prezzi": {k: list(p) for k, p in v["prezzi"].items()}}
+    try:
+        tmp = folder / (FILE_REMOTI + ".tmp")
+        tmp.write_text(json.dumps(copia, ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(folder / FILE_REMOTI)
+    except OSError:
+        log.exception("copia locale di pricing.json non salvata")
+        return False
+    carica_locali(folder)
+    return True
+
+
+def origine() -> str:
+    """Da dove vengono i prezzi: «predefiniti del 30/11/2026», «dalla repo, aggiornati al 30/11/2026»,
+    con « (+ 2 personali)» se ce ne sono."""
+    with _lock:
+        n, remoti, data = len(_personali), bool(_remoti), _remoti_data
+    testo = f"dalla repo, aggiornati al {data or '?'}" if remoti else f"predefiniti del {AGGIORNATO}"
+    if n:
+        testo += f" (+ {n} personal{'e' if n == 1 else 'i'})"
+    return testo
+
+
+def crea_personali(folder) -> Path:
+    """Il file dei prezzi personali; se non c'è lo crea con la nota e un esempio (che non vale come prezzo)."""
+    path = Path(folder) / FILE_PERSONALI
+    if not path.exists():
+        modello = {"_nota": NOTA_PERSONALI, "_esempio": {"claude-opus-5-5": list(PREZZI["claude-opus-5-5"])},
+                   "prezzi": {}}
+        path.write_text(json.dumps(modello, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    return path
+
+
+def apri_personali(folder) -> Path:
+    """Crea (se serve) il file dei prezzi personali e lo apre nell'editor di testo predefinito."""
+    path = crea_personali(folder)
+    try:
+        import os
+        os.startfile(str(path))   # solo Windows
+    except (AttributeError, OSError):
+        import webbrowser
+        webbrowser.open(path.as_uri())
+    return path

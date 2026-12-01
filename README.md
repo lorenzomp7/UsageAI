@@ -42,6 +42,7 @@ Ci sono due app che fanno la stessa cosa:
 | Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
 | Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
 | Barra di stato e automazioni | Notifica fissa con barra (Live Update su Android 16), % accanto all'orologio per 1-3 servizi, Tasker e Automate | – |
+| Orologio | Riquadro «UsageAI» per Wear OS con i 3 servizi più critici (dati dal telefono) | – |
 
 ## Avvisi
 
@@ -55,6 +56,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Percentuali nella barra di stato (solo Android) | spento | Le piccole icone con la % accanto all'orologio, per 1-3 servizi |
 | Tasker e Automate (solo Android) | spento | I valori mandati a Tasker e Automate a ogni controllo e la condizione «servizio oltre X%» |
 | Proteggi le credenziali (solo Android) | spento | Impronta o PIN prima di «Incolla», «Cancella», «Accedi» e «Codice» |
+| Orologio Wear OS (solo Android) | spento | L'invio dei 3 servizi più critici all'orologio a ogni controllo |
 | Soglie sessioni brevi | acceso | Gli avvisi sulle sessioni da 5 ore |
 | Soglie periodi lunghi | acceso | Gli avvisi su settimana e mese |
 | Ritmo | acceso | L'avviso «stai andando troppo veloce» |
@@ -132,7 +134,7 @@ dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salva
 
 ## Barra di stato, notifica fissa e Tasker (solo Android)
 
-Si attivano dalla schermata principale con «Barra di stato, notifica fissa e Tasker…»; sono tutte spente di default e
+Si attivano dalla schermata principale con «Barra di stato, notifica fissa, Tasker e orologio…»; sono tutte spente di default e
 si salvano con «Salva».
 
 - **Notifica fissa**: quando una sessione breve (es. le 5 ore) arriva alla soglia (80% di default) compare una notifica
@@ -210,15 +212,33 @@ si salvano con «Salva».
     non tocca il principale. I nomi degli account non sono segreti e restano solo sul dispositivo.
   - Spegnendo un servizio («Controlla …») si fermano anche i suoi account; togliendo un account il principale e gli
     altri restano.
-- **Wear OS: rinviato**. Un riquadro e una complicazione per l'orologio vogliono un modulo nuovo dell'app, la libreria
-  Play Services Wearable (la prima dipendenza Google di UsageAI), un secondo APK da firmare e pubblicare e un orologio
-  Wear OS per provarli (l'emulatore non prova il collegamento con il telefono vero). Intanto gli avvisi di UsageAI
-  arrivano sull'orologio come le altre notifiche del telefono; la notifica fissa di solito no, perché Android non
-  inoltra le notifiche «in corso». Si riprende quando c'è un orologio per le prove.
+- **Orologio Wear OS**: il riquadro (tile) «UsageAI», con l'icona dell'app, mostra le 3 finestre più critiche (per
+  ognuna il nome su una riga, per esempio «Claude 5 h», e sotto «82% · 1 h 05»; arancione dal 75% e rosso dal 90%)
+  e in fondo l'ora dei dati («agg. 14:32», «dati di 2 h fa»); è compatto per stare anche negli orologi piccoli.
+  I dati li manda il telefono a ogni controllo con la Data Layer di Google: solo nome del servizio, percentuale e
+  ora del reset; l'orologio non ha credenziali e non va in rete per i servizi.
+  - Si accende in «Barra di stato e automazioni» → «Orologio Wear OS» (spento di default: finché non lo accendi,
+    l'app non chiama mai Play Services). Spegnendolo il dato sull'orologio si cancella, anche se in quel momento
+    un controllo stava inviando, e il riquadro dice «Invio spento sul telefono».
+  - **`UsageAI-Wear.apk` è solo per l'orologio: non aprirlo sul telefono.** Ha lo stesso nome di pacchetto
+    dell'app del telefono; per questo ha sempre il numero di versione 1 e il telefono lo rifiuta («App non
+    installata») invece di sostituire UsageAI. Sul telefono va solo `UsageAI.apk`.
+  - Sull'orologio serve `UsageAI-Wear.apk` di «Ultima build», da installare con il debug wireless dell'orologio
+    (Opzioni sviluppatore → Debug wireless: `adb pair` e `adb connect`, poi `adb -s <orologio> install
+    UsageAI-Wear.apk`); poi si aggiunge il riquadro «UsageAI» fra i riquadri dell'orologio. Se l'orologio viene
+    installato dopo che il telefono aveva già mandato i dati, il riquadro li mostra subito.
+    Se `adb install` risponde `INSTALL_FAILED_VERSION_DOWNGRADE` (sull'orologio c'è una prova vecchia con un numero
+    di versione più alto), prima `adb -s <orologio> uninstall io.github.lorenzomp7.usageai`.
+  - Telefono e orologio devono avere APK con la **stessa firma** (quelli di «Ultima build», o dello stesso giro di
+    CI per le prove): con firme diverse i dati non arrivano.
+  - L'APK dell'orologio non si aggiorna da solo come quello del telefono: per una versione nuova si reinstalla
+    (`adb -s <orologio> install -r UsageAI-Wear.apk`, va bene anche con lo stesso numero di versione).
+  - La complicazione (il dato sul quadrante) non c'è ancora. Gli avvisi di UsageAI arrivano sull'orologio come le
+    altre notifiche del telefono; la notifica fissa di solito no, perché Android non inoltra le notifiche «in corso».
 
 ## Scaricare le app
 
-Ogni push su `main` che tocca `android/` o `windows/` compila l'app corrispondente con GitHub Actions e aggiorna la release **[Ultima build](../../releases/tag/ultima-build)**. I push su `main_claude` compilano e provano le app allo stesso modo, ma non toccano la release. Se un push non fa partire la build (capita con alcuni push fatti da integrazioni), il workflow **Sentinella build** se ne accorge e la avvia da solo entro mezz'ora. Tutto gratis: le repo pubbliche non pagano i minuti di Actions.
+Ogni push su `main` che tocca `android/` o `windows/` compila l'app corrispondente con GitHub Actions e aggiorna la release **[Ultima build](../../releases/tag/ultima-build)**. Per l'orologio c'è anche `UsageAI-Wear.apk`, **solo per l'orologio: non aprirlo sul telefono** (vedi «Orologio Wear OS»). I push su `main_claude` compilano e provano le app allo stesso modo, ma non toccano la release. Se un push non fa partire la build (capita con alcuni push fatti da integrazioni), il workflow **Sentinella build** se ne accorge e la avvia da solo entro mezz'ora. Tutto gratis: le repo pubbliche non pagano i minuti di Actions.
 
 Nota: GitHub sospende i workflow programmati (la Sentinella) dopo 60 giorni senza attività sulla repo; li riattivi dalla scheda Actions. Le build sui push restano sempre attive.
 

@@ -13,4 +13,4 @@ dependencyResolutionManagement {
     }
 }
 rootProject.name = "UsageAI"
-include(":app")
+include(":app", ":wear")   // mod. 30: modulo dell'orologio

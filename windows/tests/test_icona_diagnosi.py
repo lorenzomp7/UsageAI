@@ -147,7 +147,7 @@ VETTORI = [
      '{"user_code":<rimosso>,"session_id":<rimosso>,"token":<rimosso>,"used":3}'),
     ("sk-or-v1-abcdef and sk-proj1234567890abcdefghij and xai-ABCDEFGHIJKLMNOPQRSTUVWX",
      "<rimosso> and <rimosso> and <rimosso>"),
-    ("key sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end", "key <rimosso> end"),
+    ("key sk-" "proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end", "key <rimosso> end"),
     # Copilot (copilot_internal/user): login, identificativo di tracciamento, organizzazioni
     ('{"login":"mario-rossi","access_type_sku":"free_limited_copilot",'
      '"analytics_tracking_id":"0123456789abcdef0123456789abcdef","assigned_date":null,"chat_enabled":true,'
@@ -175,8 +175,8 @@ VETTORI = [
     ('"{\\"user\\":{\\"id\\":\\"u-1\\",\\"email\\":\\"a@b.co\\"}}"',
      '"{\\"user\\":{\\"id\\":\\"<id>\\",\\"email\\":\\"<rimosso>\\"}}"'),
     ('{"access_token":"abc', '{"access_token":"<rimosso>"'),
-    ("key AIzaSyA1234567890abcdefghijklmnopqrstuv end", "key <rimosso> end"),
-    ("key AIzaSyA1234567890abcdefghijklmnopqrstuvWXYZ_-9 end", "key <rimosso> end"),   # più lunga: niente coda
+    ("key AI" "zaSyA1234567890abcdefghijklmnopqrstuv end", "key <rimosso> end"),
+    ("key AI" "zaSyA1234567890abcdefghijklmnopqrstuvWXYZ_-9 end", "key <rimosso> end"),   # più lunga: niente coda
     ("cf_clearance=Abc.123-xyz; __cf_bm=x", "cf_clearance=<rimosso>; __cf_bm=x"),
     ('{"cf_clearance":"abc"}', '{"cf_clearance":"<rimosso>"}'),
     ('{"headers":{"x-api-key":"abc123","Cookie":"sessionKey=x"}}',

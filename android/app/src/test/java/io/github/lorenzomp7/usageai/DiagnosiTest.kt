@@ -59,7 +59,7 @@ class DiagnosiTest {
             "{\"user_code\":<rimosso>,\"session_id\":<rimosso>,\"token\":<rimosso>,\"used\":3}",
         "sk-or-v1-abcdef and sk-proj1234567890abcdefghij and xai-ABCDEFGHIJKLMNOPQRSTUVWX" to
             "<rimosso> and <rimosso> and <rimosso>",
-        "key sk-proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end" to
+        "key sk-" + "proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789_abcdefghij end" to
             "key <rimosso> end",
         "{\"login\":\"mario-rossi\",\"access_type_sku\":\"free_limited_copilot\",\"analytics_tracking_id\":\"0123456789abcdef0123456789abcdef\",\"assigned_date\":null,\"chat_enabled\":true,\"organization_login_list\":[\"acme-corp\",\"open-source-org\"],\"organization_list\":[{\"login\":\"acme-corp\",\"name\":\"Acme\"}],\"limited_user_quotas\":{\"chat\":500,\"completions\":4000}}" to
             "{\"login\":\"<id>\",\"access_type_sku\":\"free_limited_copilot\",\"analytics_tracking_id\":\"<id>\",\"assigned_date\":null,\"chat_enabled\":true,\"organization_login_list\":<id>,\"organization_list\":<id>,\"limited_user_quotas\":{\"chat\":500,\"completions\":4000}}",
@@ -73,9 +73,9 @@ class DiagnosiTest {
             "\"{\\\"user\\\":{\\\"id\\\":\\\"<id>\\\",\\\"email\\\":\\\"<rimosso>\\\"}}\"",
         "{\"access_token\":\"abc" to
             "{\"access_token\":\"<rimosso>\"",
-        "key AIzaSyA1234567890abcdefghijklmnopqrstuv end" to
+        "key AI" + "zaSyA1234567890abcdefghijklmnopqrstuv end" to
             "key <rimosso> end",
-        "key AIzaSyA1234567890abcdefghijklmnopqrstuvWXYZ_-9 end" to
+        "key AI" + "zaSyA1234567890abcdefghijklmnopqrstuvWXYZ_-9 end" to
             "key <rimosso> end",
         "cf_clearance=Abc.123-xyz; __cf_bm=x" to
             "cf_clearance=<rimosso>; __cf_bm=x",

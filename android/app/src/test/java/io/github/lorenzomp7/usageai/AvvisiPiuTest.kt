@@ -104,4 +104,32 @@ class AvvisiPiuTest {
         assertEquals(setOf("codex:resets:${exp.epochSecond}"), keys)
         assertTrue(expiryAlerts(resets, now, false, emptySet()).first.isEmpty())   // interruttore spento
     }
+
+    // ---------- mod. 49: prossimi reset ----------
+
+    /** now = ven 27/11 12:00 UTC. */
+    private fun fiveServices(): List<UsageWindow> = listOf(
+        session(82.0, Instant.parse("2026-11-27T15:00:00Z")),                                       // oggi 15:00
+        week(40.0, now.plus(Duration.ofHours(21)), key = "codex:week", provider = "codex"),          // domani 09:00
+        session(10.0, now.plus(Duration.ofDays(5)), key = "cursor:s", provider = "cursor"),          // mer 02/12 12:00
+        session(5.0, now.plus(Duration.ofDays(5)).plus(h(2)), key = "kimi:s", provider = "kimi"),    // mer 02/12 14:00
+        week(50.0, now.minus(h(1)), key = "copilot:old", provider = "copilot"),                      // passato
+        week(60.0, now.plus(Duration.ofDays(8)), key = "gemini:far", provider = "gemini"),           // oltre 7 giorni
+        UsageWindow("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, now.plus(h(1)), null, note = "1"),
+    )
+
+    @Test fun upcomingResetsGroupedByDay() {
+        val groups = upcomingResets(fiveServices(), now, utc)
+        assertEquals(listOf("Oggi", "Domani", "mer 02/12"), groups.map { it.first })
+        assertEquals(listOf("15:00 · Claude · Sessione 5 ore (82%)"), groups[0].second.map { it.text })
+        assertEquals(listOf("09:00 · ChatGPT/Codex · Settimana (40%)"), groups[1].second.map { it.text })
+        assertEquals(listOf("12:00 · Cursor · Sessione 5 ore (10%)", "14:00 · Kimi Code · Sessione 5 ore (5%)"),
+            groups[2].second.map { it.text })
+    }
+
+    @Test fun upcomingResetsLimitsAndEmpty() {
+        val many = (0 until 30).map { session(1.0, now.plus(min(10L + it)), key = "claude:s$it") }
+        assertEquals(20, upcomingResets(many, now, utc).sumOf { it.second.size })
+        assertTrue(upcomingResets(emptyList(), now, utc).isEmpty())
+    }
 }

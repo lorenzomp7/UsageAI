@@ -52,6 +52,7 @@ class MainActivity : Activity() {
     private lateinit var quietEndField: EditText
     private lateinit var expiryBox: CheckBox                 // mod. 52
     private lateinit var balanceLowField: EditText           // mod. 14
+    private lateinit var prossimiBox: LinearLayout           // mod. 49
     private lateinit var notifBox: CheckBox
     private lateinit var shortBox: CheckBox
     private lateinit var longBox: CheckBox
@@ -155,6 +156,7 @@ class MainActivity : Activity() {
 
         servicesBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         col.addView(servicesBox)
+        prossimiBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }.also { col.addView(it) }   // mod. 49
 
         col.addView(section("Avvisi"))
         col.addView(text("Valgono per tutti i servizi. Ogni avviso ha il suo interruttore.", 12f, dim = 0.6f))
@@ -249,6 +251,7 @@ class MainActivity : Activity() {
         val windows = enrichWindows(store.lastWindows, state, store.settings.workDays, now)
         val errors = store.errors
         servicesBox.removeAllViews()
+        showUpcomingResets(windows, now)   // mod. 49
 
         for (s in SERVICES) {
             val credential = store.credential(s.id)
@@ -688,6 +691,20 @@ class MainActivity : Activity() {
                         .show()
                 }
             }
+        }
+    }
+
+    // ---------- prossimi reset (mod. 49) ----------
+
+    /** Sezione «Prossimi reset» sotto i servizi: gruppi per giorno in grassetto, righe grigie. Vuota → niente sezione. */
+    private fun showUpcomingResets(windows: List<UsageWindow>, now: Instant) {
+        prossimiBox.removeAllViews()
+        val groups = upcomingResets(windows, now)
+        if (groups.isEmpty()) return
+        prossimiBox.addView(section("Prossimi reset"))
+        for ((day, rows) in groups) {
+            prossimiBox.addView(text(day, 14f, bold = true).apply { setPadding(0, dp(6), 0, 0) })
+            rows.forEach { prossimiBox.addView(text(it.text, 13f, dim = 0.7f)) }
         }
     }
 

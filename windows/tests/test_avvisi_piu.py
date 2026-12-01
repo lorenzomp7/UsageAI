@@ -218,3 +218,53 @@ def test_web_fetch_asks_reset_credits_only_with_resets():
     http = _Http(_usage(True), {"x": 1}, status=500)
     ws = {w.key: w for w in codex.CodexProvider(find_exe=lambda: None).fetch("a=b", http, {})}
     assert ws["codex:resets"].note == "1" and ws["codex:resets"].expires_at is None
+
+
+# ---------- mod. 49: prossimi reset ----------
+
+from usageai import prossimi_reset  # noqa: E402
+
+
+def _five_services():
+    # NOW = ven 27/11 12:00 UTC
+    return [
+        session(82, NOW.replace(hour=15)),                                         # oggi 15:00
+        week(40, NOW + timedelta(days=1, hours=-3), key="codex:week", provider="codex"),   # domani 09:00
+        session(10, NOW + timedelta(days=5), key="cursor:s", provider="cursor"),  # mer 02/12 12:00
+        session(5, NOW + timedelta(days=5, hours=2), key="kimi:s", provider="kimi"),       # mer 02/12 14:00
+        week(50, NOW - timedelta(hours=1), key="copilot:old", provider="copilot"),         # passato
+        week(60, NOW + timedelta(days=8), key="gemini:far", provider="gemini"),             # oltre 7 giorni
+        Window("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, NOW + timedelta(hours=1), None,
+               note="1"),                                                                   # informativa
+    ]
+
+
+def test_upcoming_resets_grouped_by_day():
+    groups = prossimi_reset.righe(_five_services(), NOW, UTC)
+    assert [g for g, _ in groups] == ["Oggi", "Domani", "mer 02/12"]
+    assert [t for _, t in groups[0][1]] == ["15:00 · Claude · Sessione 5 ore (82%)"]
+    assert [t for _, t in groups[1][1]] == ["09:00 · ChatGPT/Codex · Settimana (40%)"]
+    assert [t for _, t in groups[2][1]] == ["12:00 · Cursor · Sessione 5 ore (10%)", "14:00 · Kimi Code · Sessione 5 ore (5%)"]
+    assert prossimi_reset.testi(_five_services(), NOW, UTC)[:2] == ["Oggi", "   15:00 · Claude · Sessione 5 ore (82%)"]
+
+
+def test_upcoming_resets_limits_and_empty():
+    many = [session(1, NOW + timedelta(minutes=10 + i), key=f"claude:s{i}") for i in range(30)]
+    assert sum(len(r) for _, r in prossimi_reset.righe(many, NOW, UTC)) == 20
+    assert prossimi_reset.righe([], NOW, UTC) == []
+    assert prossimi_reset.testi([], NOW, UTC) == ["Nessun reset nei prossimi 7 giorni"]
+
+
+def test_upcoming_resets_menu_items():
+    class Item:
+        def __init__(self, text, action, enabled=True):
+            self.text, self.enabled = text, enabled
+
+    class Pystray:
+        MenuItem = Item
+
+    class App:
+        windows = {"claude": [session(50, datetime.now(UTC) + timedelta(hours=1))]}
+    items = prossimi_reset.voci(App(), Pystray)
+    assert items[0].text == "Oggi" or items[0].text == "Domani"
+    assert all(not i.enabled for i in items)

@@ -15,7 +15,7 @@ from .history import enrich   # mod. 3 e 54
 from .ritmo import pace_line   # mod. 2
 from .icon import render
 from . import saldi   # mod. 14 e 52
-from . import dato_fermo   # mod. 7
+from . import dato_fermo, prossimi_reset   # mod. 7, 49
 from .providers import PROVIDERS, ApiError, AuthError
 from . import quiet   # mod. 38
 from . import stato   # mod. 8
@@ -481,6 +481,7 @@ def run():
                                checked=lambda _item: app.settings.notifications_enabled)
         pages = [pystray.MenuItem(p.name, open_page(p.id)) for p in app.providers if p.id in USAGE_PAGES]
         yield pystray.MenuItem("Apri pagina consumo", pystray.Menu(*pages))
+        yield pystray.MenuItem("Prossimi reset", pystray.Menu(lambda: prossimi_reset.voci(app, pystray)))   # mod. 49
         yield from app.status_items(pystray)   # mod. 8
         yield pystray.MenuItem("Impostazioni…", app.open_settings)
         yield pystray.MenuItem("Cartella delle risposte salvate", app.open_recordings)

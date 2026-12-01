@@ -1,0 +1,11 @@
+# Risposta di GetRemainingResets di grok.com (gRPC-web), byte in esadecimale.
+# Da CodexBar (MIT, commit a26ca57): Tests/CodexBarTests/GrokRemainingResetsFetcherTests.swift r. 464-467
+# («liveFrame», frame registrato e già ripulito da CodexBar: id d'esempio, nessun dato vero).
+# Frame di dati (flag 00, 35 byte): campo 10 ripetuto = un reset { 10 = "restok_sample" (id, non esce mai dal
+# lettore), 20 = { 1 = 1786560540 } (concesso il, secondi Unix), 30 = { 1 = 1789238940 } (scade il 12/09/2026
+# 18:49 UTC) }; poi il trailer (flag 80) «grpc-status:0». Righe con # = commenti; gli spazi non contano.
+00 00 00 00 23
+52 21 52 0d 72 65 73 74 6f 6b 5f 73 61 6d 70 6c 65
+a2 01 06 08 9c 80 f3 d3 06
+f2 01 06 08 9c bd 96 d5 06
+80 00 00 00 0f 67 72 70 63 2d 73 74 61 74 75 73 3a 30 0d 0a

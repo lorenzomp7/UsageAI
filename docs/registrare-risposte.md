@@ -1,14 +1,14 @@
 # Registrare risposte vere dei servizi (Proxelar)
 
 Diversi campi che UsageAI vuole leggere non sono documentati: la previsione («pace») e i reset di Claude,
-i crediti AI di Copilot, la quota di Perplexity, i limiti di grok.com (gRPC-web). Prima di scrivere un parser
+i crediti AI di Copilot, la quota di Perplexity, Grok Bot e i limiti di grok.com (gRPC-web). Prima di scrivere un parser
 serve una risposta vera. Questa procedura la registra dal browser del PC e la trasforma in una fixture
 pulita per i test di Android e Windows.
 
 **Di solito non serve far niente**: l'app Windows salva da sola, già pulita, ogni risposta con campi nuovi in
 `%APPDATA%\UsageAI\registrazioni` (menu dell'icona → «Cartella delle risposte salvate»). Per aggiungerle ai
 test basta copiare quei file in `fixtures/<servizio>/registrate/` ed eseguire `python tools\controlla_fixture.py`.
-La procedura con Proxelar qui sotto serve solo per ciò che l'app non chiama (per esempio i limiti di grok.com).
+La procedura con Proxelar qui sotto serve solo per ciò che l'app non chiama (per esempio Grok Bot su grok.com).
 
 Strumento: [Proxelar](https://github.com/emanuele-em/proxelar) (licenza MIT, gratis), un proxy locale che
 mostra e salva il traffico HTTPS. Tutto resta sul PC.
@@ -32,7 +32,7 @@ proxelar -i gui --launch-browser --export-har %USERPROFILE%\Desktop\usageai.har
   - Claude: `https://claude.ai/settings/usage`
   - Copilot: `https://github.com/settings/copilot`
   - Perplexity: `https://www.perplexity.ai/account/usage`
-  - Grok: `https://grok.com` (apri il menu dei limiti)
+  - Grok: `https://grok.com` (apri il menu dei limiti e, se lo usi, Grok Bot)
   - Codex: `https://chatgpt.com/codex/settings/usage`
 - Torna sulla finestra di Proxelar e premi `Ctrl+C`: il file `.har` viene scritto sul Desktop.
 
@@ -65,8 +65,8 @@ python tools\decodifica_grpc.py fixtures\grok\registrate\2026-12-01-GetRateLimit
 ```
 
 Stampa ogni frame come albero di campi protobuf (numero del campo: valore), il trailer (`grpc-status`) e la
-richiesta. I numeri dei campi che portano i limiti di grok.com si leggono da qui: senza una registrazione vera
-UsageAI non legge ancora i limiti dell'app grok.com.
+richiesta. Reset dei limiti, uso per prodotto e percentuale di grok.com si leggono già (campi da CodexBar); restano
+da registrare il limite settimanale di **Grok Bot** e `GetRateLimits`: senza una registrazione UsageAI non li legge.
 
 ### Codex: pagina Analytics (mod. 45)
 

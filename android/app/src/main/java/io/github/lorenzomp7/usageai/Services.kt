@@ -531,7 +531,44 @@ object GrokService : Service(
         if (r.status == 401 || r.status == 403) throw AuthException(
             if (oauth != null) "Accesso a Grok scaduto: rifai «Codice»."
             else "Il token di Grok è scaduto: esegui «grok login» e ricopialo, oppure usa «Codice».")
-        return Parsers.grok(Http.require(r))
+        // mod. 53: uso per prodotto, saldo acquistato, percentuale da grok.com se manca, reset dei limiti
+        val body: String = Http.require(r)
+        val token: String = oauth?.access ?: credential.trim()
+        val now: Instant = Instant.now()
+        val extra: GrokProxyExtra = grokProxyExtra(body)
+        val web: Double? = if (extra.percentMissing && extra.hasPeriod) webPercent(http, token, now) else null
+        val credits: List<UsageWindow> =
+            if (extra.percentMissing && web == null && extra.prepaid != null) emptyList()   // solo saldo: va bene
+            else Parsers.grok(body, web)                                                     // senza niente: errore di sempre
+        return credits + listOfNotNull(extra.products, extra.prepaid, remainingResets(http, token, now))
+    }
+
+    /**
+     * Ripiego (D6): percentuale da GetGrokCreditsConfig di grok.com, con lo stesso token della CLI e 6 s di tempo.
+     * Best-effort: un errore qualsiasi dà null (mai «accesso scaduto»: lo decide solo la risposta della CLI).
+     */
+    private suspend fun webPercent(http: Http, token: String, now: Instant): Double? = try {
+        val r = http.postGrpcWeb(GROK_CREDITS_CONFIG_URL, grokWebHeaders(token), GROK_CREDITS_CONFIG_BODY, 6_000)
+        if (r.status != 200 || (r.grpcStatus != null && r.grpcStatus.trim() != "0")) null
+        else grokCreditsConfigPercent(r.body, now)
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Reset dei limiti disponibili (D3) da GetRemainingResets di grok.com, in sola lettura (RedeemReset non si chiama
+     * mai), 5 s di tempo. Best-effort: un errore toglie solo questa riga.
+     */
+    private suspend fun remainingResets(http: Http, token: String, now: Instant): UsageWindow? = try {
+        val r = http.postGrpcWeb(GROK_RESETS_URL, grokWebHeaders(token), GROK_RESETS_BODY, 5_000)
+        if (r.status != 200 || (r.grpcStatus != null && r.grpcStatus.trim() != "0")) null
+        else grokResetsWindow(grokResetExpiries(r.body, now))
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        null
     }
 }
 

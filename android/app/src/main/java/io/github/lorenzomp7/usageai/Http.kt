@@ -85,6 +85,38 @@ class Http(private val context: Context) {
         }
     }
 
+    /**
+     * Mod. 53: POST gRPC-web (grok.com) con [timeoutMs] per la connessione e per ogni lettura. Non lancia per i codici
+     * HTTP, solo per la rete. Restituisce anche grpc-status e grpc-message delle intestazioni (risposta «solo trailer»).
+     * Nel registro diagnostico solo «(binario, N byte)»: mai i byte né le intestazioni (contengono il token).
+     */
+    suspend fun postGrpcWeb(url: String, headers: Map<String, String>, body: ByteArray, timeoutMs: Int): GrpcWebResp {
+        val ua = userAgent()
+        return withContext(Dispatchers.IO) {
+            val conn = URL(url).openConnection() as HttpURLConnection
+            try {
+                conn.connectTimeout = timeoutMs
+                conn.readTimeout = timeoutMs
+                conn.instanceFollowRedirects = true
+                conn.requestMethod = "POST"
+                conn.setRequestProperty("User-Agent", ua)
+                headers.forEach { (k, v) -> conn.setRequestProperty(k, v) }
+                conn.doOutput = true
+                conn.outputStream.use { it.write(body) }
+                val status = conn.responseCode
+                val stream = if (status >= 400) conn.errorStream else conn.inputStream
+                val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                DiagLog.http(context, url, status, "(binario, ${bytes.size} byte)")
+                GrpcWebResp(status, bytes, conn.getHeaderField("grpc-status"), conn.getHeaderField("grpc-message"))
+            } catch (e: IOException) {
+                DiagLog.network(context, url, e.javaClass.simpleName)
+                throw ApiException("Rete non disponibile")
+            } finally {
+                conn.disconnect()
+            }
+        }
+    }
+
     private suspend fun request(method: String, url: String, headers: Map<String, String>, body: String?,
                                 timeoutMs: Int = 20_000, diag: Boolean = true): Resp {
         val ua = userAgent()

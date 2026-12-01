@@ -1,0 +1,7 @@
+# Risposta di GetGrokCreditsConfig «nessun uso ancora» SENZA periodo corrente (campo 8): UsageAI non la adotta
+# (nessuna percentuale scritta e nessun periodo attivo da cui dedurre lo zero).
+# Da CodexBar (MIT, commit a26ca57): Tests/CodexBarTests/GrokWebBillingFetcherTests.swift r. 645-658.
+# Campo 1 = config { 2 e 3 vuoti, 4 e 5 = periodo di fatturazione, 6 ripetuto = { 1 = { 1 = 2026, 2 = mese }, 2 vuoto } }.
+00 00 00 00 37 0a 35 12 00 1a 00 22 06 08 80 da cf cf 06 2a 06 08 80 97 f3 d0 06
+32 09 0a 05 08 ea 0f 10 04 12 00 32 09 0a 05 08 ea 0f 10 03 12 00 32 09 0a 05 08 ea 0f 10 02 12 00
+80 00 00 00 0f 67 72 70 63 2d 73 74 61 74 75 73 3a 30 0d 0a

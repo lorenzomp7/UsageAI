@@ -1,0 +1,3 @@
+# Risposta di GetRemainingResets senza reset: un frame di dati vuoto (forma canonica).
+# Da CodexBar (MIT, commit a26ca57): Tests/CodexBarTests/GrokRemainingResetsFetcherTests.swift r. 31.
+00 00 00 00 00

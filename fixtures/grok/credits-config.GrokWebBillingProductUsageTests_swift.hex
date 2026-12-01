@@ -1,0 +1,10 @@
+# Risposta di GetGrokCreditsConfig di grok.com (gRPC-web), byte in esadecimale.
+# Da CodexBar (MIT, commit a26ca57): Tests/CodexBarTests/GrokWebBillingProductUsageTests.swift r. 13-17 (frame
+# registrato da CodexBar, senza dati personali).
+# Campo 1 = config { 1 = fixed32 6.0 (% dei crediti usata), 2 e 3 vuoti, 4 = { 1 = 1789929765 } e 5 = { 1 = 1790534565 }
+# (inizio e fine del periodo di fatturazione), 7 ripetuto = quota per prodotto { 1 = id, 2 = fixed32 %}: id 4 = 4%, id 2 = 2%,
+# 8 = periodo corrente { 1 = 2 (settimana, dedotto dalle fixture), 2 = { 1 = inizio }, 3 = { 1 = fine } }, 11, 12, 13 }
+# e il trailer «grpc-status:0». Righe con # = commenti; gli spazi non contano.
+000000005f0a5d0d0000c04012001a00220c08a5d2c0d5061088ccb580022a0c08a5c7e5d5061088ccb58002
+3a07080415000080403a0708021500000040421e0802120c08a5d2c0d5061088ccb580021a0c08a5c7e5d506
+1088ccb58002580162006801800000000f677270632d7374617475733a300d0a

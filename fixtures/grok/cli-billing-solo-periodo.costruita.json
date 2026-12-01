@@ -1,0 +1,6 @@
+{
+  "_nota": "COSTRUITA, da confermare con una registrazione: risposta di cli-chat-proxy.grok.com/v1/billing?format=credits con il periodo corrente ma senza percentuale (capita con SuperGrok Heavy secondo CodexBar, MIT, docs/grok.md r. 54-60). Attiva il ripiego su GetGrokCreditsConfig. Date inventate.",
+  "config": {
+    "currentPeriod": {"type": "USAGE_PERIOD_TYPE_WEEKLY", "start": "2026-09-20T18:42:45Z", "end": "2026-09-27T18:42:45Z"}
+  }
+}

@@ -27,6 +27,7 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("grok", "cli-billing", re.compile(r"cli-chat-proxy\.grok\.com/v1/billing")),
     ("grok", "GetRateLimits", re.compile(r"grok\.com/.*RateLimits/GetRateLimits")),
     ("grok", "GetRemainingResets", re.compile(r"grok\.com/.*GetRemainingResets")),
+    ("grok", "GetGrokCreditsConfig", re.compile(r"grok\.com/.*GetGrokCreditsConfig")),
     ("cursor", "usage-summary", re.compile(r"cursor\.com/api/usage-summary")),
     ("gemini", "usage", re.compile(r"gemini\.google\.com/.*executeQuery")),
     ("kimi", "usages", re.compile(r"api\.kimi\.com/coding/v1/usages")),

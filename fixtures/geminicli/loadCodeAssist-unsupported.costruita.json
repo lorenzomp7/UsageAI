@@ -1,0 +1,7 @@
+{
+  "_nota": "Costruita sulla forma della documentazione e dei test di CodexBar (docs/gemini.md, GeminiAPITestHelpers.swift), valori inventati: da confermare con una registrazione vera.",
+  "allowedTiers": [{"id": "standard-tier", "name": "Gemini Code Assist", "isDefault": true}],
+  "ineligibleTiers": [
+    {"reasonCode": "UNSUPPORTED_CLIENT", "reasonMessage": "This client is no longer supported for Gemini Code Assist for individuals.", "tierId": "free-tier", "tierName": "Gemini Code Assist for individuals"}
+  ]
+}

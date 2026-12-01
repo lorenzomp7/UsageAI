@@ -29,6 +29,7 @@ USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
     "codex": "https://chatgpt.com/codex/settings/usage",
     "gemini": "https://gemini.google.com/usage",
+    "geminicli": "https://developers.google.com/gemini-code-assist/resources/quotas",   # mod. 10
     "cursor": "https://cursor.com/dashboard",
     "copilot": "https://github.com/settings/copilot",
     "perplexity": "https://www.perplexity.ai/account/usage",

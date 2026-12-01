@@ -29,6 +29,8 @@ SERVIZI: list[tuple[str, str, re.Pattern]] = [
     ("xai", "prepaid-balance", re.compile(r"management-api\.x\.ai/v1/billing/teams/[^/]+/prepaid/balance")),
     ("deepinfra", "checklist", re.compile(r"api\.deepinfra\.com/payment/checklist")),
     ("fal", "billing", re.compile(r"api\.fal\.ai/v1/account/billing")),
+    # mod. 10: solo le quote; loadCodeAssist no (contiene l'id del progetto)
+    ("geminicli", "retrieveUserQuota", re.compile(r"cloudcode-pa\.googleapis\.com/v1internal:retrieveUserQuota")),
     ("openrouter", "key", re.compile(r"openrouter\.ai/api/v1/key")),
     ("openrouter", "credits", re.compile(r"openrouter\.ai/api/v1/credits")),
 ]

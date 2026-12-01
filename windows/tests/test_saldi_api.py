@@ -203,3 +203,147 @@ def test_diagnosi_e_sanifica():
     assert sanifica.servizio_di("https://api.fal.ai/v1/account/billing?expand=credits") == ("fal", "billing")
     pulito = sanifica.pulisci({"username": "mario-rossi", "credits": {"current_balance": 4.2}}, {})
     assert pulito["username"].startswith("id-") and pulito["credits"]["current_balance"] == 4.2
+
+
+# ---------- mod. 10: Gemini CLI (solo Windows) ----------
+
+import base64   # noqa: E402
+from datetime import datetime, timedelta, timezone   # noqa: E402
+
+from usageai.providers import gemini_cli as gc   # noqa: E402
+
+ADESSO = datetime(2026, 12, 1, 8, 0, tzinfo=timezone.utc)
+
+
+def _creds(tmp_path, scade_tra=timedelta(hours=1), hd=None, token="ya29.token-finto"):
+    claims = {"email": "utente@example.com", **({"hd": hd} if hd else {})}
+    parte = base64.urlsafe_b64encode(json.dumps(claims).encode()).decode().rstrip("=")
+    data = {"access_token": token, "refresh_token": "1//rinnovo", "id_token": f"aaa.{parte}.bbb",
+            "expiry_date": int((ADESSO + scade_tra).timestamp() * 1000)}
+    p = tmp_path / ".gemini" / "oauth_creds.json"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(json.dumps(data), encoding="utf-8")
+    return p
+
+
+def test_gemini_cli_file_e_token(tmp_path):
+    assert gc.creds_file(tmp_path) == tmp_path / ".gemini" / "oauth_creds.json"
+    p = _creds(tmp_path)
+    assert gc.leggi_token(p, ADESSO) == "ya29.token-finto"
+    with pytest.raises(AuthError, match="Accesso di Gemini CLI scaduto: apri Gemini CLI"):
+        gc.leggi_token(_creds(tmp_path, scade_tra=-timedelta(seconds=1)), ADESSO)
+    with pytest.raises(AuthError, match="Gemini CLI non è collegata su questo PC"):
+        gc.leggi_token(tmp_path / "manca.json", ADESSO)
+    with pytest.raises(AuthError, match="non è collegata"):
+        gc.leggi_token(_creds(tmp_path, token=""), ADESSO)
+    assert gc.dominio(_creds(tmp_path, hd="azienda.it")) == "azienda.it"
+    assert gc.dominio(_creds(tmp_path)) is None
+
+
+def test_gemini_cli_parse_quota():
+    ws = gc.parse_quota(fixture("geminicli/retrieveUserQuota.costruita.json"), ADESSO)
+    assert [(w.key, w.label) for w in ws] == [("geminicli:pro", "Modelli Pro"), ("geminicli:flash", "Modelli Flash"),
+                                              ("geminicli:flash-lite", "Modelli Flash Lite")]
+    pro, flash, lite = ws
+    assert pro.utilization == pytest.approx(70.0)          # due bucket Pro: 0,3 e 0,5 → vince 0,3
+    assert pro.resets_at == datetime(2026, 12, 2, 9, 0, tzinfo=timezone.utc) and pro.length is None
+    assert flash.utilization == pytest.approx(60.0)        # stesso modello due volte: vince 0,4
+    assert flash.resets_at == datetime(2026, 12, 2, 7, 0, tzinfo=timezone.utc)
+    assert lite.utilization == 0.0
+    solo_flash = gc.parse_quota({"buckets": [{"modelId": "gemini-2.5-flash", "remainingFraction": 0.25}]})
+    assert [w.key for w in solo_flash] == ["geminicli:flash"] and solo_flash[0].resets_at is None
+    with pytest.raises(ApiError, match="non riporta quote"):
+        gc.parse_quota({"buckets": []})
+    with pytest.raises(ApiError, match="Risposta di Gemini CLI cambiata"):
+        gc.parse_quota({})
+
+
+def test_gemini_cli_load_code_assist():
+    unsupported = fixture("geminicli/loadCodeAssist-unsupported.costruita.json")
+    assert gc.ineleggibile(unsupported) is True
+    assert gc.ineleggibile(unsupported, "azienda.it") is False            # Workspace: fuori dal blocco
+    assert gc.ineleggibile({**unsupported, "paidTier": {"name": "Gemini Code Assist Standard"}}) is False
+    assert gc.ineleggibile({"currentTier": {"id": "free-tier"}}) is False
+    assert gc.progetto({"cloudaicompanionProject": " progetto-1 "}) == "progetto-1"
+    assert gc.progetto({"cloudaicompanionProject": {"id": "p2"}}) == "p2"
+    assert gc.progetto({"cloudaicompanionProject": {"projectId": "p3"}}) == "p3"
+    assert gc.progetto({}) is None
+    assert gc.piano({"paidTier": {"name": " Code Assist Standard "}, "currentTier": {"id": "free-tier"}}) == \
+        "Code Assist Standard"
+    assert gc.piano({"currentTier": {"id": "standard-tier"}}) == "A pagamento"
+    assert gc.piano({"currentTier": {"id": "free-tier"}}, "azienda.it") == "Workspace"
+    assert gc.piano({"currentTier": {"id": "free-tier"}}) == "Gratuito"
+    assert gc.piano({}) is None
+
+
+class HttpPost:
+    def __init__(self, risposte):
+        self.risposte, self.calls = list(risposte), []
+
+    def post(self, url, headers=None, data=None, timeout=None):
+        self.calls.append((url, headers, json.loads(data)))
+        status, body = self.risposte.pop(0)
+        return R(status, body if isinstance(body, str) else json.dumps(body))
+
+
+def test_gemini_cli_provider(tmp_path, monkeypatch):
+    p = _creds(tmp_path)
+    prov = BY_ID["geminicli"]
+    assert prov.name == "Gemini CLI" and PROVIDER_NAMES["geminicli"] == "Gemini CLI"
+    ids = [x.id for x in PROVIDERS]
+    assert ids.index("geminicli") == ids.index("gemini") + 1
+    salvate = []
+    monkeypatch.setattr(gc.base, "OSSERVATORI", [lambda url, text: salvate.append(url)])
+    http = HttpPost([(200, {"cloudaicompanionProject": "progetto-1", "currentTier": {"id": "standard-tier"}}),
+                     (200, fixture("geminicli/retrieveUserQuota.costruita.json"))])
+    ws = prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p)
+    assert [w.key for w in ws] == ["geminicli:pro", "geminicli:flash", "geminicli:flash-lite", "geminicli:plan"]
+    assert ws[-1].note == "A pagamento" and ws[-1].is_info
+    (u1, h1, b1), (u2, h2, b2) = http.calls
+    assert u1 == gc.LOAD_URL and b1 == {"metadata": {"ideType": "GEMINI_CLI", "pluginType": "GEMINI"}}
+    assert u2 == gc.QUOTA_URL and b2 == {"project": "progetto-1"}
+    assert h1["Authorization"] == "Bearer ya29.token-finto" == h2["Authorization"]
+    assert salvate == [gc.QUOTA_URL]                            # loadCodeAssist non si salva mai
+    # senza progetto: corpo vuoto
+    http = HttpPost([(500, "{}"), (200, {"buckets": [{"modelId": "gemini-2.5-pro", "remainingFraction": 1}]})])
+    prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p)
+    assert http.calls[1][2] == {}
+
+
+def test_gemini_cli_fuori_da_google_dal_18_06_2026(tmp_path):
+    prov = BY_ID["geminicli"]
+    p = _creds(tmp_path)
+    unsupported = fixture("geminicli/loadCodeAssist-unsupported.costruita.json")
+    http = HttpPost([(200, unsupported)])                       # nessun currentTier: subito il messaggio
+    with pytest.raises(ApiError, match="dal 18/06/2026.*scheda «Gemini»"):
+        prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p)
+    assert len(http.calls) == 1
+    vietato = {"error": {"code": 403, "status": "PERMISSION_DENIED",
+                         "details": [{"reason": "SUBSCRIPTION_REQUIRED"}]}}
+    http = HttpPost([(200, {**unsupported, "currentTier": {"id": "free-tier"}}), (403, vietato)])
+    with pytest.raises(ApiError, match="dal 18/06/2026"):         # 403 dopo UNSUPPORTED_CLIENT
+        prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p)
+    http = HttpPost([(200, {"currentTier": {"id": "standard-tier"}}), (403, vietato)])
+    with pytest.raises(ApiError, match="HTTP 403") as e:          # account con licenza: errore normale
+        prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p)
+    assert "18/06" not in str(e.value)
+    p_ws = _creds(tmp_path, hd="azienda.it")                     # Workspace: niente messaggio
+    http = HttpPost([(200, unsupported), (200, {"buckets": [{"modelId": "gemini-2.5-pro", "remainingFraction": 1}]})])
+    assert prov.fetch(gc.AUTO, http, {}, now=ADESSO, path=p_ws)[0].key == "geminicli:pro"
+    with pytest.raises(AuthError, match="Accesso di Gemini CLI scaduto"):
+        prov.fetch(gc.AUTO, HttpPost([(401, "{}")]), {}, now=ADESSO, path=p)
+    with pytest.raises(AuthError, match="scaduto"):
+        prov.fetch(gc.AUTO, HttpPost([]), {}, now=ADESSO, path=_creds(tmp_path, scade_tra=-timedelta(hours=1)))
+
+
+def test_gemini_cli_auto_e_registro(tmp_path, monkeypatch):
+    monkeypatch.setattr(gc.Path, "home", classmethod(lambda cls: tmp_path))
+    assert BY_ID["geminicli"].auto_credential() is None
+    _creds(tmp_path)
+    assert BY_ID["geminicli"].auto_credential() == gc.AUTO
+    assert diag.servizio(gc.QUOTA_URL) == "geminicli" and diag.servizio(gc.LOAD_URL) == "geminicli"
+    assert diag.servizio("https://gemini.google.com/_/x") == "gemini"
+    assert sanifica.servizio_di(gc.QUOTA_URL) == ("geminicli", "retrieveUserQuota")
+    assert sanifica.servizio_di(gc.LOAD_URL) is None
+    from usageai.app import USAGE_PAGES
+    assert USAGE_PAGES["geminicli"].startswith("https://")

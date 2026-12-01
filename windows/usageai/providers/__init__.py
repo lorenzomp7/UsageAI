@@ -6,6 +6,7 @@ from .copilot import CopilotProvider
 from .cursor import CursorProvider
 from .deepseek import DeepSeekProvider
 from .gemini import GeminiProvider
+from .gemini_cli import GeminiCliProvider   # mod. 10
 from .grok import GrokProvider
 from .kimi import KimiProvider
 from .mistral import MistralProvider
@@ -18,6 +19,7 @@ PROVIDERS: list[Provider] = [
     ClaudeProvider(),
     CodexProvider(),
     GeminiProvider(),
+    GeminiCliProvider(),   # mod. 10 (solo Windows)
     CursorProvider(),
     CopilotProvider(),
     PerplexityProvider(),

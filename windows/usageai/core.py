@@ -42,6 +42,7 @@ PROVIDER_NAMES = {
     "claude": "Claude",
     "codex": "ChatGPT/Codex",
     "gemini": "Gemini",
+    "geminicli": "Gemini CLI",   # mod. 10: quote della CLI (solo Windows), mai mescolate con l'app web
     "cursor": "Cursor",
     "copilot": "Copilot",
     "perplexity": "Perplexity",

@@ -83,6 +83,7 @@ SERVIZI = (
     ("claude.ai", "claude"),
     ("chatgpt.com", "codex"), ("auth.openai.com", "codex"),
     ("gemini.google.com", "gemini"),
+    ("cloudcode-pa.googleapis.com", "geminicli"),   # mod. 10
     ("cursor.com", "cursor"),
     ("api.github.com", "copilot"), ("github.com", "copilot"),
     ("perplexity.ai", "perplexity"),

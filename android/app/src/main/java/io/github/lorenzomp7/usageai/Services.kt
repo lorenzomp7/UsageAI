@@ -625,7 +625,8 @@ object OpenCodeService : Service(
 
     override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
         if (credential != WEBVIEW_LOGIN && !openCodeIsCookie(credential)) {
-            val r = http.get(API, mapOf("Authorization" to "Bearer ${credential.trim()}", "Accept" to "application/json"))
+            val key = codingBearerToken(credential, "La chiave di OpenCode Go")
+            val r = http.get(API, mapOf("Authorization" to "Bearer $key", "Accept" to "application/json"))
             if (r.status == 401 || r.status == 403) throw AuthException("La chiave di OpenCode Go non è valida.")
             return openCodeUsage(Http.require(r), Instant.now())
         }
@@ -690,7 +691,8 @@ object AmpService : Service(
     private const val BODY = """{"method":"userDisplayBalanceInfo","params":{}}"""
 
     override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
-        val r = http.post(URL, mapOf("Authorization" to "Bearer ${credential.trim()}", "Accept" to "application/json"),
+        val token = codingBearerToken(credential, "Il token di Amp")
+        val r = http.post(URL, mapOf("Authorization" to "Bearer $token", "Accept" to "application/json"),
             BODY, "application/json")
         if (r.status == 401 || r.status == 403) throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
         return ampWindows(ampDisplayText(Http.require(r)), Instant.now())

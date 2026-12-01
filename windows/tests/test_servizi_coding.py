@@ -5,6 +5,10 @@ Stessi casi di android/app/src/test/.../ServiziCodingTest.kt. Le fixture «costr
 registrazione vera.
 """
 import json
+import os
+import shutil
+import threading
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -146,6 +150,46 @@ def test_opencode_api_variants():
     for bad in ({"usage": {"weekly": {"usagePercent": 3}}}, []):
         with pytest.raises(ApiError, match="Risposta di OpenCode cambiata."):
             opencode.parse_usage(bad, NOW)
+
+
+@pytest.mark.parametrize("huge", [1e18, 1e20, "1e20", 32_503_680_001])
+def test_opencode_dates_beyond_year_3000_are_unknown(huge):
+    """Come windsurf.py (anno 3000): oltre → reset ignoto, mai eccezioni. Stessi casi in ServiziCodingTest.kt."""
+    now = ts(1_764_500_000)
+    ws = opencode.parse_usage({"usage": {"rolling": {"usagePercent": 1, "resetInSec": huge},
+                                         "weekly": {"usagePercent": 2, "resetAt": huge},
+                                         "monthly": {"usagePercent": 3}},
+                               "renewAt": huge}, now)
+    assert [(w.key, w.resets_at) for w in ws] == [("opencode:five_hour", None), ("opencode:week", None),
+                                                  ("opencode:month", None)]
+    assert ws[2].length == timedelta(days=30)
+    ws = opencode.parse_console({"access": {"endsAt": huge, "meters": {
+        "fiveHour": {"usedMicroCents": 1, "limitMicroCents": 10, "resetInSec": huge},
+        "week": {"usedMicroCents": 1, "limitMicroCents": 10, "resetsAt": huge},
+        "month": {"usedMicroCents": 1, "limitMicroCents": 10}}}}, now)
+    assert [w.resets_at for w in ws] == [None, None, None]
+
+
+def test_opencode_dates_up_to_year_3000_still_work():
+    now = ts(1_764_500_000)
+    limit = 32_503_680_000
+    (five,) = opencode.parse_usage({"usage": {"rolling": {"usagePercent": 1, "resetAt": limit}}}, now)
+    assert five.resets_at == ts(limit)
+    (five,) = opencode.parse_usage({"usage": {"rolling": {"usagePercent": 1, "resetAt": limit * 1000}}}, now)
+    assert five.resets_at == ts(limit)
+    (five,) = opencode.parse_usage({"usage": {"rolling": {"usagePercent": 1, "resetInSec": limit - 1_764_500_000}}}, now)
+    assert five.resets_at == ts(limit)
+    (five,) = opencode.parse_usage({"usage": {"rolling": {"usagePercent": 1, "resetInSec": limit - 1_764_500_000 + 1,
+                                                          "resetAt": "2026-12-01T00:00:00Z"}}}, now)
+    assert five.resets_at == datetime(2026, 12, 1, tzinfo=timezone.utc)   # resetIn fuori scala: vale resetAt
+
+
+def test_opencode_key_with_control_characters_is_refused_without_echo(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    for bad in ("segreto\nX-Evil: 1", "seg\treto", "segreto\x7f"):
+        with pytest.raises(AuthError, match="La chiave di OpenCode Go contiene caratteri non validi") as e:
+            BY_ID["opencode"].fetch(bad, Http(), {})
+        assert "seg" not in str(e.value) and "Evil" not in str(e.value)
 
 
 def test_opencode_org_id_picks_workspace():
@@ -347,36 +391,212 @@ def test_amp_fetch_with_cli():
     assert [w.key for w in ws] == ["amp:free", "amp:credits", "amp:ws:meow"] and cache["source"] == "cli"
 
 
+class _Stream:
+    """Pipe finta: restituisce i byte e poi la fine (b""), oppure resta bloccata finché release non è impostato."""
+
+    def __init__(self, data: bytes = b"", release: threading.Event | None = None):
+        self.data, self.release = data, release
+
+    def read(self, n=-1):
+        if self.release is not None:
+            self.release.wait(30)
+            return b""
+        out, self.data = self.data[:n], self.data[n:]
+        return out
+
+
+class _Proc:
+    def __init__(self, out=b"", err=b"", code=0, release=None, pid=4242):
+        self.stdout = _Stream(out, release)
+        self.stderr = _Stream(err, release)
+        self.code, self.release, self.pid = code, release, pid
+        self.killed = False
+
+    def wait(self, timeout=None):
+        if self.release is not None and not self.release.wait(timeout):
+            raise subprocess.TimeoutExpired("amp", timeout)
+        return self.code
+
+    def kill(self):
+        self.killed = True
+
+    def communicate(self, *a, **k):   # mai: su Windows può restare bloccato per sempre
+        raise AssertionError("communicate() non va usato")
+
+
 def test_amp_read_with_cli_uses_fixed_arguments_and_limits_output():
     calls = []
 
-    class Done:
-        def __init__(self, code, out, err=b""):
-            self.returncode, self.stdout, self.stderr = code, out, err
-
-    def run(args, **kw):
+    def popen(args, **kw):
         calls.append((args, kw))
-        return Done(0, b"Signed in as utente\n" + b"x" * (amp.MAX_OUTPUT + 10))
+        return _Proc(b"Signed in as utente\n" + b"x" * (amp.MAX_OUTPUT + 10))
 
-    out = amp.read_with_cli("C:/amp.cmd", run=run)
+    killed = []
+    out = amp.read_with_cli("C:/amp.cmd", popen=popen, kill=killed.append)
     assert calls[0][0] == ["C:/amp.cmd", "usage"]
-    assert calls[0][1]["timeout"] == amp.CLI_TIMEOUT and calls[0][1]["stdin"] == subprocess.DEVNULL
-    assert len(out) == amp.MAX_OUTPUT
+    kw = calls[0][1]
+    assert kw["stdin"] == subprocess.DEVNULL and kw["stdout"] == kw["stderr"] == subprocess.PIPE
+    assert kw["env"]["NO_COLOR"] == "1" and "timeout" not in kw
+    assert len(out) == amp.MAX_OUTPUT and len(killed) == 1   # troppo lunga: tronco e fermo la CLI
+    assert amp.read_with_cli("amp", popen=lambda a, **k: _Proc(b"ok\n")) == "ok\n"
     with pytest.raises(AuthError):
-        amp.read_with_cli("amp", run=lambda a, **k: Done(1, b"", b"Not logged in. Run amp login"))
+        amp.read_with_cli("amp", popen=lambda a, **k: _Proc(b"", b"Not logged in. Run amp login", 1))
     with pytest.raises(ApiError, match="codice 2"):
-        amp.read_with_cli("amp", run=lambda a, **k: Done(2, b"", b"boom"))
+        amp.read_with_cli("amp", popen=lambda a, **k: _Proc(b"", b"boom", 2))
 
-    def slow(a, **k):
-        raise subprocess.TimeoutExpired(a, 20)
-    with pytest.raises(ApiError, match="in tempo"):
-        amp.read_with_cli("amp", run=slow)
+    def broken(a, **k):
+        raise FileNotFoundError("amp")
+    with pytest.raises(ApiError, match="Non riesco ad avviare"):
+        amp.read_with_cli("amp", popen=broken)
+
+
+def test_amp_read_with_cli_uses_stderr_when_stdout_is_empty():
+    text = amp.read_with_cli("amp", popen=lambda a, **k: _Proc(b"  \n", b"Signed in as utente\nAmp Free: 80% remaining"))
+    assert text.startswith("Signed in as utente")
+    assert amp.read_with_cli("amp", popen=lambda a, **k: _Proc(b"out", b"err")) == "out"
+
+
+def test_amp_read_with_cli_times_out_even_if_the_pipes_never_close():
+    """amp.cmd su Windows: ucciso cmd.exe, node.exe tiene aperte le pipe. La lettura non deve bloccarsi."""
+    release = threading.Event()
+    proc = _Proc(release=release)
+    killed = []
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(ApiError, match="non ha risposto in tempo"):
+            amp.read_with_cli("amp", timeout=0.3, popen=lambda a, **k: proc, kill=killed.append)
+    finally:
+        release.set()
+    assert time.monotonic() - t0 < 5
+    assert killed == [proc]
+    # stdout chiusa ma il processo non finisce: stessa scadenza
+    release2 = threading.Event()
+    proc2 = _Proc(b"Signed in as utente\n", b"")
+    proc2.release = release2   # wait() resta in attesa, le pipe no
+    killed2 = []
+    try:
+        with pytest.raises(ApiError, match="in tempo"):
+            amp.read_with_cli("amp", timeout=0.3, popen=lambda a, **k: proc2, kill=killed2.append)
+    finally:
+        release2.set()
+    assert killed2 == [proc2]
+
+
+def test_amp_kill_tree_uses_taskkill_on_windows(monkeypatch):
+    runs = []
+    monkeypatch.setattr(amp.sys, "platform", "win32")
+    monkeypatch.setattr(amp.subprocess, "run", lambda args, **kw: runs.append((args, kw)))
+    proc = _Proc(pid=777)
+    amp._kill_tree(proc)
+    (args, kw), = runs
+    assert args == ["taskkill", "/T", "/F", "/PID", "777"]
+    assert kw["timeout"] == 5 and kw["creationflags"] == 0x08000000 and kw["stdin"] == subprocess.DEVNULL
+    assert proc.killed
+
+    def slow(args, **kw):
+        raise subprocess.TimeoutExpired(args, 5)
+    monkeypatch.setattr(amp.subprocess, "run", slow)
+    proc = _Proc()
+    amp._kill_tree(proc)   # taskkill bloccato: nessuna eccezione, kill comunque
+    assert proc.killed
+    monkeypatch.setattr(amp.sys, "platform", "linux")
+    monkeypatch.setattr(amp.subprocess, "run", lambda *a, **k: pytest.fail("taskkill solo su Windows"))
+    proc = _Proc()
+    amp._kill_tree(proc)
+    assert proc.killed
+
+
+def test_amp_executable_ignores_the_current_folder(monkeypatch, tmp_path):
+    here, bin_dir = tmp_path / "download", tmp_path / "bin"
+    here.mkdir()
+    bin_dir.mkdir()
+    for d in (here, bin_dir):
+        exe = d / "amp"
+        exe.write_text("#!/bin/sh\n", encoding="utf-8")
+        exe.chmod(0o755)
+    monkeypatch.chdir(here)
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(here)]))
+    assert amp.amp_executable() is None   # solo nella cartella corrente (anche se è in PATH): mai
+    monkeypatch.setenv("PATH", os.pathsep.join([".", "relativa", str(bin_dir)]))
+    assert amp.amp_executable() == str(bin_dir / "amp")
+    real_which = shutil.which
+    # come shutil.which su Windows, che guarda prima la cartella corrente
+    monkeypatch.setattr(amp.shutil, "which", lambda name, path=None: str(here / "amp") if name == "amp"
+                        else real_which(name, path=path))
+    assert amp.amp_executable() is None
+
+
+def test_amp_token_with_control_characters_is_refused_without_echo(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    provider = amp.AmpProvider(find_exe=lambda: None)
+    for bad in ("segreto\nX-Evil: 1", "seg\treto", "seg\x00reto", "seg\x85reto"):
+        with pytest.raises(AuthError, match="Il token di Amp contiene caratteri non validi") as e:
+            provider.fetch(bad, Http(), {})
+        assert "seg" not in str(e.value) and "Evil" not in str(e.value)
+    http = Http(Resp(200, fixture("amp/balance-info.costruita.json")))
+    provider.fetch(" tok\n", http, {})   # a capo solo ai lati: tolto come prima
+    assert http.calls[0][2]["Authorization"] == "Bearer tok"
+
+
+def test_amp_legacy_subscription_lines():
+    now = datetime(2026, 9, 16, 12, tzinfo=timezone.utc)
+    (w,) = amp.parse("Signed in as utente\nSubscription Megawatt: 68% other usage and 97% orb usage remaining - "
+                     "resets upon renewal in 12 days - https://ampcode.com/settings", now, timezone.utc)
+    assert (w.key, w.label, w.utilization) == ("amp:agent", "Agent del piano Megawatt", 32)
+    assert (w.resets_at, w.length) == (now + timedelta(days=12), timedelta(days=30))
+    (w,) = amp.parse("Signed in as utente\r\n**Amp Pro Subscription:** 150% other usage and 0% orb usage remaining "
+                     "- resets upon renewal in 1 month\r\n", now, timezone.utc)
+    assert (w.label, w.utilization, w.resets_at) == ("Agent del piano Pro", 0, datetime(2026, 10, 16, 12, tzinfo=timezone.utc))
+    # la riga «Tier» vince sulla frase vecchia
+    ws = amp.parse("Signed in as utente\nAmp Pro Tier: agent usage $5 of $10 remaining - resets upon renewal in 3 days\n"
+                   "Subscription Pro: 10% other usage and 10% orb usage remaining - resets upon renewal in 3 days",
+                   now, timezone.utc)
+    assert [(w.key, w.utilization) for w in ws] == [("amp:agent", 50)]
+    with pytest.raises(ApiError, match="cambiata"):   # testo dopo i giorni o troppi giorni: non si legge
+        amp.parse("Signed in as utente\nSubscription Pro: 10% other usage and 10% orb usage remaining - resets "
+                  "upon renewal in 1201 days", now)
 
 
 def test_amp_name_diagnosis_and_recordings():
     assert PROVIDER_NAMES["amp"] == "Amp" and BY_ID["amp"].name == "Amp"
     assert diag.servizio("https://ampcode.com/api/internal?userDisplayBalanceInfo") == "amp"
     assert sanifica.servizio_di("https://ampcode.com/api/internal?userDisplayBalanceInfo") == ("amp", "balance-info")
+
+
+def test_amp_recordings_hide_who_is_signed_in_and_workspace_names(tmp_path):
+    text = ("Signed in as mario.rossi@gmail.com (Rossi Srl)\n**Signed in as** mario\nAmp Free: $6/$10 remaining\n"
+            "Workspace Alpha Team: $1,234.56 remaining\n**Workspace Rossi Srl:** usage paid by your enterprise\n"
+            "  Workspace Alpha Team: $2 remaining")
+    data = {"ok": True, "result": {"displayText": text}}
+    ids: dict = {}
+    clean = sanifica.pulisci_risposta("amp", "balance-info", data, ids)["result"]["displayText"]
+    assert "Rossi" not in clean and "mario" not in clean and "Alpha" not in clean
+    lines = clean.splitlines()
+    assert lines[0] == lines[1].replace("**", "") == "Signed in as utente@example.com"
+    assert lines[3] == "Workspace workspace-1: $1,234.56 remaining" and lines[5] == "  Workspace workspace-1: $2 remaining"
+    assert lines[4] == "**Workspace workspace-2:** usage paid by your enterprise"
+    ws = amp.parse(clean, ts(1_700_000_000))   # il testo pulito si legge ancora
+    assert [w.key for w in ws] == ["amp:free", "amp:ws:workspace-1", "amp:ent:workspace-2"]
+    # altre risposte: solo la pulizia generale
+    assert sanifica.pulisci_risposta("opencode", "go-usage", {"note": "Workspace X: $1 remaining"}, {}) == {
+        "note": "Workspace X: $1 remaining"}
+    # stessa pulizia nello strumento delle registrazioni e nel salvataggio automatico
+    import sys
+    sys.path.insert(0, str(ROOT / "tools"))
+    import sanifica_registrazione
+    har = {"log": {"entries": [{"request": {"url": amp.URL}, "response": {"status": 200, "content": {
+        "mimeType": "application/json", "text": json.dumps(data)}}}]}}
+    ((_, out),) = sanifica_registrazione.estrai(har)
+    assert "Rossi" not in out and "Alpha" not in out and "workspace-1" in out
+    from usageai.registra import Registratore
+    saved = Registratore(tmp_path)(amp.URL, json.dumps(data))
+    assert saved and "Rossi" not in saved.read_text(encoding="utf-8")
+
+
+def test_customer_id_in_camel_case_is_an_identifier():
+    for key in ("customerId", "customerID", "stripeCustomerId", "customer_id"):
+        assert sanifica.pulisci({key: "cus_123"}, {})[key].startswith("id-"), key
+    assert diag.maschera('{"customerId": "cus_123"}') == '{"customerId": "<id>"}'   # anche nel registro (CHIAVI_ID)
 
 
 # ---------------- Windsurf (mod. 18) ----------------
@@ -403,9 +623,15 @@ def test_windsurf_plan_end_and_missing_zero():
     status = grpcweb.pb_encode([PbField(1, "bytes", info), PbField(3, "bytes", end),
                                 PbField(17, "varint", 1_764_583_200)])
     ws = windsurf.parse(grpcweb.pb_encode([PbField(1, "bytes", status)]), ts(1_764_500_000), timezone.utc)
-    assert [w.key for w in ws] == ["windsurf:day", "windsurf:plan"]
-    assert ws[0].utilization == 100
-    assert ws[1].note == "Teams · fino al 31/12"
+    # reset senza % (17 senza 14): niente riga del giorno, come CodexBar (prima era un falso 100%)
+    assert [w.key for w in ws] == ["windsurf:plan"]
+    assert ws[0].note == "Teams · fino al 31/12"
+    only_reset = grpcweb.pb_encode([PbField(17, "varint", 1_764_583_200), PbField(18, "varint", 1_764_928_800)])
+    with pytest.raises(ApiError, match="non leggibile"):
+        windsurf.parse(grpcweb.pb_encode([PbField(1, "bytes", only_reset)]), ts(1_764_500_000))
+    zero = grpcweb.pb_encode([PbField(14, "varint", 0), PbField(17, "varint", 1_764_583_200)])
+    (day,) = windsurf.parse(grpcweb.pb_encode([PbField(1, "bytes", zero)]), ts(1_764_500_000))
+    assert (day.key, day.utilization) == ("windsurf:day", 100)   # uno zero scritto esplicitamente vale
 
 
 def test_windsurf_auth_accepts_snake_and_camel_case():
@@ -420,6 +646,22 @@ def test_windsurf_auth_accepts_snake_and_camel_case():
     assert windsurf.auth('{"devin_session_token":" ","devin_auth1_token":"a","devin_account_id":"acc",'
                          '"devin_primary_org_id":"org"}') is None
     assert windsurf.auth("non è json") is None
+
+
+def test_windsurf_auth_refuses_control_characters_without_echo(monkeypatch):
+    monkeypatch.setattr(base, "DIAGNOSI", [])
+    for field in ("devin_session_token", "devin_auth1_token", "devin_account_id", "devin_primary_org_id"):
+        values = {"devin_session_token": "s", "devin_auth1_token": "a", "devin_account_id": "acc",
+                  "devin_primary_org_id": "org", field: "segreto\r\nX-Evil: 1"}
+        cred = json.dumps(values)
+        with pytest.raises(AuthError, match="caratteri di controllo") as e:
+            windsurf.auth(cred)
+        assert "segreto" not in str(e.value) and "Evil" not in str(e.value)
+        with pytest.raises(AuthError, match="caratteri di controllo"):
+            BY_ID["windsurf"].fetch(cred, Http(), {})
+    with pytest.raises(AuthError, match="caratteri di controllo"):
+        windsurf.auth(json.dumps({"devin_session_token": "s\x7f", "devin_auth1_token": "a", "devin_account_id": "acc",
+                                  "devin_primary_org_id": "org"}))
 
 
 def test_windsurf_truncated_bytes_are_unreadable():

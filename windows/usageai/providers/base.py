@@ -154,3 +154,18 @@ def cookie_header(credential: str, default_name: str) -> str:
     if c.lower().startswith("cookie:"):
         c = c[7:].strip()
     return c if "=" in c else f"{default_name}={c}"
+
+
+def has_control_chars(s: str) -> bool:
+    """Come Character.isISOControl in Kotlin: U+0000-U+001F e U+007F-U+009F."""
+    return any(ord(c) < 0x20 or 0x7F <= ord(c) <= 0x9F for c in s)
+
+
+def bearer_token(credential: str, what: str) -> str:
+    """Token per «Authorization: Bearer», senza spazi ai lati. Con caratteri di controllo (a capo, tabulazioni…)
+    lo rifiuto prima della richiesta: l'errore della libreria HTTP conterrebbe il valore. Il messaggio non lo
+    ripete."""
+    token = (credential or "").strip()
+    if has_control_chars(token):
+        raise AuthError(f"{what} contiene caratteri non validi (a capo, tabulazioni o simili): incollalo di nuovo.")
+    return token

@@ -40,7 +40,7 @@ private val diagSecretKeys = listOf(
 // Chiavi con dati personali o identificativi: il valore diventa <id>. Anche la chiave esatta «id».
 private val diagIdKeys = listOf(
     "uuid", "user_id", "userid", "account_id", "accountid", "org_id", "organization_id", "workspace_id",
-    "customer_id", "subscription_id", "stripe", "name", "login", "avatar", "address", "tracking_id",
+    "customer_id", "customerid", "subscription_id", "stripe", "name", "login", "avatar", "address", "tracking_id",
     "image", "picture", "photo", "_list",
 )
 private val diagExactIdKeys = listOf("id", "_id")

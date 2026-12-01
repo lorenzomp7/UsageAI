@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 from ..core import Window, month_before, parse_datetime, window_label
 from ..saldi import money_text
-from .base import ApiError, AuthError, Provider, cookie_header, number, parse_json, request
+from .base import ApiError, AuthError, Provider, bearer_token, cookie_header, number, parse_json, request
 
 API_URL = "https://opencode.ai/zen/go/v1/usage"
 CONSOLE = "https://opencode.ai/console/api"
@@ -33,6 +33,7 @@ RESET_IN_KEYS = ("resetInSec", "resetInSeconds", "resetSeconds", "reset_sec", "r
                  "resetsInSeconds", "resetIn", "resetSec")
 RESET_AT_KEYS = ("resetAt", "resetsAt", "reset_at", "resets_at", "nextReset", "next_reset", "renewAt", "renew_at")
 _WORKSPACE = re.compile(r"^(wrk_|org_)[A-Za-z0-9_-]+$")
+_MAX_EPOCH = 32_503_680_000   # anno 3000, come Windsurf: oltre il reset è ignoto (mai un'eccezione)
 
 
 def is_cookie(credential: str) -> bool:
@@ -48,15 +49,20 @@ def _num(v) -> float | None:
 
 
 def _date(v) -> datetime | None:
-    """Data in secondi, millisecondi o ISO (come OpenCodeWebParsing.dateValue)."""
+    """Data in secondi, millisecondi o ISO (come OpenCodeWebParsing.dateValue); oltre l'anno 3000 → None."""
     n = _num(v)
     if n is not None:
-        if n > 1e12:
-            return datetime.fromtimestamp(n / 1000, tz=timezone.utc)
-        if n > 1e9:
-            return datetime.fromtimestamp(n, tz=timezone.utc)
+        secs = n / 1000 if n > 1e12 else n if n > 1e9 else None
+        return datetime.fromtimestamp(secs, tz=timezone.utc) if secs is not None and secs <= _MAX_EPOCH else None
+    d = parse_datetime(v) if isinstance(v, str) else None
+    return d if d is not None and d.timestamp() <= _MAX_EPOCH else None
+
+
+def _reset_in(secs: float | None, now: datetime) -> datetime | None:
+    """now + secondi; nulla se i secondi mancano, non sono positivi o portano oltre l'anno 3000."""
+    if secs is None or secs <= 0 or now.timestamp() + secs > _MAX_EPOCH:
         return None
-    return parse_datetime(v) if isinstance(v, str) else None
+    return now + timedelta(seconds=int(secs))
 
 
 def _first(o: dict, keys, read):
@@ -93,8 +99,7 @@ def parse_usage(data, now: datetime) -> list[Window]:
                 pct = used / limit * 100
         if pct is None:
             return None
-        secs = _first(o, RESET_IN_KEYS, _num)
-        reset = now + timedelta(seconds=int(secs)) if secs is not None and secs > 0 else None
+        reset = _reset_in(_first(o, RESET_IN_KEYS, _num), now)
         reset = reset or _first(o, RESET_AT_KEYS, _date) or fallback_reset
         return _window(key, pct, reset, length(reset))
 
@@ -149,8 +154,7 @@ def parse_console(data, now: datetime) -> list[Window]:
                 pct *= 100
         reset = _first(o, ("resetsAt", "resetAt", "reset_at", "resets_at"), _date)
         if reset is None:
-            secs = _first(o, ("resetInSec", "resetInSeconds"), _num)
-            reset = now + timedelta(seconds=int(secs)) if secs is not None and secs > 0 else None
+            reset = _reset_in(_first(o, ("resetInSec", "resetInSeconds"), _num), now)
         reset = reset or fallback_reset
         return _window(key, pct, reset, length(reset))
 
@@ -186,7 +190,8 @@ class OpenCodeProvider(Provider):
     def fetch(self, credential: str, http, cache: dict) -> list[Window]:
         now = datetime.now(timezone.utc)
         if not is_cookie(credential):
-            headers = {"Authorization": f"Bearer {credential.strip()}", "Accept": "application/json"}
+            key = bearer_token(credential, "La chiave di OpenCode Go")
+            headers = {"Authorization": f"Bearer {key}", "Accept": "application/json"}
             try:
                 _, text = request(http, API_URL, headers)
             except AuthError as e:

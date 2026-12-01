@@ -6,8 +6,9 @@ devin_auth1_token, devin_account_id, devin_primary_org_id. Indirizzo, intestazio
 CodexBar (Windsurf/WindsurfWebFetcher.swift, MIT, commit a26ca57), non documentati da Windsurf:
 risposta campo 1 = PlanStatus; dentro, 1 = PlanInfo (2 = nome del piano), 3 = fine del piano (Timestamp,
 1 = secondi), 14/15 = % giornaliera/settimanale rimasta, 17/18 = reset in secondi Unix. Usato = 100 − rimasta.
-In protobuf 3 uno zero non viaggia: con il reset presente e la % assente la quota rimasta è 0 (da confermare).
-Le durate (1 giorno, 7 giorni) non vengono da Windsurf: da confermare. Le risposte binarie non si salvano.
+Con il reset presente e la % assente la riga non c'è, come in CodexBar: in protobuf 3 uno zero non viaggia, ma la
+% può anche mancare per altri motivi e un 100% inventato farebbe partire gli avvisi. Le durate (1 giorno,
+7 giorni) non vengono da Windsurf: da confermare. Le risposte binarie non si salvano.
 Come windsurfAuth/windsurfRequest/windsurfWindows in ServiziCodingLogic.kt.
 """
 from __future__ import annotations
@@ -18,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 
 from .. import grpcweb
 from ..core import Window
-from .base import ApiError, AuthError, Provider, post
+from .base import ApiError, AuthError, Provider, has_control_chars, post
 
 URL = "https://windsurf.com/_backend/exa.seat_management_pb.SeatManagementService/GetPlanStatus"
 ILLEGGIBILE = "Risposta di Windsurf non leggibile."
@@ -35,7 +36,8 @@ class WindsurfAuth:
 
 def auth(credential: str) -> WindsurfAuth | None:
     """Sessione dal JSON incollato (anche su più righe e nelle varianti camelCase di CodexBar); None se manca
-    un valore."""
+    un valore. Un valore con caratteri di controllo → AuthError (finirebbe in un'intestazione HTTP, e l'errore
+    della libreria lo ripeterebbe); il messaggio non lo contiene."""
     text = (credential or "").strip()
     if len(text) >= 2 and text[0] == text[-1] == "'":
         text = text[1:-1].strip()
@@ -60,7 +62,12 @@ def auth(credential: str) -> WindsurfAuth | None:
               pick("devin_auth1_token", "devinAuth1Token", "auth1Token"),
               pick("devin_account_id", "devinAccountId", "accountID", "accountId"),
               pick("devin_primary_org_id", "devinPrimaryOrgId", "primaryOrgID", "primaryOrgId"))
-    return None if any(v is None for v in values) else WindsurfAuth(*values)
+    if any(v is None for v in values):
+        return None
+    if any(has_control_chars(v) for v in values):
+        raise AuthError("Sessione di Windsurf non valida: un valore contiene caratteri di controllo (a capo, "
+                        "tabulazioni o simili). Copiala di nuovo.")
+    return WindsurfAuth(*values)
 
 
 def request_body(token: str) -> bytes:
@@ -94,10 +101,8 @@ def parse(body: bytes, now: datetime, tz=None) -> list[Window]:
                                                        (15, 18, "windsurf:week", "Settimana", timedelta(days=7))):
         reset = _epoch(_last(status, reset_field, "varint"))
         remaining = _last(status, pct_field, "varint")
-        if remaining is None:
-            if reset is None:
-                continue
-            remaining = 0
+        if remaining is None:   # anche con il reset: niente falso 100% (vedi sopra)
+            continue
         out.append(Window("windsurf", key, label, min(100.0, max(0.0, 100.0 - remaining)), reset, length))
     plan = None
     info = _last(status, 1, "bytes")

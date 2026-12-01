@@ -88,10 +88,13 @@ class LoginActivity : Activity() {
      * Mod. 18: legge dal localStorage della pagina (windsurf.com o app.devin.ai, l'origine in cui si è fatto
      * l'accesso) i 4 valori della sessione di Windsurf. Se ci sono tutti li salva come credenziale (JSON compatto,
      * cifrato come gli altri), esattamente come checkForSession. La pagina è un'app che può scriverli dopo il
-     * caricamento: finché mancano riprovo ogni 3 secondi. Da provare su un account vero (D6).
+     * caricamento: finché mancano riprovo ogni 3 secondi. Da provare su un account vero (D6). Le chiavi si leggono
+     * solo se la pagina è https su windsurf.com (o un sottodominio) o app.devin.ai ([windsurfLoginHostOk]): non da
+     * un'altra origine aperta nella WebView. Valori con caratteri di controllo → come se mancassero.
      */
     private fun readWindsurfBundle(view: WebView) {
         if (done || windsurfPending) return
+        if (!windsurfLoginHostOk(view.url)) return   // altra origine: riprovo al prossimo onPageFinished
         val js = "(function(){try{var ks=['devin_session_token','devin_auth1_token','devin_account_id'," +
             "'devin_primary_org_id'];var o={};for(var i=0;i<ks.length;i++){var v=localStorage.getItem(ks[i]);" +
             "if(v===null||v==='')return '';try{var p=JSON.parse(v);if(typeof p==='string'||typeof p==='number')" +
@@ -103,7 +106,8 @@ class LoginActivity : Activity() {
             val text: String = runCatching {
                 (Json.parseToJsonElement(raw ?: "null") as? JsonPrimitive)?.contentOrNull
             }.getOrNull() ?: ""
-            val auth = windsurfAuth(text)
+            // La pagina può essere cambiata mentre lo script girava: il risultato vale solo se è ancora fidata.
+            val auth = if (windsurfLoginHostOk(view.url)) runCatching { windsurfAuth(text) }.getOrNull() else null
             if (auth == null) {
                 view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
                 view.postDelayed(windsurfRetry, 3_000)

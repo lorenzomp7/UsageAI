@@ -15,7 +15,7 @@ import threading
 from datetime import date
 from pathlib import Path
 
-from .sanifica import forma, pulisci, servizio_di
+from .sanifica import forma, pulisci_risposta, servizio_di
 
 log = logging.getLogger("usageai")
 MAX_FILE = 200
@@ -67,7 +67,7 @@ class Registratore:
             oggi = self._oggi().isoformat()
             if self.ultimi.get(chiave) == oggi or len(self.file_salvati()) >= MAX_FILE:
                 return None
-            pulito = pulisci(dati, {})
+            pulito = pulisci_risposta(servizio, nome, dati, {})
             dest = self.cartella / servizio / f"{oggi}-{nome}.json"
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(json.dumps(pulito, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")

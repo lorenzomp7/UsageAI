@@ -8,7 +8,9 @@ Due modi (D5):
   error.code «auth-required» = token non valido.
 In tutti e due i casi arriva lo stesso testo («Amp Free: $6/$10 remaining (replenishes +$0.5/hour)», «Amp Free:
 80% remaining today (resets daily)», «Amp <piano> Tier: agent usage $X of $Y remaining … resets upon renewal in N
-days», «Individual credits: $X remaining», «Workspace <nome>: $X remaining» o «… usage paid by your enterprise»).
+days», le frasi più vecchie «Subscription <piano>: X% other usage and Y% orb usage remaining - resets upon renewal
+in N days» e «Amp <piano> Subscription: …», «Individual credits: $X remaining», «Workspace <nome>: $X remaining» o
+«… usage paid by your enterprise»).
 Indirizzo, frasi e azzeramento alle 20:00 di New York da CodexBar (Amp/AmpUsageFetcher.swift, AmpCLIProbe.swift,
 AmpUsageParser.swift e i suoi test, docs/amp.md; MIT, commit a26ca57), non documentati da Amp. Le righe del piano
 a pagamento vanno confermate con un testo vero. Niente cookie di ampcode.com. Come amp* in ServiziCodingLogic.kt.
@@ -17,15 +19,18 @@ from __future__ import annotations
 
 import calendar
 import json
+import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 
 from ..core import Window
 from ..saldi import money_text
-from .base import ApiError, AuthError, Provider, parse_json, post
+from .base import ApiError, AuthError, Provider, bearer_token, parse_json, post
 
 AUTO = "auto:amp-cli"
 URL = "https://ampcode.com/api/internal?userDisplayBalanceInfo"
@@ -45,6 +50,12 @@ _FREE_PCT = re.compile(r"^\s*Amp Free:\s*" + _AMT + r"\s*%\s+remaining(\s+today)
 _TIER = re.compile(r"^\s*Amp\s+([^\r\n]+?)\s+Tier:\s*agent\s+usage\s+\$" + _AMT + r"\s+of\s+\$" + _AMT
                    + r"\s+remaining\b([^\r\n]*?)resets\s+upon\s+renewal\s+in\s+([0-9][0-9,]*)\s+(days?|months?)\b",
                    re.I | re.M)
+# Frasi più vecchie (CodexBar, AmpUsageParser.swift): solo percentuali; conta «other usage», non «orb usage».
+_SUB_SUFFIX = (r"\s*" + _AMT + r"\s*%\s+other\s+usage\s+and\s+" + _AMT
+               + r"\s*%\s+orb\s+usage\s+remaining\s*-\s*resets\s+upon\s+renewal\s+in\s+"
+               r"([0-9][0-9,]*)\s+(days?|months?)(?:\s+-\s+https?://\S+)?\s*$")
+_SUBSCRIPTION = (re.compile(r"^\s*Subscription\s+(.+?):" + _SUB_SUFFIX, re.I | re.M),
+                 re.compile(r"^\s*Amp\s+(.+?)\s+Subscription:" + _SUB_SUFFIX, re.I | re.M))
 _PERIOD = re.compile(r"\bperiod\s+(\d{4}-\d{2}-\d{2})\s+to\s+(\d{4}-\d{2}-\d{2})\b", re.I)
 _CREDITS = re.compile(r"^\s*Individual credits:\s*\$?" + _AMT + r"\s+remaining", re.I | re.M)
 _WORKSPACE = re.compile(r"^\s*Workspace\s+(.+?):\s*\$?" + _AMT + r"\s+remaining", re.I | re.M)
@@ -172,6 +183,18 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
                 length = timedelta(days=30)
             out.append(Window("amp", "amp:agent", f"Agent del piano {m.group(1).strip()}",
                               min(100.0, max(0.0, (limit - remaining) / limit * 100)), reset, length))
+    else:
+        m = next((x for x in (rx.search(clean) for rx in _SUBSCRIPTION) if x), None)
+        other = _n(m.group(2)) if m else None
+        count = m.group(4).replace(",", "") if m else ""
+        if other is not None and m.group(1).strip() and count.isdigit() and int(count) <= 1200:
+            if m.group(5).lower().startswith("month"):
+                local = now.astimezone(tz) if tz else now
+                reset = _add_months(local, int(count)).astimezone(timezone.utc)
+            else:
+                reset = now + timedelta(days=int(count))
+            out.append(Window("amp", "amp:agent", f"Agent del piano {m.group(1).strip()}",
+                              100.0 - min(100.0, max(0.0, other)), reset, timedelta(days=30)))
 
     m = _CREDITS.search(clean)
     v = _n(m.group(1)) if m else None
@@ -196,28 +219,100 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
 
 # ---------------- CLI di Amp ----------------
 
+def _same_dir(a: str, b: str) -> bool:
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
 def amp_executable() -> str | None:
-    return shutil.which("amp") or shutil.which("amp.cmd") or shutil.which("amp.exe")
+    """La CLI di Amp nelle sole cartelle (assolute) di PATH. Su Windows shutil.which guarda prima la cartella
+    corrente: un «amp.cmd» lasciato lì (per esempio in Download) non va mai eseguito."""
+    cwd = os.getcwd()
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        folder = folder.strip().strip('"')
+        if not folder or not os.path.isabs(folder) or _same_dir(folder, cwd):
+            continue
+        for name in ("amp", "amp.cmd", "amp.exe"):
+            found = shutil.which(name, path=folder)
+            if found and not _same_dir(os.path.dirname(os.path.abspath(found)), cwd):
+                return found
+    return None
 
 
-def read_with_cli(exe: str, timeout: float = CLI_TIMEOUT, run=subprocess.run) -> str:
-    """Esegue «amp usage» (argomenti fissi, senza finestra) e restituisce il testo (al massimo 256 KB)."""
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+def _kill_tree(proc) -> None:
+    """Ferma «amp usage» e i suoi figli. Su Windows amp.cmd è cmd.exe che lancia node.exe: proc.kill() ferma solo
+    cmd.exe e node.exe resta vivo con le pipe aperte, quindi taskkill /T sull'albero (al massimo 5 s)."""
+    if sys.platform == "win32":
+        try:
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        except (OSError, subprocess.SubprocessError):
+            pass
     try:
-        p = run([exe, "usage"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                timeout=timeout, creationflags=flags)
-    except subprocess.TimeoutExpired as e:
-        raise ApiError("La CLI di Amp non ha risposto in tempo.") from e
+        proc.kill()
+    except Exception:
+        pass
+
+
+def _reader(stream, sink: list, done: threading.Event) -> None:
+    """Thread daemon: legge al massimo MAX_OUTPUT + 1 byte (uno in più = uscita troppo lunga)."""
+    try:
+        sink.append(stream.read(MAX_OUTPUT + 1) or b"")
+    except Exception:
+        sink.append(b"")
+    finally:
+        done.set()
+
+
+def read_with_cli(exe: str, timeout: float = CLI_TIMEOUT, popen=subprocess.Popen, kill=None) -> str:
+    """Esegue «amp usage» (argomenti fissi, senza finestra, NO_COLOR=1) e restituisce il testo (al massimo 256 KB):
+    l'uscita normale o, se è vuota, quella di errore, come AmpCLIProbe.swift. Le pipe si leggono in thread daemon
+    con una scadenza unica (time.monotonic): niente communicate() senza limite, che su Windows può restare
+    bloccato per sempre se un figlio tiene aperte le pipe. Allo scadere fermo l'albero dei processi."""
+    kill = kill or _kill_tree
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if sys.platform == "win32" else 0
+    env = dict(os.environ)
+    env["NO_COLOR"] = "1"
+    try:
+        proc = popen([exe, "usage"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                     creationflags=flags, env=env)
     except OSError as e:
         raise ApiError(f"Non riesco ad avviare la CLI di Amp: {e}") from e
-    out = (p.stdout or b"")[:MAX_OUTPUT].decode("utf-8", errors="replace")
-    if p.returncode != 0:
-        err = (p.stderr or b"")[:MAX_OUTPUT].decode("utf-8", errors="replace")
+    deadline = time.monotonic() + timeout
+    out_buf: list = []
+    err_buf: list = []
+    out_done, err_done = threading.Event(), threading.Event()
+    threading.Thread(target=_reader, args=(proc.stdout, out_buf, out_done), daemon=True).start()
+    threading.Thread(target=_reader, args=(proc.stderr, err_buf, err_done), daemon=True).start()
+
+    def left() -> float:
+        return max(0.0, deadline - time.monotonic())
+
+    def too_late() -> ApiError:
+        kill(proc)
+        return ApiError("La CLI di Amp non ha risposto in tempo.")
+
+    if not out_done.wait(left()):
+        raise too_late()
+    out_bytes = out_buf[0] if out_buf else b""
+    if len(out_bytes) > MAX_OUTPUT:   # uscita troppo lunga: tengo i primi 256 KB e fermo la CLI
+        kill(proc)
+        return out_bytes[:MAX_OUTPUT].decode("utf-8", errors="replace")
+    if not err_done.wait(left()):
+        raise too_late()
+    try:
+        code = proc.wait(timeout=left())
+    except subprocess.TimeoutExpired:
+        raise too_late() from None
+    out = out_bytes.decode("utf-8", errors="replace")
+    err = (err_buf[0] if err_buf else b"")[:MAX_OUTPUT].decode("utf-8", errors="replace")
+    text = out if out.strip() else err
+    if code != 0:
         low = (out + "\n" + err).lower()
         if any(k in low for k in ("not logged in", "log in", "login", "sign in", "unauthorized")):
             raise AuthError(SCADUTO)
-        raise ApiError(f"«amp usage» non ha funzionato (codice {p.returncode}).")
-    return out
+        raise ApiError(f"«amp usage» non ha funzionato (codice {code}).")
+    return text
 
 
 class AmpProvider(Provider):
@@ -247,7 +342,8 @@ class AmpProvider(Provider):
             windows = parse((self._cli or read_with_cli)(exe), now)
             cache["source"] = "cli"
             return windows
-        headers = {"Authorization": f"Bearer {credential.strip()}", "Accept": "application/json",
+        token = bearer_token(credential, "Il token di Amp")
+        headers = {"Authorization": f"Bearer {token}", "Accept": "application/json",
                    "Content-Type": "application/json"}
         try:
             _, text = post(http, URL, headers, BODY)

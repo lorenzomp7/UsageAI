@@ -114,6 +114,48 @@ class ServiziCodingTest {
         assertTrue(assertThrows<ApiException> { openCodeUsage("[]", now) }.formatChanged)
     }
 
+    /** Come windsurf.py (anno 3000): oltre → reset ignoto, mai eccezioni. Stessi casi di test_servizi_coding.py. */
+    @Test fun openCodeDatesBeyondYear3000AreUnknown() {
+        val now = Instant.ofEpochSecond(1_764_500_000)
+        for (huge in listOf("1e18", "1e20", "\"1e20\"", "32503680001")) {
+            val ws = openCodeUsage("""{"usage":{"rolling":{"usagePercent":1,"resetInSec":$huge},
+                "weekly":{"usagePercent":2,"resetAt":$huge},"monthly":{"usagePercent":3}},"renewAt":$huge}""", now)
+            assertEquals(huge, listOf("opencode:five_hour", "opencode:week", "opencode:month"), ws.map { it.key })
+            assertEquals(huge, listOf(null, null, null), ws.map { it.resetsAt })
+            assertEquals(huge, Duration.ofDays(30), ws[2].length)
+            val console = openCodeConsole("""{"access":{"endsAt":$huge,"meters":{
+                "fiveHour":{"usedMicroCents":1,"limitMicroCents":10,"resetInSec":$huge},
+                "week":{"usedMicroCents":1,"limitMicroCents":10,"resetsAt":$huge},
+                "month":{"usedMicroCents":1,"limitMicroCents":10}}}}""", now)
+            assertEquals(huge, listOf(null, null, null), console.map { it.resetsAt })
+        }
+    }
+
+    @Test fun openCodeDatesUpToYear3000StillWork() {
+        val now = Instant.ofEpochSecond(1_764_500_000)
+        val limit = 32_503_680_000L
+        fun five(json: String) = openCodeUsage("""{"usage":{"rolling":$json}}""", now).single().resetsAt
+        assertEquals(Instant.ofEpochSecond(limit), five("""{"usagePercent":1,"resetAt":$limit}"""))
+        assertEquals(Instant.ofEpochSecond(limit), five("""{"usagePercent":1,"resetAt":${limit * 1000}}"""))
+        assertEquals(Instant.ofEpochSecond(limit), five("""{"usagePercent":1,"resetInSec":${limit - 1_764_500_000}}"""))
+        // resetIn fuori scala: vale resetAt
+        assertEquals(Instant.parse("2026-12-01T00:00:00Z"),
+            five("""{"usagePercent":1,"resetInSec":${limit - 1_764_500_000 + 1},"resetAt":"2026-12-01T00:00:00Z"}"""))
+    }
+
+    @Test fun bearerTokensWithControlCharactersAreRefusedWithoutEcho() {
+        for (bad in listOf("segreto\nX-Evil: 1", "seg\treto", "seg\u0000reto", "seg\u0085reto", "segreto\u007f")) {
+            for (what in listOf("Il token di Amp", "La chiave di OpenCode Go")) {
+                val e = assertThrows<AuthException> { codingBearerToken(bad, what) }
+                assertEquals("$what contiene caratteri non validi (a capo, tabulazioni o simili): incollalo di nuovo.", e.message)
+                assertTrue(!e.message!!.contains("seg") && !e.message!!.contains("Evil"))
+            }
+        }
+        assertEquals("tok", codingBearerToken(" tok\n", "Il token di Amp"))   // a capo solo ai lati: tolto come prima
+        assertTrue(hasControlChars("a\u009fb"))
+        assertTrue(!hasControlChars("àèì €"))
+    }
+
     @Test fun openCodeOrgIdPicksWorkspace() {
         assertEquals("wrk_01JEXAMPLEWORK", openCodeOrgId(fixture("opencode/console-orgs.costruita.json")))
         assertEquals("org_abc", openCodeOrgId("""{"data":[{"id":"x"},{"id":"org_abc"}]}"""))
@@ -236,6 +278,36 @@ class ServiziCodingTest {
         assertEquals("pagato dall'azienda", ws[1].note)
     }
 
+    @Test fun ampLegacySubscriptionLines() {
+        val now = Instant.parse("2026-09-16T12:00:00Z")
+        val w = ampWindows("Signed in as utente\nSubscription Megawatt: 68% other usage and 97% orb usage remaining - " +
+            "resets upon renewal in 12 days - https://ampcode.com/settings", now, ZoneOffset.UTC).single()
+        assertEquals("amp:agent", w.key)
+        assertEquals("Agent del piano Megawatt", w.label)
+        assertEquals(32.0, w.utilization, 1e-9)
+        assertEquals(now.plusSeconds(12 * 86_400), w.resetsAt)
+        assertEquals(Duration.ofDays(30), w.length)
+        val pro = ampWindows("Signed in as utente\r\n**Amp Pro Subscription:** 150% other usage and 0% orb usage remaining " +
+            "- resets upon renewal in 1 month\r\n", now, ZoneOffset.UTC).single()
+        assertEquals("Agent del piano Pro", pro.label)
+        assertEquals(0.0, pro.utilization, 1e-9)
+        assertEquals(Instant.parse("2026-10-16T12:00:00Z"), pro.resetsAt)
+        // la riga «Tier» vince sulla frase vecchia
+        val ws = ampWindows("Signed in as utente\nAmp Pro Tier: agent usage \$5 of \$10 remaining - resets upon renewal in 3 days\n" +
+            "Subscription Pro: 10% other usage and 10% orb usage remaining - resets upon renewal in 3 days", now, ZoneOffset.UTC)
+        assertEquals(listOf("amp:agent" to 50.0), ws.map { it.key to it.utilization })
+        // troppi giorni: non si legge
+        assertTrue(assertThrows<ApiException> {
+            ampWindows("Signed in as utente\nSubscription Pro: 10% other usage and 10% orb usage remaining - resets " +
+                "upon renewal in 1201 days", now)
+        }.formatChanged)
+    }
+
+    /** Come test_customer_id_in_camel_case_is_an_identifier: «customerid» fra le chiavi degli identificativi. */
+    @Test fun customerIdInCamelCaseIsMaskedInTheLog() {
+        assertEquals("""{"customerId": "<id>"}""", maskSecrets("""{"customerId": "cus_123"}"""))
+    }
+
     @Test fun ampErrors() {
         val now = Instant.EPOCH
         assertTrue(assertThrows<ApiException> { ampWindows("", now) }.formatChanged)
@@ -275,7 +347,8 @@ class ServiziCodingTest {
     }
 
     @Test fun windsurfPlanEndAndMissingZero() {
-        // Piano «Teams» fino al 31/12/2026; la % del giorno manca (zero in protobuf 3) ma il reset c'è → 100% usato.
+        // Piano «Teams» fino al 31/12/2026; la % del giorno manca ma il reset c'è → niente riga, come CodexBar
+        // (prima era un falso 100% usato).
         val info = pbEncode(listOf(PbField(2, PbValue.Bytes("Teams".toByteArray()))))
         val end = pbEncode(listOf(PbField(1, PbValue.Varint(1_798_675_200)), PbField(2, PbValue.Varint(5))))
         val status = pbEncode(listOf(
@@ -284,9 +357,17 @@ class ServiziCodingTest {
             PbField(17, PbValue.Varint(1_764_583_200)),
         ))
         val ws = windsurfWindows(pbEncode(listOf(PbField(1, PbValue.Bytes(status)))), Instant.ofEpochSecond(1_764_500_000), ZoneOffset.UTC)
-        assertEquals(listOf("windsurf:day", "windsurf:plan"), ws.map { it.key })
-        assertEquals(100.0, ws[0].utilization, 1e-9)
-        assertEquals("Teams · fino al 31/12", ws[1].note)
+        assertEquals(listOf("windsurf:plan"), ws.map { it.key })
+        assertEquals("Teams · fino al 31/12", ws[0].note)
+        val onlyReset = pbEncode(listOf(PbField(17, PbValue.Varint(1_764_583_200)), PbField(18, PbValue.Varint(1_764_928_800))))
+        assertTrue(assertThrows<ApiException> {
+            windsurfWindows(pbEncode(listOf(PbField(1, PbValue.Bytes(onlyReset)))), Instant.ofEpochSecond(1_764_500_000))
+        }.formatChanged)
+        // uno zero scritto esplicitamente vale
+        val zero = pbEncode(listOf(PbField(14, PbValue.Varint(0)), PbField(17, PbValue.Varint(1_764_583_200))))
+        val day = windsurfWindows(pbEncode(listOf(PbField(1, PbValue.Bytes(zero)))), Instant.ofEpochSecond(1_764_500_000)).single()
+        assertEquals("windsurf:day", day.key)
+        assertEquals(100.0, day.utilization, 1e-9)
     }
 
     @Test fun windsurfAuthAcceptsSnakeAndCamelCase() {
@@ -298,6 +379,33 @@ class ServiziCodingTest {
         assertNull(windsurfAuth("""{"devin_session_token":"s","devin_auth1_token":"a","devin_account_id":"acc"}"""))
         assertNull(windsurfAuth("""{"devin_session_token":" ","devin_auth1_token":"a","devin_account_id":"acc","devin_primary_org_id":"org"}"""))
         assertNull(windsurfAuth("non è json"))
+    }
+
+    @Test fun windsurfAuthRefusesControlCharactersWithoutEcho() {
+        val base = mapOf("devin_session_token" to "s", "devin_auth1_token" to "a", "devin_account_id" to "acc",
+            "devin_primary_org_id" to "org")
+        for (field in base.keys) {
+            val values = base + (field to "segreto\r\nX-Evil: 1")
+            val json = kotlinx.serialization.json.JsonObject(values.mapValues { kotlinx.serialization.json.JsonPrimitive(it.value) }).toString()
+            val e = assertThrows<AuthException> { windsurfAuth(json) }
+            assertTrue(e.message!!.contains("caratteri di controllo"))
+            assertTrue(!e.message!!.contains("segreto") && !e.message!!.contains("Evil"))
+        }
+        assertThrows<AuthException> {
+            windsurfAuth("""{"devin_session_token":"s\u007f","devin_auth1_token":"a","devin_account_id":"acc","devin_primary_org_id":"org"}""")
+        }
+    }
+
+    @Test fun windsurfLoginReadsKeysOnlyFromWindsurfOrDevin() {
+        for (ok in listOf("https://windsurf.com/profile", "https://www.windsurf.com/x", "https://WINDSURF.com./",
+                "https://app.devin.ai/login?x=1", "https://a.b.windsurf.com")) {
+            assertTrue(ok, windsurfLoginHostOk(ok))
+        }
+        for (bad in listOf(null, "", "about:blank", "http://windsurf.com/profile", "https://evilwindsurf.com/",
+                "https://windsurf.com.evil.io/", "https://devin.ai/", "https://x.app.devin.ai/", "https://accounts.google.com/",
+                "https://evil.io/#windsurf.com", "https://windsurf.com@evil.io/", "javascript:alert(1)", "not a url")) {
+            assertTrue(bad.toString(), !windsurfLoginHostOk(bad))
+        }
     }
 
     @Test fun windsurfTruncatedBytesAreUnreadable() {

@@ -22,7 +22,41 @@ import java.time.format.DateTimeFormatter
  * windows/usageai/providers/{opencode,amp,windsurf}.py.
  */
 
+/** Anno 3000 in secondi Unix: oltre non è un'ora vera (reset ignoto, mai un'eccezione). Come windsurf.py e opencode.py. */
+internal const val CODING_MAX_EPOCH = 32_503_680_000L
+
+/** Come has_control_chars in providers/base.py: U+0000-U+001F e U+007F-U+009F. */
+fun hasControlChars(s: String): Boolean = s.any { Character.isISOControl(it) }
+
+/**
+ * Token per «Authorization: Bearer» (Amp, chiave di OpenCode Go), senza spazi ai lati. Con caratteri di controllo
+ * (a capo, tabulazioni…) lo rifiuto prima della richiesta: l'errore di OkHttp conterrebbe il valore. Il messaggio
+ * non lo ripete. Come bearer_token in providers/base.py.
+ */
+fun codingBearerToken(credential: String, what: String): String {
+    val token = credential.trim()
+    if (hasControlChars(token)) throw AuthException("$what contiene caratteri non validi (a capo, tabulazioni o simili): incollalo di nuovo.")
+    return token
+}
+
 // ---------------- OpenCode (mod. 16) ----------------
+
+/** Data in secondi, millisecondi o ISO (come OpenCodeWebParsing.dateValue); oltre l'anno 3000 → null. */
+private fun openCodeDate(e: JsonElement?): Instant? {
+    val p = e as? JsonPrimitive ?: return null
+    if (p is JsonNull) return null
+    val n = p.contentOrNull?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
+    if (n != null) return when {
+        n > 1e12 -> if (n / 1000 <= CODING_MAX_EPOCH) Instant.ofEpochMilli(n.toLong()) else null
+        n > 1e9 -> if (n <= CODING_MAX_EPOCH) Instant.ofEpochMilli((n * 1000).toLong()) else null
+        else -> null
+    }
+    return parseInstant(p.contentOrNull)?.takeIf { it.epochSecond <= CODING_MAX_EPOCH }
+}
+
+/** now + secondi; null se mancano, non sono positivi o portano oltre l'anno 3000. */
+private fun openCodeResetIn(secs: Double?, now: Instant): Instant? =
+    secs?.takeIf { it > 0 && now.epochSecond + it <= CODING_MAX_EPOCH }?.let { now.plusSeconds(it.toLong()) }
 
 /**
  * Credenziale di OpenCode (D4): un header Cookie (con «=») va alla console, una chiave API di OpenCode Go
@@ -51,17 +85,7 @@ fun openCodeUsage(json: String, now: Instant): List<UsageWindow> {
     val usage = root["usage"] as? JsonObject ?: throw ApiException(changed, formatChanged = true)
     fun num(e: JsonElement?): Double? =
         (e as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
-    fun date(e: JsonElement?): Instant? {
-        val p = e as? JsonPrimitive ?: return null
-        if (p is JsonNull) return null
-        val n = num(p)
-        if (n != null) return when {
-            n > 1e12 -> Instant.ofEpochMilli(n.toLong())
-            n > 1e9 -> Instant.ofEpochMilli((n * 1000).toLong())
-            else -> null
-        }
-        return parseInstant(p.contentOrNull)
-    }
+    fun date(e: JsonElement?): Instant? = openCodeDate(e)
     val percentKeys = listOf("usagePercent", "usedPercent", "percentUsed", "percent", "usage_percent", "used_percent",
         "utilization", "utilizationPercent", "utilization_percent", "usage")
     val resetInKeys = listOf("resetInSec", "resetInSeconds", "resetSeconds", "reset_sec", "reset_in_sec",
@@ -77,7 +101,7 @@ fun openCodeUsage(json: String, now: Instant): List<UsageWindow> {
             if (used != null && limit != null && limit > 0) pct = used / limit * 100
         }
         if (pct == null) return null
-        val reset: Instant? = resetInKeys.firstNotNullOfOrNull { num(o[it]) }?.takeIf { it > 0 }?.let { now.plusSeconds(it.toLong()) }
+        val reset: Instant? = openCodeResetIn(resetInKeys.firstNotNullOfOrNull { num(o[it]) }, now)
             ?: resetAtKeys.firstNotNullOfOrNull { date(o[it]) } ?: fallbackReset
         val len = length(reset)
         return UsageWindow("opencode", key, windowLabel(len), pct.coerceIn(0.0, 100.0), reset, len)
@@ -123,17 +147,7 @@ fun openCodeConsole(json: String, now: Instant): List<UsageWindow> {
     val meters = access["meters"] as? JsonObject ?: throw ApiException(changed, formatChanged = true)
     fun num(e: JsonElement?): Double? =
         (e as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull?.trim()?.toDoubleOrNull()?.takeIf { it.isFinite() }
-    fun date(e: JsonElement?): Instant? {
-        val p = e as? JsonPrimitive ?: return null
-        if (p is JsonNull) return null
-        val n = num(p)
-        if (n != null) return when {
-            n > 1e12 -> Instant.ofEpochMilli(n.toLong())
-            n > 1e9 -> Instant.ofEpochMilli((n * 1000).toLong())
-            else -> null
-        }
-        return parseInstant(p.contentOrNull)
-    }
+    fun date(e: JsonElement?): Instant? = openCodeDate(e)
     fun window(o: JsonObject?, key: String, fallbackReset: Instant?, length: (Instant?) -> Duration): UsageWindow? {
         if (o == null) return null
         val used = listOf("usedMicroCents", "used", "usage", "consumed").firstNotNullOfOrNull { num(o[it]) }
@@ -144,7 +158,7 @@ fun openCodeConsole(json: String, now: Instant): List<UsageWindow> {
             if (direct in 0.0..1.0) direct * 100 else direct
         }
         val reset: Instant? = listOf("resetsAt", "resetAt", "reset_at", "resets_at").firstNotNullOfOrNull { date(o[it]) }
-            ?: listOf("resetInSec", "resetInSeconds").firstNotNullOfOrNull { num(o[it]) }?.takeIf { it > 0 }?.let { now.plusSeconds(it.toLong()) }
+            ?: openCodeResetIn(listOf("resetInSec", "resetInSeconds").firstNotNullOfOrNull { num(o[it]) }, now)
             ?: fallbackReset
         val len = length(reset)
         return UsageWindow("opencode", key, windowLabel(len), pct.coerceIn(0.0, 100.0), reset, len)
@@ -211,6 +225,9 @@ fun ampDisplayText(json: String): String {
  * - «Amp <piano> Tier: agent usage $18.57 of $20 remaining … resets upon renewal in 27 days» (anche «period
  *   AAAA-MM-GG to AAAA-MM-GG») → `amp:agent` «Agent del piano <piano>»: reset = fine del periodo (mezzanotte UTC)
  *   o now + N giorni/mesi; durata = periodo o 30 giorni. Da confermare con un testo vero di un piano a pagamento;
+ * - solo se manca la riga «Tier», le frasi più vecchie «Subscription <piano>: 92% other usage and 50% orb usage
+ *   remaining - resets upon renewal in 12 days» e «Amp <piano> Subscription: …» → `amp:agent`, usato = 100 − other
+ *   (l'orb non conta), reset = now + N giorni/mesi, durata 30 giorni;
  * - «Individual credits: $20 remaining» → `amp:credits` (con [UsageWindow.amount]); «Workspace <nome>: $X
  *   remaining» → `amp:ws:<nome>`; «Workspace <nome>: usage paid by your enterprise» → `amp:ent:<nome>`.
  * Senza «Signed in as» e con «not logged in»/«log in»/«login»/«sign in» → accesso scaduto; nessuna riga
@@ -247,23 +264,40 @@ fun ampWindows(text: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()
             }
     }
 
-    Regex("(?im)^\\s*Amp\\s+([^\\r\\n]+?)\\s+Tier:\\s*agent\\s+usage\\s+\\$" + amt + "\\s+of\\s+\\$" + amt +
+    val tier = Regex("(?im)^\\s*Amp\\s+([^\\r\\n]+?)\\s+Tier:\\s*agent\\s+usage\\s+\\$" + amt + "\\s+of\\s+\\$" + amt +
         "\\s+remaining\\b([^\\r\\n]*?)resets\\s+upon\\s+renewal\\s+in\\s+([0-9][0-9,]*)\\s+(days?|months?)\\b")
-        .find(clean)?.let { m ->
-            val remaining = n(m.groupValues[2]) ?: return@let
-            val limit = n(m.groupValues[3])?.takeIf { it > 0 } ?: return@let
-            val period = Regex("\\bperiod\\s+(\\d{4}-\\d{2}-\\d{2})\\s+to\\s+(\\d{4}-\\d{2}-\\d{2})\\b").find(m.groupValues[4])
-                ?.let { p -> runCatching { LocalDate.parse(p.groupValues[1]) to LocalDate.parse(p.groupValues[2]) }.getOrNull() }
-                ?.takeIf { (start, end) -> end.isAfter(start) }
-            val count: Long = m.groupValues[5].replace(",", "").toLongOrNull()?.takeIf { it in 0..1200 } ?: return@let
-            val reset: Instant = period?.second?.atStartOfDay(ZoneOffset.UTC)?.toInstant()
-                ?: if (m.groupValues[6].lowercase().startsWith("month")) now.atZone(zone).plusMonths(count).toInstant()
-                else now.plusSeconds(count * 86_400)
-            val length: Duration = period?.let { (start, end) -> Duration.ofDays(end.toEpochDay() - start.toEpochDay()) }
-                ?: Duration.ofDays(30)
-            out += UsageWindow("amp", "amp:agent", "Agent del piano ${m.groupValues[1].trim()}",
-                ((limit - remaining) / limit * 100).coerceIn(0.0, 100.0), reset, length)
-        }
+        .find(clean)
+    tier?.let { m ->
+        val remaining = n(m.groupValues[2]) ?: return@let
+        val limit = n(m.groupValues[3])?.takeIf { it > 0 } ?: return@let
+        val period = Regex("\\bperiod\\s+(\\d{4}-\\d{2}-\\d{2})\\s+to\\s+(\\d{4}-\\d{2}-\\d{2})\\b").find(m.groupValues[4])
+            ?.let { p -> runCatching { LocalDate.parse(p.groupValues[1]) to LocalDate.parse(p.groupValues[2]) }.getOrNull() }
+            ?.takeIf { (start, end) -> end.isAfter(start) }
+        val count: Long = m.groupValues[5].replace(",", "").toLongOrNull()?.takeIf { it in 0..1200 } ?: return@let
+        val reset: Instant = period?.second?.atStartOfDay(ZoneOffset.UTC)?.toInstant()
+            ?: if (m.groupValues[6].lowercase().startsWith("month")) now.atZone(zone).plusMonths(count).toInstant()
+            else now.plusSeconds(count * 86_400)
+        val length: Duration = period?.let { (start, end) -> Duration.ofDays(end.toEpochDay() - start.toEpochDay()) }
+            ?: Duration.ofDays(30)
+        out += UsageWindow("amp", "amp:agent", "Agent del piano ${m.groupValues[1].trim()}",
+            ((limit - remaining) / limit * 100).coerceIn(0.0, 100.0), reset, length)
+    }
+
+    if (tier == null) {
+        val suffix = "\\s*" + amt + "\\s*%\\s+other\\s+usage\\s+and\\s+" + amt +
+            "\\s*%\\s+orb\\s+usage\\s+remaining\\s*-\\s*resets\\s+upon\\s+renewal\\s+in\\s+" +
+            "([0-9][0-9,]*)\\s+(days?|months?)(?:\\s+-\\s+https?://\\S+)?\\s*$"
+        listOf(Regex("(?im)^\\s*Subscription\\s+(.+?):$suffix"), Regex("(?im)^\\s*Amp\\s+(.+?)\\s+Subscription:$suffix"))
+            .firstNotNullOfOrNull { it.find(clean) }?.let { m ->
+                val plan = m.groupValues[1].trim().takeIf { it.isNotEmpty() } ?: return@let
+                val other = n(m.groupValues[2]) ?: return@let
+                val count: Long = m.groupValues[4].replace(",", "").toLongOrNull()?.takeIf { it in 0..1200 } ?: return@let
+                val reset: Instant = if (m.groupValues[5].lowercase().startsWith("month")) now.atZone(zone).plusMonths(count).toInstant()
+                    else now.plusSeconds(count * 86_400)
+                out += UsageWindow("amp", "amp:agent", "Agent del piano $plan", 100.0 - other.coerceIn(0.0, 100.0),
+                    reset, Duration.ofDays(30))
+            }
+    }
 
     Regex("(?im)^\\s*Individual credits:\\s*\\$?" + amt + "\\s+remaining").find(clean)?.let { m ->
         val v = n(m.groupValues[1]) ?: return@let
@@ -298,7 +332,9 @@ data class WindsurfAuth(val session: String, val auth1: String, val account: Str
 /**
  * Sessione di Windsurf dal JSON incollato (o letto nella WebView): `devin_session_token`, `devin_auth1_token`,
  * `devin_account_id`, `devin_primary_org_id`, anche nelle varianti camelCase che accetta CodexBar
- * (WindsurfWebFetcher.swift, sessionAuth). Valori vuoti o mancanti → null. Il JSON può stare su più righe.
+ * (WindsurfWebFetcher.swift, sessionAuth). Valori vuoti o mancanti → null. Il JSON può stare su più righe. Un
+ * valore con caratteri di controllo → [AuthException] (finirebbe in un'intestazione HTTP, e l'errore di OkHttp lo
+ * ripeterebbe); il messaggio non lo contiene.
  */
 fun windsurfAuth(credential: String): WindsurfAuth? {
     var text = credential.trim()
@@ -313,12 +349,29 @@ fun windsurfAuth(credential: String): WindsurfAuth? {
         }
         return null
     }
-    return WindsurfAuth(
+    val auth = WindsurfAuth(
         session = pick("devin_session_token", "devinSessionToken", "sessionToken") ?: return null,
         auth1 = pick("devin_auth1_token", "devinAuth1Token", "auth1Token") ?: return null,
         account = pick("devin_account_id", "devinAccountId", "accountID", "accountId") ?: return null,
         org = pick("devin_primary_org_id", "devinPrimaryOrgId", "primaryOrgID", "primaryOrgId") ?: return null,
     )
+    if (listOf(auth.session, auth.auth1, auth.account, auth.org).any { hasControlChars(it) }) {
+        throw AuthException("Sessione di Windsurf non valida: un valore contiene caratteri di controllo (a capo, " +
+            "tabulazioni o simili). Copiala di nuovo.")
+    }
+    return auth
+}
+
+/**
+ * «Accedi» di Windsurf (LoginActivity): i 4 valori del localStorage si leggono solo da una pagina https di
+ * windsurf.com (o di un suo sottodominio) o di app.devin.ai, mai da un'altra origine aperta nella WebView (per
+ * esempio la pagina di accesso di un altro sito).
+ */
+fun windsurfLoginHostOk(url: String?): Boolean {
+    val uri = runCatching { java.net.URI(url ?: return false) }.getOrNull() ?: return false
+    if (uri.scheme?.lowercase() != "https") return false
+    val host = uri.host?.lowercase()?.trimEnd('.') ?: return false
+    return host == "windsurf.com" || host.endsWith(".windsurf.com") || host == "app.devin.ai"
 }
 
 /** Corpo di GetPlanStatus: campo 1 = token di sessione, campo 2 = 1 (anche lo stato delle ricariche). */
@@ -331,8 +384,9 @@ fun windsurfRequest(token: String): ByteArray = pbEncode(listOf(
  * Risposta di GetPlanStatus (protobuf). Numeri dei campi da CodexBar (WindsurfPlanStatusProtoCodec, verificati
  * da CodexBar sul traffico vero il 17/04/2026): 1 = PlanStatus; dentro, 1 = PlanInfo (2 = nome del piano),
  * 3 = fine del piano (Timestamp, 1 = secondi), 14/15 = % giornaliera/settimanale **rimasta**, 17/18 = reset in
- * secondi Unix. Usato = 100 − rimasta. In protobuf 3 uno zero non viaggia: con il reset presente e la % assente
- * la quota rimasta è 0 (da confermare con una registrazione). Le durate (1 giorno, 7 giorni) non vengono da
+ * secondi Unix. Usato = 100 − rimasta. Con il reset presente e la % assente la riga non c'è, come in CodexBar: in
+ * protobuf 3 uno zero non viaggia, ma la % può mancare anche per altri motivi e un 100% inventato farebbe partire
+ * gli avvisi. Le durate (1 giorno, 7 giorni) non vengono da
  * Windsurf: da confermare. Riga informativa «Piano» con il nome e «fino al gg/mm».
  */
 fun windsurfWindows(body: ByteArray, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<UsageWindow> {
@@ -346,13 +400,13 @@ fun windsurfWindows(body: ByteArray, now: Instant, zone: ZoneId = ZoneId.systemD
         (fields.lastOrNull { it.number == n && it.value is PbValue.Bytes }?.value as? PbValue.Bytes)?.b
     fun varintOf(fields: List<PbField>, n: Int): Long? =
         (fields.lastOrNull { it.number == n && it.value is PbValue.Varint }?.value as? PbValue.Varint)?.v
-    fun epoch(v: Long?): Instant? = v?.takeIf { it in 1..32_503_680_000L }?.let { Instant.ofEpochSecond(it) }
+    fun epoch(v: Long?): Instant? = v?.takeIf { it in 1..CODING_MAX_EPOCH }?.let { Instant.ofEpochSecond(it) }
 
     val status: List<PbField> = decode(bytesOf(decode(body), 1) ?: throw ApiException(unreadable, formatChanged = true))
     val out = mutableListOf<UsageWindow>()
     fun quota(pctField: Int, resetField: Int, key: String, label: String, length: Duration) {
         val reset: Instant? = epoch(varintOf(status, resetField))
-        val remaining: Long = varintOf(status, pctField) ?: (if (reset != null) 0L else return)
+        val remaining: Long = varintOf(status, pctField) ?: return   // anche con il reset: niente falso 100%
         out += UsageWindow("windsurf", key, label, (100.0 - remaining).coerceIn(0.0, 100.0), reset, length)
     }
     quota(14, 17, "windsurf:day", "Giorno", Duration.ofDays(1))

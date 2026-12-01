@@ -77,9 +77,11 @@ fun multiSlots(
     spec: MultiSpec, windows: List<UsageWindow>, active: Set<String>, now: Instant, names: Map<String, String> = emptyMap(),
 ): List<MultiSlot> {
     if (spec.auto) {
-        val perService = windows.filter { it.provider in active }.groupBy { it.provider }.values
+        // Per servizio (principale e account insieme), ma attivo e nome sono di chi possiede la finestra: «Lavoro»
+        // nella didascalia, e le righe di un account restano anche se il principale non ha credenziale.
+        val perService = windows.filter { windowOwner(it) in active }.groupBy { it.provider }.values
             .mapNotNull { mostCritical(it, now) }
-        return criticalFirst(perService, now).take(spec.count).map { MultiSlot(it.provider, it, null, names[it.provider]) }
+        return criticalFirst(perService, now).take(spec.count).map { MultiSlot(windowOwner(it), it, null, names[windowOwner(it)]) }
     }
     return spec.services.map { p ->
         val name = names[p]

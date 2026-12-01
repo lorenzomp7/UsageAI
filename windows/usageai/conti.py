@@ -158,3 +158,23 @@ def applica_scheda(accounts: list[dict], togli: set[str], service: str | None, n
     nuovi.append({"service": service, "n": n, "name": name})
     creds[account_id(service, n)] = credential
     return nuovi, creds
+
+
+def is_account_key(key: str, pid: str) -> bool:
+    """Vero se key (finestra, stato, avviso, misura dello storico) è dell'account in più pid: «claude:@2» o
+    «claude:@2:…». Per un id di servizio sempre falso: togliere un account non tocca mai il principale."""
+    return is_account_id(pid) and (key == pid or key.startswith(pid + ":"))
+
+
+def senza_account(mapping: dict, pid: str) -> dict:
+    """mapping senza le chiavi dell'account in più pid (stato, errori): un numero riusato riparte da zero."""
+    return {k: v for k, v in mapping.items() if not is_account_key(k, pid)}
+
+
+def account_cambiati(vecchi, nuovi) -> set[str]:
+    """Id degli account tolti, aggiunti o rinominati fra due elenchi di Settings.accounts: i loro dati (stato,
+    storico, avvisi in coda) vanno dimenticati, così un account nuovo con il numero di uno tolto non li eredita.
+    Limite: tolto e riaggiunto con lo stesso nome nello stesso «Salva» resta lo stesso account."""
+    a = {(account_id(x["service"], x["n"]), x["name"]) for x in parse_accounts(vecchi)}
+    b = {(account_id(x["service"], x["n"]), x["name"]) for x in parse_accounts(nuovi)}
+    return {pid for pid, _ in a ^ b}

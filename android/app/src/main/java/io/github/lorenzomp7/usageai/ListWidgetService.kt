@@ -44,7 +44,7 @@ class ListWidgetService : RemoteViewsService() {
         override fun getViewAt(position: Int): RemoteViews {
             val views = RemoteViews(context.packageName, R.layout.widget_list_row)
             val w = rows.getOrNull(position) ?: return views
-            views.setTextViewText(R.id.row_label, (if (w.provider in errors) "⚠ " else "") + w.fullLabel)
+            views.setTextViewText(R.id.row_label, errorMark(w, errors) + w.fullLabel)   // mod. 20: l'errore di chi possiede la riga
             views.setTextViewText(R.id.row_value, pctLabel(w.utilization))
             val series = sparks[w.key]   // mod. 61
             if (series == null) {

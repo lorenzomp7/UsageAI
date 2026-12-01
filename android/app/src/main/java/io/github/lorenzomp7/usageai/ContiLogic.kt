@@ -68,6 +68,33 @@ fun windowOwner(w: UsageWindow): String {
 /** Vero se la finestra è del servizio o dell'account [serviceId] (il principale non possiede quelle degli account). */
 fun ownsWindow(serviceId: String, w: UsageWindow): Boolean = windowOwner(w) == serviceId
 
+/** «⚠ » se l'ultimo controllo di chi possiede la finestra ([windowOwner]) è fallito: l'errore del principale non segna gli account. */
+fun errorMark(w: UsageWindow, errorKeys: Collection<String>): String = if (windowOwner(w) in errorKeys) "⚠ " else ""
+
+/**
+ * Vero se [key] (finestra, stato, avviso, misura dello storico) è dell'account in più [id]: «claude:@2» o
+ * «claude:@2:…». Per un id di servizio sempre falso: togliere un account non tocca mai il principale.
+ */
+fun isAccountKey(key: String, id: String): Boolean = isAccountId(id) && (key == id || key.startsWith("$id:"))
+
+/** [map] senza le chiavi dell'account in più [id] (stato, silenzi, errori): un numero riusato riparte da zero. */
+fun <V> withoutAccount(map: Map<String, V>, id: String): Map<String, V> = map.filterKeys { !isAccountKey(it, id) }
+
+/** I cookie del principale che non vanno mandati con la lettura di un account in più di Claude. */
+private val CLAUDE_MAIN_COOKIES = setOf("sessionKey", "lastActiveOrg")
+
+/**
+ * Cookie per leggere Claude con un account in più senza scrivere nella WebView (D13): quelli della WebView
+ * (es. Cloudflare) senza la sessione del principale, più il sessionKey dell'account ([credential], anche con
+ * «sessionKey=» davanti). Così «Accedi» e le letture del principale non vedono mai la sessione dell'account.
+ */
+fun claudeAccountCookie(webViewCookies: String, credential: String): String {
+    val key = credential.trim().removePrefix("sessionKey=").trim()
+    val kept = webViewCookies.split(';').map { it.trim() }
+        .filter { it.isNotEmpty() && it.substringBefore('=').trim() !in CLAUDE_MAIN_COOKIES }
+    return (kept + "sessionKey=$key").joinToString("; ")
+}
+
 /** Testo per le preferenze: «claude:@2=Lavoro;codex:@2=Casa». */
 fun encodeAccounts(list: List<ExtraAccount>): String =
     list.joinToString(";") { "${accountId(it.service, it.n)}=${it.name}" }

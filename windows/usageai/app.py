@@ -213,6 +213,30 @@ class UsageApp:
                 statusline.forget_session(self)
             storage.save_state(self.state, self.caches)
 
+    def forget_account(self, pid: str) -> None:
+        """Account in più tolto o nuovo (mod. 20 e 60): dimentica stato, finestre, errore, storico e avvisi in coda
+        delle ore di silenzio di pid, così un account aggiunto dopo con lo stesso numero non li eredita. Su Windows
+        le notifiche sono fumetti dell'icona: non restano aperte, non c'è niente da cancellare."""
+        if not conti.is_account_id(pid):
+            return
+        with self._check_lock:
+            self.state = conti.senza_account(self.state, pid)
+            self.windows.pop(pid, None)
+            self.errors.pop(pid, None)
+            self.auth_warned.discard(pid)
+            storico.togli(storage.data_dir(), lambda k: conti.is_account_key(k, pid))
+            queue = getattr(self, "_quiet_queue", None)
+            if queue is None:
+                queue = quiet.load_queue(storage.data_dir())
+            kept = [e for e in queue if not conti.is_account_key(e["key"], pid)]
+            self._quiet_queue = kept
+            if kept != queue:
+                try:
+                    quiet.save_queue(storage.data_dir(), kept)
+                except OSError:
+                    log.exception("coda del silenzio non salvata")
+            storage.save_state(self.state, self.caches)
+
     def deliver(self, alerts: list, now: datetime) -> None:
         """Mostra gli avvisi di un controllo (mod. 38): nelle ore di silenzio solo quelli critici, gli altri
         restano in coda (silenzio.json) e alla fine arriva un solo riassunto. L'accesso scaduto non passa
@@ -361,6 +385,7 @@ class UsageApp:
             from .settings_ui import open_settings
 
             def on_save(new_settings, credentials: dict, autostart: bool):
+                cambiati = conti.account_cambiati(self.settings.accounts, new_settings.accounts)   # mod. 20 e 60
                 self.settings = new_settings
                 if self._con_account:   # mod. 20 e 60: account aggiunti o tolti
                     self.providers = conti.con_account(PROVIDERS, new_settings)
@@ -371,6 +396,8 @@ class UsageApp:
                         self.caches.pop(pid, None)
                         self.forget_provider(pid)
                         self.auth_warned.discard(pid)
+                    for pid in cambiati:   # un numero riusato non eredita stato, storico e avvisi in coda
+                        self.forget_account(pid)
                 try:
                     storage.set_autostart(autostart)
                 except OSError:

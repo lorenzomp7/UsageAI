@@ -173,7 +173,24 @@ class Store(context: Context, private val accountTag: String? = null) {
 
     /** Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre. */
     fun updateCredential(provider: String, value: String) {
-        prefs.edit().putString("cred_${scoped(provider)}", Crypto.encrypt(value.trim())).apply()
+        val key = "cred_${scoped(provider)}"
+        // Solo se c'è ancora: un controllo in corso non fa ricomparire una credenziale tolta (es. «Togli» un account).
+        if (!prefs.contains(key)) return
+        prefs.edit().putString(key, Crypto.encrypt(value.trim())).apply()
+    }
+
+    /**
+     * Account in più tolto (mod. 20 e 60): dimentica stato, errore, avviso di accesso scaduto, righe e avvisi in
+     * coda delle ore di silenzio di [id] («claude:@2»), così un account aggiunto dopo con lo stesso numero non li
+     * eredita. Da chiamare dentro il Mutex del controllo (UsageChecker.forgetAccount).
+     */
+    fun forgetAccount(id: String) {
+        if (!isAccountId(id)) return
+        state = withoutAccount(state, id)
+        errors = withoutAccount(errors, id)
+        authWarned = authWarned - id
+        lastWindows = lastWindows.filter { windowOwner(it) != id }
+        quietQueue = quietQueue.filter { !isAccountKey(it.key, id) }
     }
 
     fun cache(provider: String, key: String): String? = prefs.getString("cache_${scoped(provider)}_$key", null)

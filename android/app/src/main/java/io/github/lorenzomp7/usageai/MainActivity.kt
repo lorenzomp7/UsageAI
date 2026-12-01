@@ -63,6 +63,7 @@ class MainActivity : Activity() {
     /** Mod. 61: mini-grafici della schermata in costruzione, riempiti dopo il ciclo da loadSparks. */
     private val sparkTargets = mutableListOf<Pair<android.widget.ImageView, UsageWindow>>()
     private var sparkJob: kotlinx.coroutines.Job? = null
+    private var protezioneBox: CheckBox? = null   // mod. 29
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -234,11 +235,11 @@ class MainActivity : Activity() {
             12f, dim = 0.6f,
         ).apply { setPadding(0, dp(16), 0, 0) })
         col.addView(button("Barra di stato, notifica fissa e Tasker…") { startActivity(Intent(this, BarraStatoActivity::class.java)) })   // mod. 25, 28, 39
-        col.addView(CheckBox(this).apply {   // mod. 29: subito, senza «Salva»
+        protezioneBox = CheckBox(this).apply {   // mod. 29: subito, senza «Salva»
             text = "Proteggi le credenziali con impronta o PIN del telefono"
             isChecked = CredenzialiProtette.on(this@MainActivity)
             setOnCheckedChangeListener { box, on -> cambiaProtezione(box as CheckBox, on) }
-        })
+        }.also { col.addView(it) }
 
         col.addView(section("Aggiornamenti"))   // mod. 35
         updateText = text("", 13f, dim = 0.7f)
@@ -714,6 +715,7 @@ class MainActivity : Activity() {
             .setPositiveButton("Togli") { _, _ ->
                 store.setCredential(a.id, null)   // toglie anche cache, errore e righe dell'account (windowOwner)
                 ContiPrefs.save(this, ContiPrefs.list(this).filter { accountId(it.service, it.n) != a.id })
+                UsageChecker.forgetAccount(applicationContext, a.id)   // stato, storico, notifiche e coda: il numero riparte da zero
                 UsageWidget.updateAll(this)
                 render()
             }
@@ -725,15 +727,19 @@ class MainActivity : Activity() {
 
     /**
      * Esegue [azione] se la protezione è spenta o già sbloccata; altrimenti chiede impronta o PIN. Senza blocco
-     * schermo (tolto dopo averla accesa) la protezione non può funzionare: l'azione parte e lo si dice.
+     * schermo (tolto dopo averla accesa) la protezione non può funzionare: si spegne (anche la casella), l'azione
+     * parte e lo si dice.
      */
     private fun protetto(azione: () -> Unit) {
         if (!CredenzialiProtette.on(this) || CredenzialiProtette.unlocked()) {
             azione()
             return
         }
-        if (!CredenzialiProtette.deviceSecure(this)) {
-            Toast.makeText(this, "Nessun blocco schermo: la protezione con impronta o PIN non è attiva", Toast.LENGTH_LONG).show()
+        if (protezioneDaSpegnere(CredenzialiProtette.on(this), CredenzialiProtette.deviceSecure(this))) {
+            // Blocco schermo tolto dopo averla accesa: la protezione si spegne, anche nella casella.
+            CredenzialiProtette.setOn(this, false)
+            protezioneBox?.isChecked = false
+            Toast.makeText(this, "Nessun blocco schermo: la protezione con impronta o PIN è stata spenta", Toast.LENGTH_LONG).show()
             azione()
             return
         }

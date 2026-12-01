@@ -12,6 +12,10 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.time.Instant
@@ -26,6 +30,27 @@ object UsageChecker {
         mutex.withLock { checkLocked(context) }
         // mod. 8: stato dei servizi dopo la consegna degli avvisi e fuori dal Mutex: lento o annullato non tocca i consumi
         if (ServiceStatusCheck.run(context)) UsageWidget.updateAll(context)
+    }
+
+    /** Lavori che devono finire anche se la schermata si chiude (es. «Togli» un account). */
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /**
+     * Account in più tolto (mod. 20 e 60): dentro il Mutex, così un controllo in corso non rimette niente, dimentica
+     * stato, errore, righe, storico, avvisi in coda, silenzi e notifiche di [id]. Un account aggiunto dopo con lo
+     * stesso numero riparte da zero.
+     */
+    fun forgetAccount(context: Context, id: String) {
+        if (!isAccountId(id)) return
+        val app = context.applicationContext
+        appScope.launch {
+            mutex.withLock {
+                Store(app).forgetAccount(id)
+                Storico.togli(app) { isAccountKey(it, id) }
+                AlertDelivery.cancelAccount(app, id)
+            }
+            UsageWidget.updateAll(app)
+        }
     }
 
     private suspend fun checkLocked(context: Context) {

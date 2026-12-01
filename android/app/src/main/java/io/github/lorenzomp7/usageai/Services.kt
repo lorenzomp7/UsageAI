@@ -215,13 +215,23 @@ object ClaudeService : Service(
 ) {
     private const val BASE = "https://claude.ai/api"
 
-    private suspend fun getJson(http: Http, path: String): String {
+    /**
+     * [account]: sessionKey di un account in più (D13). La richiesta porta i cookie della WebView con il suo
+     * sessionKey al posto di quello del principale, senza scriverli nella WebView, e senza il ripiego nella WebView,
+     * che manderebbe la sessione del principale: davanti alla verifica di Cloudflare si riprova al prossimo controllo.
+     */
+    private suspend fun getJson(http: Http, path: String, account: String? = null): String {
+        val cookies = http.webViewCookies("https://claude.ai")
         val headers = mapOf(
             "Accept" to "application/json",
             "Referer" to "https://claude.ai/settings/usage",
-            "Cookie" to http.webViewCookies("https://claude.ai"),
+            "Cookie" to if (account == null) cookies else claudeAccountCookie(cookies, account),
         )
-        val r = http.fetch(BASE + path, headers, webViewFallback = true)
+        val r = http.fetch(BASE + path, headers, webViewFallback = account == null)
+        if (account != null && r.body.trimStart().startsWith("<")) {
+            // status 0 come la rete: usage() non riprova senza cedar_ember e non ricorda niente
+            throw ApiException("Verifica di claude.ai in corso: riprovo al prossimo controllo.", 0)
+        }
         if (r.status == 403) {
             val low = r.body.lowercase()
             if (r.body.trimStart().startsWith("{") && ("auth" in low || "session" in low))
@@ -239,35 +249,43 @@ object ClaudeService : Service(
         if (!http.webViewCookies(host).contains("sessionKey=$key")) {
             http.setWebViewCookie(host, "sessionKey=$key; Domain=.claude.ai; Path=/; Secure")
         }
+        return read(http, store, null)
+    }
+
+    /** Account in più (Conti.kt): legge con il suo sessionKey senza toccare i cookie della WebView. */
+    suspend fun fetchAccount(http: Http, store: Store, credential: String): List<UsageWindow> =
+        read(http, store, credential.removePrefix("sessionKey=").trim())
+
+    private suspend fun read(http: Http, store: Store, account: String?): List<UsageWindow> {
         store.cache(id, "org")?.let { org ->
             try {
-                return usage(http, store, org)
+                return usage(http, store, org, account)
             } catch (e: AuthException) {
                 // organizzazione cambiata? la ricalcolo sotto
             } catch (e: ApiException) {
                 // idem
             }
         }
-        val org = Parsers.claudeOrgId(getJson(http, "/organizations"))
+        val org = Parsers.claudeOrgId(getJson(http, "/organizations", account))
             ?: throw ApiException("Nessuna organizzazione trovata per questo account")
         store.setCache(id, "org", org)
-        return usage(http, store, org)
+        return usage(http, store, org, account)
     }
 
     /** Con ?cedar_ember=1 arrivano anche i reset dei limiti; se Claude lo rifiuta, richiedo senza (e lo ricordo). */
-    private suspend fun usage(http: Http, store: Store, org: String): List<UsageWindow> {
+    private suspend fun usage(http: Http, store: Store, org: String, account: String?): List<UsageWindow> {
         if (store.cache(id, "no_cedar_ember") == null) {
             try {
-                return Parsers.claude(getJson(http, "/organizations/$org/usage?cedar_ember=1"))
+                return Parsers.claude(getJson(http, "/organizations/$org/usage?cedar_ember=1", account))
             } catch (e: ApiException) {
                 if (e.status == 429 || e.status >= 500 || e.status == 0) throw e
                 // Lo ricordo solo se senza il parametro funziona (un blocco di Cloudflare fallirebbe comunque).
-                val windows = Parsers.claude(getJson(http, "/organizations/$org/usage"))
+                val windows = Parsers.claude(getJson(http, "/organizations/$org/usage", account))
                 store.setCache(id, "no_cedar_ember", "1")
                 return windows
             }
         }
-        return Parsers.claude(getJson(http, "/organizations/$org/usage"))
+        return Parsers.claude(getJson(http, "/organizations/$org/usage", account))
     }
 }
 

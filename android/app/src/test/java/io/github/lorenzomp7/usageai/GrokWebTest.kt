@@ -194,14 +194,29 @@ class GrokWebTest {
         fun note(v: String): Pair<String?, Double?>? = extra("""{"prepaidBalance":$v}""").prepaid?.let { it.note to it.amount }
         assertEquals("14,46 $" to 14.46, note("""{"val":1446}"""))
         assertEquals("14,46 $" to 14.46, note("""{"val":"1446"}"""))
-        assertEquals("0,00 $" to 0.0, note("{}"))
-        for (bad in listOf("""{"val":-5}""", """{"val":null}""", """{"val":"x"}""", "null", "1446", """{"val":true}""",
+        assertEquals("0,00 $" to 0.0, note("""{"val":0}"""))   // importo scritto: riga anche a zero
+        assertEquals("0,00 $" to 0.0, note("""{"val":"0"}"""))
+        assertTrue(isLowBalance(extra("""{"prepaidBalance":{"val":0}}""").prepaid!!, 5.0))   // e vale la soglia
+        for (bad in listOf("{}", """{"val":-5}""", """{"val":null}""", """{"val":"x"}""", "null", "1446", """{"val":true}""",
             """{"val":1.5}""", """{"x":1}""")) assertNull(bad, note(bad))
         val w = extra("""{"prepaidBalance":{"val":1446}}""").prepaid!!
         assertEquals("grok:prepaid", w.key)
         assertEquals("Saldo acquistato", w.label)
         assertTrue(isLowBalance(w, 20.0))
         assertFalse(isLowBalance(w, 10.0))
+    }
+
+    @Test fun negativeMonthlyLimitIsNoCap() {
+        // come Parsers.grok: un tetto negativo (o zero) non dà una percentuale, né lì né in grokProxyExtra
+        for (cap in listOf("-2000", "0", "\"-2000\"")) {
+            val cfg = """{"monthlyLimit":{"val":$cap},"used":{"val":500}}"""
+            assertTrue(cap, extra(cfg).percentMissing)
+            assertThrows<ApiException> { Parsers.grok("{\"config\":$cfg}") }
+            assertEquals(6.0, Parsers.grok("{\"config\":$cfg}", 6.0).single().utilization, 0.0)
+            val both = cfg.dropLast(1) + ""","onDemandCap":{"val":2000},"onDemandUsed":{"val":500}}"""
+            assertEquals(25.0, Parsers.grok("{\"config\":$both}").single().utilization, 0.0)
+            assertFalse(extra(both).percentMissing)
+        }
     }
 
     @Test fun proxyExtraNeverThrows() {
@@ -230,6 +245,38 @@ class GrokWebTest {
         assertEquals(0.0, grokCreditsConfigPercent(hexFixture(configZero), ts(1_781_000_000))!!, 0.0)
         assertNull(grokCreditsConfigPercent(hexFixture(configZero), ts(1_790_000_000)))   // periodo finito
         assertNull(grokCreditsConfigPercent(hexFixture(configNoPeriod), ts(1_768_000_000)))
+    }
+
+    /** La fixture dello «zero implicito» con altri campi nella config, rifatta in frame con il trailer. */
+    private fun zeroWith(vararg extraFields: PbField): ByteArray {
+        val body = hexFixture(configZero)
+        val n = ((body[1].toInt() and 0xFF) shl 24) or ((body[2].toInt() and 0xFF) shl 16) or
+            ((body[3].toInt() and 0xFF) shl 8) or (body[4].toInt() and 0xFF)
+        val wrapped = (pbDecode(body.copyOfRange(5, 5 + n)).first().value as PbValue.Bytes).b
+        val config = pbDecode(wrapped) + extraFields
+        return frame(pbEncode(listOf(PbField(1, PbValue.Bytes(pbEncode(config)))))) + body.copyOfRange(5 + n, body.size)
+    }
+
+    /** [inner] chiuso in [depth] messaggi: nested(1, x) = 11 { x }. */
+    private fun nested(depth: Int, inner: PbField): PbField {
+        var f = inner
+        for (i in 0 until depth) f = PbField(if (i == depth - 1) 11 else 1, PbValue.Bytes(pbEncode(listOf(f))))
+        return f
+    }
+
+    @Test fun implicitZeroRefusedWithFixed32InAnySubmessage() {
+        val now = ts(1_781_000_000)
+        val five = PbField(1, PbValue.Fixed32(java.lang.Float.floatToRawIntBits(5f)))
+        assertArrayEquals(hexFixture(configZero), zeroWith())   // la fixture rifatta è identica
+        assertEquals(0.0, grokCreditsConfigPercent(zeroWith(), now)!!, 0.0)
+        assertNull(grokCreditsConfigPercent(zeroWith(nested(1, five)), now))   // 11 {1: fixed32 5.0}
+        assertNull(grokCreditsConfigPercent(zeroWith(nested(4, five)), now))   // 4 livelli sotto la config
+        assertEquals(0.0, grokCreditsConfigPercent(zeroWith(nested(5, five)), now)!!, 0.0)   // oltre il limite
+        // byte che non sono un messaggio (una stringa) non bloccano lo zero
+        assertEquals(0.0, grokCreditsConfigPercent(zeroWith(PbField(9, PbValue.Bytes("hello".toByteArray()))), now)!!, 0.0)
+        assertEquals(0.0, grokCreditsConfigPercent(zeroWith(PbField(9, PbValue.Varint(3))), now)!!, 0.0)
+        assertTrue(grokHasFixed32(listOf(nested(2, five))))
+        assertFalse(grokHasFixed32(listOf(PbField(9, PbValue.Bytes(byteArrayOf(0x0d))))))   // fixed32 tronco = non messaggio
     }
 
     @Test fun creditsConfigPercentEdgeCases() {

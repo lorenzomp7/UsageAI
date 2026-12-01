@@ -46,7 +46,7 @@ def _percent(config: dict) -> float | None:
         # Campi confermati dal codice della CLI di Grok (extensions/billing.rs, BillingConfig).
         for cap_key, used_key in (("monthlyLimit", "used"), ("onDemandCap", "onDemandUsed")):
             cap, used = _amount(config.get(cap_key)), _amount(config.get(used_key))
-            if cap and used is not None:
+            if cap is not None and cap > 0 and used is not None:   # come Parsers.grok: tetto negativo = niente
                 percent = used / cap * 100
                 break
     return percent
@@ -232,7 +232,7 @@ def proxy_extra(data) -> tuple[bool, bool, Window | None, Window | None]:
     cents = None
     if isinstance(wallet, dict):
         if "val" not in wallet:
-            cents = 0 if not wallet else None
+            cents = None   # {} = nessun acquisto mai fatto: niente riga (solo un importo scritto la mostra, anche 0)
         else:
             v = wallet["val"]
             if isinstance(v, str):
@@ -247,11 +247,27 @@ def proxy_extra(data) -> tuple[bool, bool, Window | None, Window | None]:
     return _percent(config) is None, has_period, products, prepaid
 
 
+def _has_fixed32(fields, depth: int = 0) -> bool:
+    """C'è un fixed32 nei campi o in un loro sottomessaggio, fino a 4 livelli sotto la config (come la scansione di
+    CodexBar). Un campo a lunghezza che non si decodifica come messaggio è una stringa o dei byte: si salta."""
+    for f in fields:
+        if f.kind == "fixed32":
+            return True
+        if f.kind == "bytes" and depth < 4 and f.value:
+            try:
+                nested = grpcweb.pb_decode(f.value)
+            except Exception:
+                continue
+            if _has_fixed32(nested, depth + 1):
+                return True
+    return False
+
+
 def credits_config_percent(body: bytes, now: datetime) -> float | None:
     """Percentuale dei crediti da GetGrokCreditsConfig (ripiego, D6), o None. Si adotta solo una percentuale scritta
     nella risposta (campo 1 fixed32 della config, 0-100) o lo «zero implicito» di un periodo corrente attivo (un solo
-    messaggio, nessun fixed32, campo 8.1 = 1 o 2, 8.2.1 ≤ adesso < 8.3.1). Mai eccezioni.
-    Come grokCreditsConfigPercent in GrokWebLogic.kt."""
+    messaggio, nessun fixed32 nella config né nei suoi sottomessaggi, campo 8.1 = 1 o 2, 8.2.1 ≤ adesso < 8.3.1).
+    Mai eccezioni. Come grokCreditsConfigPercent in GrokWebLogic.kt."""
     try:
         messages = grpc_messages(body)
         message = next((m for m in messages if m), None)
@@ -265,11 +281,8 @@ def credits_config_percent(body: bytes, now: datetime) -> float | None:
             v = struct.unpack("<f", struct.pack("<i", field.value))[0]
             return float(v) if math.isfinite(v) and 0 <= v <= 100 else None
         # zero implicito: proto3 non scrive lo zero, ma solo con un periodo corrente attivo
-        if len(messages) != 1 or any(f.kind == "fixed32" for f in config):
+        if len(messages) != 1 or _has_fixed32(config):
             return None
-        for f in config:
-            if f.number == 7 and f.kind == "bytes" and any(g.kind == "fixed32" for g in grpcweb.pb_decode(f.value)):
-                return None
         period_field = next((f for f in config if f.number == 8), None)
         if period_field is None or period_field.kind != "bytes":
             return None

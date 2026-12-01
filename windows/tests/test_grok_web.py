@@ -13,7 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from usageai import saldi
-from usageai.grpcweb import PbField, pb_encode
+from usageai.grpcweb import PbField, pb_decode, pb_encode
 from usageai.providers import BY_ID, ApiError, AuthError, base
 from usageai.providers import grok
 
@@ -185,12 +185,26 @@ def test_prepaid_balance():
         return None if w is None else (w.note, w.amount)
     assert note({"val": 1446}) == ("14,46 $", 14.46)
     assert note({"val": "1446"}) == ("14,46 $", 14.46)
-    assert note({}) == ("0,00 $", 0.0)
-    for bad in ({"val": -5}, {"val": None}, {"val": "x"}, None, 1446, {"val": True}, {"val": 1.5}, {"x": 1}):
+    assert note({"val": 0}) == ("0,00 $", 0.0) and note({"val": "0"}) == ("0,00 $", 0.0)   # importo scritto
+    w0 = extra({"prepaidBalance": {"val": 0}})[3]
+    assert saldi.is_low_balance(w0, 5)   # anche 0,00 $ con la soglia
+    for bad in ({}, {"val": -5}, {"val": None}, {"val": "x"}, None, 1446, {"val": True}, {"val": 1.5}, {"x": 1}):
         assert note(bad) is None, bad
     w = extra({"prepaidBalance": {"val": 1446}})[3]
     assert (w.key, w.label) == ("grok:prepaid", "Saldo acquistato")
     assert saldi.is_low_balance(w, 20) and not saldi.is_low_balance(w, 10)
+
+
+def test_negative_monthly_limit_is_no_cap():
+    # come Parsers.grok: un tetto negativo (o zero) non dà una percentuale, né qui né in proxy_extra
+    for cap in (-2000, 0, "-2000"):
+        cfg = {"monthlyLimit": {"val": cap}, "used": {"val": 500}}
+        assert extra(cfg)[0] is True, cap
+        with pytest.raises(ApiError):
+            grok.parse({"config": cfg})
+        assert grok.parse({"config": cfg}, web_percent=6.0)[0].utilization == 6.0
+        both = {**cfg, "onDemandCap": {"val": 2000}, "onDemandUsed": {"val": 500}}
+        assert grok.parse({"config": both})[0].utilization == 25 and extra(both)[0] is False
 
 
 def test_proxy_extra_never_raises():
@@ -215,6 +229,35 @@ def test_credits_config_percent_fixtures():
     assert grok.credits_config_percent(hex_fixture(CONFIG_ZERO), ts(1_781_000_000)) == 0.0
     assert grok.credits_config_percent(hex_fixture(CONFIG_ZERO), ts(1_790_000_000)) is None   # periodo finito
     assert grok.credits_config_percent(hex_fixture(CONFIG_NO_PERIOD), ts(1_768_000_000)) is None
+
+
+def _zero_with(*extra_fields: PbField) -> bytes:
+    """La fixture dello «zero implicito» con altri campi nella config, rifatta in frame con il trailer."""
+    body = hex_fixture(CONFIG_ZERO)
+    n = int.from_bytes(body[1:5], "big")
+    config = pb_decode(pb_decode(body[5:5 + n])[0].value) + list(extra_fields)
+    msg = pb_encode([PbField(1, "bytes", pb_encode(config))])
+    return b"\x00" + len(msg).to_bytes(4, "big") + msg + body[5 + n:]
+
+
+def _nested(depth: int, inner: PbField) -> PbField:
+    """inner chiuso in depth messaggi: _nested(1, x) = 11 { x }."""
+    for _ in range(depth):
+        inner = PbField(11 if _ == depth - 1 else 1, "bytes", pb_encode([inner]))
+    return inner
+
+
+def test_implicit_zero_refused_with_fixed32_in_any_submessage():
+    now = ts(1_781_000_000)
+    five = PbField(1, "fixed32", struct.unpack("<i", f32(5.0))[0])
+    assert grok.credits_config_percent(_zero_with(), now) == 0.0          # la fixture rifatta è identica
+    assert _zero_with() == hex_fixture(CONFIG_ZERO)
+    assert grok.credits_config_percent(_zero_with(_nested(1, five)), now) is None   # 11 {1: fixed32 5.0}
+    assert grok.credits_config_percent(_zero_with(_nested(4, five)), now) is None   # 4 livelli sotto la config
+    assert grok.credits_config_percent(_zero_with(_nested(5, five)), now) == 0.0    # oltre il limite: non si guarda
+    # byte che non sono un messaggio (una stringa) non bloccano lo zero
+    assert grok.credits_config_percent(_zero_with(PbField(9, "bytes", b"hello")), now) == 0.0
+    assert grok.credits_config_percent(_zero_with(PbField(9, "varint", 3)), now) == 0.0
 
 
 def test_credits_config_percent_edge_cases():

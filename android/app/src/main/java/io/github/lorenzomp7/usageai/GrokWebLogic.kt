@@ -168,20 +168,17 @@ fun grokProxyExtra(json: String): GrokProxyExtra {
             note = shown.joinToString(" · ") { "${grokProductLabel(it.first)} ${grokShareText(it.second)}" })
     }
 
-    // Saldo acquistato (D5): centesimi di USD; {} = 0 confermato; mancante, null, negativo o non valido = niente.
+    // Saldo acquistato (D5): centesimi di USD, riga solo con un importo scritto (anche 0); {} (nessun acquisto mai
+    // fatto), mancante, null, negativo o non valido = niente.
     val prepaid: UsageWindow? = run {
         val o = config["prepaidBalance"] as? JsonObject ?: return@run null
-        val cents: Long = if (!o.containsKey("val")) {
-            if (o.isEmpty()) 0L else return@run null
+        val p = o["val"] as? JsonPrimitive ?: return@run null
+        if (p is JsonNull) return@run null
+        val cents: Long = if (p.isString) {
+            p.content.takeIf { s -> s.isNotEmpty() && s.length <= 15 && s.all { it in '0'..'9' } }?.toLong()
         } else {
-            val p = o["val"] as? JsonPrimitive ?: return@run null
-            if (p is JsonNull) return@run null
-            if (p.isString) {
-                p.content.takeIf { s -> s.isNotEmpty() && s.length <= 15 && s.all { it in '0'..'9' } }?.toLong()
-            } else {
-                p.doubleOrNull?.takeIf { p.booleanOrNull == null && it.isFinite() && it >= 0 && it <= 1e15 && it == kotlin.math.floor(it) }?.toLong()
-            } ?: return@run null
-        }
+            p.doubleOrNull?.takeIf { p.booleanOrNull == null && it.isFinite() && it >= 0 && it <= 1e15 && it == kotlin.math.floor(it) }?.toLong()
+        } ?: return@run null
         val usd: Double = cents / 100.0
         UsageWindow("grok", "grok:prepaid", "Saldo acquistato", 0.0, null, null, note = moneyText(usd, "USD"), amount = usd)
     }
@@ -208,9 +205,23 @@ fun grokShareText(v: Double): String =
     if (kotlin.math.abs(v - roundPct(v)) < 0.05) "${roundPct(v)}%" else "${fmtPct(v)}%"
 
 /**
+ * C'è un fixed32 nei campi o in un loro sottomessaggio, fino a 4 livelli sotto la config (come la scansione di
+ * CodexBar). Un campo a lunghezza che non si decodifica come messaggio è una stringa o dei byte: si salta.
+ */
+internal fun grokHasFixed32(fields: List<PbField>, depth: Int = 0): Boolean = fields.any { f ->
+    when (val v = f.value) {
+        is PbValue.Fixed32 -> true
+        is PbValue.Bytes -> depth < 4 && v.b.isNotEmpty() &&
+            (runCatching { pbDecode(v.b) }.getOrNull()?.let { grokHasFixed32(it, depth + 1) } ?: false)
+        else -> false
+    }
+}
+
+/**
  * Percentuale dei crediti da GetGrokCreditsConfig (ripiego, D6), o null. Si adotta solo una percentuale scritta nella
  * risposta (campo 1 fixed32 della config, 0-100) o lo «zero implicito» di un periodo corrente attivo (un solo
- * messaggio, nessun fixed32, campo 8.1 = 1 o 2, 8.2.1 ≤ adesso < 8.3.1). Mai eccezioni.
+ * messaggio, nessun fixed32 nella config né nei suoi sottomessaggi, campo 8.1 = 1 o 2, 8.2.1 ≤ adesso < 8.3.1).
+ * Mai eccezioni.
  */
 fun grokCreditsConfigPercent(body: ByteArray, now: Instant): Double? = runCatching {
     // Secondi di un Timestamp protobuf (campo 1), solo nel campo valido di CodexBar (fra il 2023 e il 2036).
@@ -230,9 +241,7 @@ fun grokCreditsConfigPercent(body: ByteArray, now: Instant): Double? = runCatchi
     }
     // Zero implicito: proto3 non scrive lo zero, ma solo con un periodo corrente attivo.
     if (messages.size != 1) return@runCatching null
-    if (config.any { it.value is PbValue.Fixed32 }) return@runCatching null
-    val entries = config.filter { it.number == 7 }.mapNotNull { (it.value as? PbValue.Bytes)?.b }
-    if (entries.any { e -> pbDecode(e).any { it.value is PbValue.Fixed32 } }) return@runCatching null
+    if (grokHasFixed32(config)) return@runCatching null
     val period: List<PbField> = (config.firstOrNull { it.number == 8 }?.value as? PbValue.Bytes)?.b?.let { pbDecode(it) }
         ?: return@runCatching null
     val kind: Long? = (period.firstOrNull { it.number == 1 }?.value as? PbValue.Varint)?.v

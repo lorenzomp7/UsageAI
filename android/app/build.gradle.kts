@@ -50,5 +50,6 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.9.1")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
+    implementation("com.google.android.gms:play-services-wearable:19.0.0")   // mod. 30: dati all'orologio
     testImplementation("junit:junit:4.13.2")
 }

@@ -21,13 +21,14 @@ import java.time.Instant
 
 /**
  * «Barra di stato e automazioni»: notifica fissa con barra (mod. 25), percentuali accanto all'orologio (mod. 39)
- * e Tasker e Automate (mod. 28). Tutto spento di default.
+ * e Tasker e Automate (mod. 28), orologio Wear OS (mod. 30). Tutto spento di default.
  */
 class BarraStatoActivity : Activity() {
     private lateinit var store: Store
     private lateinit var liveBox: CheckBox
     private lateinit var liveField: EditText
     private var promoteButton: Button? = null
+    private lateinit var wearBox: CheckBox
     private lateinit var pinsBox: CheckBox
     private val pinBoxes = linkedMapOf<String, CheckBox>()
     private lateinit var taskerBox: CheckBox
@@ -126,6 +127,14 @@ class BarraStatoActivity : Activity() {
             "resets_at e resets_in_min (nessuna credenziale). In Tasker trovi anche la condizione " +
             "«${getString(R.string.tasker_condition_name)}» fra i plugin di stato."))
 
+        // Mod. 30: orologio Wear OS
+        col.addView(section("Orologio Wear OS"))
+        wearBox = check("Invia i 3 servizi più critici all'orologio a ogni controllo", OrologioPrefs.on(this))
+        col.addView(wearBox)
+        col.addView(note("Serve l'app UsageAI anche sull'orologio (file UsageAI-Wear.apk di «Ultima build»), poi aggiungi " +
+            "il riquadro «UsageAI» fra i riquadri dell'orologio. Si mandano solo nome del servizio, percentuale e ora " +
+            "del reset; nessuna credenziale."))
+
         col.addView(button("Salva") { save() })
         return ScrollView(this).apply { addView(col) }
     }
@@ -170,5 +179,7 @@ class BarraStatoActivity : Activity() {
         Toast.makeText(this, "Impostazioni salvate", Toast.LENGTH_SHORT).show()
         if (!liveOn && !pinsOn && !taskerOn) LiveSurfaces.clearAll(this)
         else LiveSurfaces.afterCheck(this, store.lastWindows, Instant.now())
+        OrologioPrefs.setOn(this, wearBox.isChecked)   // mod. 30: acceso → invia subito; spento → cancella all'orologio
+        Orologio.afterSave(this, store.lastWindows, Instant.now())
     }
 }

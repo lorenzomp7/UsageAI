@@ -1,4 +1,4 @@
-"""Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43).
+"""Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58).
 
 È la stessa logica di AvvisiPiuLogic.kt dell'app Android (stessi nomi in snake_case). Gli insiemi delle chiavi già
 avvisate stanno in caches["piu"] (state.json), che l'app salva subito dopo il controllo.
@@ -8,7 +8,9 @@ from __future__ import annotations
 import logging
 from datetime import datetime
 
-from .core import Alert, Window, format_reset, pct_al, round_pct
+from .core import Alert, Window, format_reset, pct_al, pct_articolo, round_pct
+from .quiet import is_quiet
+from .saldi import in_text
 
 log = logging.getLogger("usageai")
 
@@ -80,6 +82,42 @@ def reserve_alerts(windows: list[Window], reserve_pct: int, notified: set[str], 
     return alerts, kept
 
 
+# ---------- mod. 58: molto spazio nella sessione ----------
+
+ROOMY_MAX_PCT = 15.0   # sotto questa % a metà sessione c'è «molto spazio» (come SessionSense)
+
+
+def roomy_alerts(windows: list[Window], notified: set[str], now: datetime, settings,
+                 tz=None) -> tuple[list[Alert], set[str]]:
+    """Avvisi «molto spazio» e nuovo insieme delle chiavi già avvisate (come roomyAlerts in AvvisiPiuLogic.kt).
+
+    Solo sessioni brevi con durata e reset: passata metà della durata e uso sotto ROOMY_MAX_PCT, una volta per
+    sessione (chiave «<finestra>:<reset>:spazio»). Mai nelle ore di silenzio, e senza coda. Le chiavi con il reset
+    passato escono dall'insieme."""
+    def still_valid(k: str) -> bool:
+        if not k.endswith(":spazio"):
+            return False
+        tail = k[:-len(":spazio")].rsplit(":", 1)[-1]
+        return tail.isdigit() and int(tail) > now.timestamp()
+    kept = {k for k in notified if isinstance(k, str) and still_valid(k)}
+    if settings.quiet_enabled and is_quiet(now, settings.quiet_start, settings.quiet_end, tz):
+        return [], kept
+    alerts: list[Alert] = []
+    for w in windows:
+        if w.is_info or w.is_long or w.resets_at is None or not w.length or w.length.total_seconds() <= 0:
+            continue
+        if w.resets_at <= now or now < w.resets_at - w.length / 2 or w.utilization >= ROOMY_MAX_PCT:
+            continue
+        key = f"{w.key}:{int(w.resets_at.timestamp())}:spazio"
+        if key in kept:
+            continue
+        left = in_text(w.resets_at, now).removeprefix("tra ")
+        alerts.append(Alert(key, f"{w.full_label}: molto spazio",
+                            f"Solo {pct_articolo(round_pct(w.utilization))} usato e mancano {left} al reset."))
+        kept.add(key)
+    return alerts, kept
+
+
 # ---------- tutto insieme, per l'app ----------
 
 # Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio).
@@ -103,4 +141,12 @@ def avvisi(app, now: datetime) -> list[Alert]:
         out += alerts
     except Exception:
         log.exception("avvisi della riserva")
+    try:   # mod. 58: molto spazio nella sessione (spento: solo pulizia delle chiavi)
+        on = app.settings.roomy_alerts_enabled
+        alerts, new = roomy_alerts(windows if on else [], _saved_set(cache, "roomy_notified"), now, app.settings)
+        if new or "roomy_notified" in cache:
+            cache["roomy_notified"] = sorted(new)
+        out += alerts
+    except Exception:
+        log.exception("avviso «molto spazio»")
     return out

@@ -371,3 +371,45 @@ def _save_settings_window(monkeypatch, settings):
 def test_settings_window_keeps_reserve(monkeypatch):
     saved, errors = _save_settings_window(monkeypatch, Settings(reserve_pct=20))
     assert errors == [] and [s.reserve_pct for s in saved] == [20]
+
+
+# ---------- mod. 58: molto spazio nella sessione ----------
+
+def _roomy(util, elapsed_h=3.0, notified=frozenset(), settings=None, now=NOW):
+    w = session(util, now + H5 - timedelta(hours=elapsed_h))
+    return piu.roomy_alerts([w], set(notified), now, settings or Settings(), UTC)
+
+
+def test_roomy_alert_once_after_half_session():
+    alerts, keys = _roomy(10.0)
+    assert [a.title for a in alerts] == ["Claude · Sessione 5 ore: molto spazio"]
+    assert alerts[0].text == "Solo il 10% usato e mancano 2 h al reset."
+    assert alerts[0].key.endswith(":spazio") and keys == {alerts[0].key}
+    assert _roomy(10.0, notified=keys)[0] == []                       # seconda volta nella stessa sessione
+    assert _roomy(8.0, elapsed_h=2.83)[0][0].text == "Solo l'8% usato e mancano 2 h 10 min al reset."
+
+
+def test_roomy_no_alert_cases():
+    assert _roomy(30.0)[0] == []                                        # troppo uso
+    assert _roomy(10.0, elapsed_h=2.0)[0] == []                         # prima di metà
+    quiet = Settings(quiet_enabled=True, quiet_start=11, quiet_end=13)  # NOW = 12:00 UTC
+    assert _roomy(10.0, settings=quiet)[0] == []                        # ore di silenzio: niente, nemmeno in coda
+    alerts, _ = piu.roomy_alerts([week(1.0, NOW + timedelta(days=1))], set(), NOW, Settings(), UTC)
+    assert alerts == []                                                 # periodi lunghi esclusi
+    _, keys = _roomy(10.0)
+    assert piu.roomy_alerts([], keys, NOW + timedelta(hours=3), Settings(), UTC)[1] == set()   # reset passato
+
+
+def test_roomy_in_app_only_when_enabled(tmp_path, monkeypatch):
+    now = datetime.now(UTC)
+    p = _Flaky([session(5.0, now + timedelta(hours=1))])
+    a = _app(tmp_path, monkeypatch, [p])
+    assert not [x for x in a.check_once() if "molto spazio" in x.title]   # spento di default
+    a.settings = replace(a.settings, roomy_alerts_enabled=True)
+    assert [x.title for x in a.check_once() if "molto spazio" in x.title] == ["Claude · Sessione 5 ore: molto spazio"]
+    assert not [x for x in a.check_once() if "molto spazio" in x.title]
+
+
+def test_settings_window_keeps_roomy(monkeypatch):
+    saved, errors = _save_settings_window(monkeypatch, Settings(roomy_alerts_enabled=True))
+    assert errors == [] and [s.roomy_alerts_enabled for s in saved] == [True]

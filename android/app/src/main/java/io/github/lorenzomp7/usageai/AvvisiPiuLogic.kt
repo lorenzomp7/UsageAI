@@ -1,10 +1,12 @@
 package io.github.lorenzomp7.usageai
 
+import java.time.Duration
 import java.time.Instant
 import java.time.ZoneId
 
 /*
- * Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43). Logica pura, senza Android;
+ * Avvisi in più della quarta tornata (B2): riserva settimanale (mod. 43), molto spazio nella sessione (mod. 58).
+ * Logica pura, senza Android;
  * AvvisiPiu.kt legge le impostazioni e la chiama dal controllo. È la stessa di windows/usageai/piu.py.
  */
 
@@ -72,6 +74,46 @@ fun reserveAlerts(
             }
             kept += near
         }
+    }
+    return alerts to kept
+}
+
+// ---------- mod. 58: molto spazio nella sessione ----------
+
+/** Sotto questa % a metà sessione c'è «molto spazio» (come SessionSense). */
+const val ROOMY_MAX_PCT = 15.0
+
+/**
+ * Avvisi «molto spazio» e nuovo insieme delle chiavi già avvisate. Solo sessioni brevi con durata e reset: passata
+ * metà della durata e uso sotto [ROOMY_MAX_PCT], una volta per sessione (chiave «<finestra>:<reset>:spazio», che va
+ * sul canale senza suono «info»). Mai nelle ore di silenzio, e senza coda: semplicemente non parte. Le chiavi con il
+ * reset passato escono dall'insieme.
+ */
+fun roomyAlerts(
+    windows: List<UsageWindow>,
+    notified: Set<String>,
+    now: Instant,
+    quiet: QuietHours,
+    zone: ZoneId = ZoneId.systemDefault(),
+): Pair<List<Alert>, Set<String>> {
+    val kept: MutableSet<String> = notified.filter { k ->
+        val reset: Long = k.removeSuffix(":spazio").substringAfterLast(':').toLongOrNull() ?: return@filter false
+        k.endsWith(":spazio") && reset > now.epochSecond
+    }.toMutableSet()
+    if (isQuiet(now, quiet, zone)) return emptyList<Alert>() to kept
+    val alerts = mutableListOf<Alert>()
+    for (w in windows) {
+        if (w.isInfo || w.isLong) continue
+        val reset: Instant = w.resetsAt ?: continue
+        val len: Duration = w.length ?: continue
+        if (len.isZero || len.isNegative || !reset.isAfter(now)) continue
+        val half: Instant = reset.minus(len).plus(len.dividedBy(2))
+        if (now.isBefore(half) || w.utilization >= ROOMY_MAX_PCT) continue
+        val key = "${w.key}:${reset.epochSecond}:spazio"
+        if (key in kept) continue
+        alerts += Alert(key, "${w.fullLabel}: molto spazio",
+            "Solo ${pctArticolo(roundPct(w.utilization))} usato e mancano ${inText(reset, now).removePrefix("tra ")} al reset.")
+        kept += key
     }
     return alerts to kept
 }

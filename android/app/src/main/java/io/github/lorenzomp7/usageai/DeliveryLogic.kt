@@ -144,12 +144,25 @@ fun providerOf(alertKey: String): String = alertKey.substringBefore(':')
 /** Un gruppo di notifiche per servizio. */
 fun groupKeyOf(alertKey: String): String = "usageai." + providerOf(alertKey)
 
-/** Canale di un avviso: «unused» (senza suono) per la quota non usata, «alerts» per gli altri. */
-fun alertChannelOf(alertKey: String): String = if (alertKey.endsWith(":unused")) "unused" else "alerts"
+/**
+ * Canale di un avviso: «unused» (senza suono) per la quota non usata, «info» (senza suono, D10) per «molto spazio»
+ * (mod. 58) e il riepilogo del lunedì (mod. 44), «alerts» per gli altri.
+ */
+fun alertChannelOf(alertKey: String): String = when {
+    alertKey.endsWith(":unused") -> "unused"
+    alertKey.endsWith(":spazio") || alertKey.endsWith(":riepilogo") -> "info"
+    else -> "alerts"
+}
 
-/** Canale della notifica riassuntiva del gruppo: «unused» (senza suono) se lo sono tutti i figli, se no «alerts». */
-fun groupChannelOf(childChannels: Collection<String>): String =
-    if (childChannels.isNotEmpty() && childChannels.all { it == "unused" }) "unused" else "alerts"
+/**
+ * Canale della notifica riassuntiva del gruppo: senza suono solo se lo sono tutti i figli («info» se ce n'è almeno
+ * uno, se no «unused»), altrimenti «alerts».
+ */
+fun groupChannelOf(childChannels: Collection<String>): String = when {
+    childChannels.isEmpty() || childChannels.any { it != "unused" && it != "info" } -> "alerts"
+    childChannels.any { it == "info" } -> "info"
+    else -> "unused"
+}
 
 /** La finestra a cui appartiene l'avviso: la chiave più lunga uguale alla chiave dell'avviso o suo prefisso. */
 fun windowKeyOf(alertKey: String, windowKeys: Collection<String>): String? =

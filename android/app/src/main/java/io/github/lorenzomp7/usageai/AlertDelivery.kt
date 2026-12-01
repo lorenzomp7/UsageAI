@@ -27,6 +27,7 @@ object AlertDelivery {
     /** Stesso id del canale di Notifier: lo crea Notifier.createChannels. */
     private const val CH_ALERTS = "alerts"
     private const val CH_UNUSED = "unused"
+    private const val CH_INFO = "info"   // mod. 58 e 44 (D10)
     const val QUIET_SUMMARY_ID = 3838
 
     /** Lettura e scrittura dei silenzi per finestra, fra il controllo e il pulsante «Silenzia». */
@@ -37,6 +38,10 @@ object AlertDelivery {
         context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
             NotificationChannel(CH_UNUSED, "Quota non usata", NotificationManager.IMPORTANCE_LOW)
                 .apply { description = "Avvisi di quota non usata prima del reset, senza suono" }
+        )
+        context.getSystemService(NotificationManager::class.java)?.createNotificationChannel(
+            NotificationChannel(CH_INFO, "Riepiloghi e suggerimenti", NotificationManager.IMPORTANCE_LOW)
+                .apply { description = "Riepilogo del lunedì e «molto spazio nella sessione», senza suono" }
         )
     }
 

@@ -180,4 +180,40 @@ class AvvisiPiuTest {
         assertNull(reserveLine(session(63.0, now.plus(h(5))), 20))
         assertEquals(listOf(0, 10, 20, 30), RESERVE_OPTIONS)
     }
+
+    // ---------- mod. 58: molto spazio nella sessione ----------
+
+    private fun roomy(util: Double, elapsedMin: Long = 180, notified: Set<String> = emptySet(), quiet: QuietHours = QuietHours()) =
+        roomyAlerts(listOf(session(util, now.plus(h(5)).minus(min(elapsedMin)))), notified, now, quiet, utc)
+
+    @Test fun roomyAlertOnceAfterHalfSession() {
+        val (alerts, keys) = roomy(10.0)
+        assertEquals(listOf("Claude · Sessione 5 ore: molto spazio"), alerts.map { it.title })
+        assertEquals("Solo il 10% usato e mancano 2 h al reset.", alerts[0].text)
+        assertTrue(alerts[0].key.endsWith(":spazio"))
+        assertEquals(setOf(alerts[0].key), keys)
+        assertTrue(roomy(10.0, notified = keys).first.isEmpty())
+        assertEquals("Solo l'8% usato e mancano 2 h 10 min al reset.", roomy(8.0, elapsedMin = 170).first.single().text)
+    }
+
+    @Test fun roomyNoAlertCases() {
+        assertTrue(roomy(30.0).first.isEmpty())
+        assertTrue(roomy(10.0, elapsedMin = 120).first.isEmpty())
+        assertTrue(roomy(10.0, quiet = QuietHours(true, 11, 13)).first.isEmpty())   // now = 12:00 UTC
+        assertTrue(roomyAlerts(listOf(week(1.0, now.plus(h(24)))), emptySet(), now, QuietHours(), utc).first.isEmpty())
+        val keys = roomy(10.0).second
+        assertTrue(roomyAlerts(emptyList(), keys, now.plus(h(3)), QuietHours(), utc).second.isEmpty())
+        assertEquals(15.0, ROOMY_MAX_PCT, 0.0)
+    }
+
+    @Test fun infoChannel() {
+        assertEquals("info", alertChannelOf("riepilogo:2026-W49:riepilogo"))
+        assertEquals("info", alertChannelOf("claude:five_hour:1764583200:spazio"))
+        assertEquals("unused", alertChannelOf("claude:five_hour:unused"))
+        assertEquals("alerts", alertChannelOf("claude:five_hour:pace"))
+        assertEquals("info", groupChannelOf(listOf("info", "unused")))
+        assertEquals("unused", groupChannelOf(listOf("unused")))
+        assertEquals("alerts", groupChannelOf(listOf("info", "alerts")))
+        assertEquals("alerts", groupChannelOf(emptyList()))
+    }
 }

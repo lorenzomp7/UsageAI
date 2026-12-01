@@ -15,6 +15,8 @@ import java.time.Instant
 object AvvisiPiuPrefs {
     private const val RESERVE = "reserve_pct"
     private const val RESERVE_NOTIFIED = "reserve_notified"
+    private const val ROOMY_ON = "roomy_on"
+    private const val ROOMY_NOTIFIED = "roomy_notified"
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("usageai", Context.MODE_PRIVATE)
 
@@ -38,6 +40,17 @@ object AvvisiPiuPrefs {
     fun reserveNotified(context: Context): Set<String> = readSet(context, RESERVE_NOTIFIED)
 
     fun setReserveNotified(context: Context, keys: Set<String>) = writeSet(context, RESERVE_NOTIFIED, keys)
+
+    /** Mod. 58: avviso «molto spazio nella sessione» (spento di default, D10). */
+    fun roomyOn(context: Context): Boolean = prefs(context).getBoolean(ROOMY_ON, false)
+
+    fun setRoomyOn(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(ROOMY_ON, on).apply()
+    }
+
+    fun roomyNotified(context: Context): Set<String> = readSet(context, ROOMY_NOTIFIED)
+
+    fun setRoomyNotified(context: Context, keys: Set<String>) = writeSet(context, ROOMY_NOTIFIED, keys)
 }
 
 /** Avvisi in più, aggiunti a quelli del controllo in UsageWorker. Un errore qui non ferma mai il controllo. */
@@ -51,6 +64,13 @@ object AvvisiPiu {
             if (next != notified) AvvisiPiuPrefs.setReserveNotified(context, next)
             out += alerts
         }.onFailure { DiagLog.internal(context, "Avvisi della riserva: ${it.javaClass.simpleName}") }
+        runCatching {   // mod. 58: molto spazio nella sessione (spento: solo pulizia delle chiavi)
+            val notified: Set<String> = AvvisiPiuPrefs.roomyNotified(context)
+            val on: Boolean = AvvisiPiuPrefs.roomyOn(context)
+            val (alerts, next) = roomyAlerts(if (on) windows else emptyList(), notified, now, Store(context).quietHours)
+            if (next != notified) AvvisiPiuPrefs.setRoomyNotified(context, next)
+            out += alerts
+        }.onFailure { DiagLog.internal(context, "Avviso «molto spazio»: ${it.javaClass.simpleName}") }
         return out
     }
 }

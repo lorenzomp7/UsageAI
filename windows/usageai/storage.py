@@ -78,6 +78,8 @@ def load_settings() -> Settings:
         s.expiry_alerts_enabled = raw["expiry_alerts_enabled"]
     if raw.get("reserve_pct") in (0, 10, 20, 30) and not isinstance(raw.get("reserve_pct"), bool):   # mod. 43
         s.reserve_pct = int(raw["reserve_pct"])
+    if isinstance(raw.get("roomy_alerts_enabled"), bool):   # mod. 58
+        s.roomy_alerts_enabled = raw["roomy_alerts_enabled"]
     for name, lo, hi in (("pace_margin", 1, 50), ("interval_min", 1, 60)):
         v = raw.get(name)
         if isinstance(v, int) and not isinstance(v, bool) and lo <= v <= hi:

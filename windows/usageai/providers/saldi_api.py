@@ -122,6 +122,8 @@ def xai_balance(data) -> Window:
     if not isinstance(val, str) or not _CENTESIMI.match(val.strip()):
         raise _cambiata("xai")
     saldo = -float(val.strip()) / 100.0
+    if not math.isfinite(saldo):   # centinaia di cifre: float diventa infinito
+        raise _cambiata("xai")
     saldo = 0.0 if saldo == 0 else saldo   # niente «-0,00 $»
     return _riga("xai", _ricarica(money_text(saldo, "USD"), saldo), saldo)
 
@@ -162,7 +164,7 @@ def fal_balance(data) -> Window:
         saldo = float(raw)
     elif not isinstance(raw, str):
         saldo = _finito(raw)
-    if saldo is None:
+    if saldo is None or not math.isfinite(saldo):   # una stringa di centinaia di cifre diventa infinito
         raise _cambiata("fal")
     cur = credits.get("currency")
     valuta = cur if isinstance(cur, str) and _VALUTA.match(cur) else "USD"

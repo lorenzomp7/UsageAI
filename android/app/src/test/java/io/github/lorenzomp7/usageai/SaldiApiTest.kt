@@ -86,7 +86,9 @@ class SaldiApiTest {
         val debt = xaiBalance("""{"total":{"val":"2500"}}""")
         assertEquals(-25.0, debt.amount!!, 1e-9)
         assertEquals("-25,00 $: ricarica il credito", debt.note)
-        for (bad in listOf("""{"total":{"val":"n/a"}}""", """{"total":{"val":-1000}}""", """{"total":{}}""", "{}", "[]")) {
+        val huge = "9".repeat(400)   // centinaia di cifre: toDouble dà infinito, rifiutato
+        for (bad in listOf("""{"total":{"val":"n/a"}}""", """{"total":{"val":-1000}}""", """{"total":{}}""", "{}", "[]",
+                           """{"total":{"val":"-$huge"}}""")) {
             val e = assertThrows<ApiException> { xaiBalance(bad) }
             assertEquals("Risposta di xAI (API) cambiata.", e.message)
         }
@@ -121,7 +123,8 @@ class SaldiApiTest {
         assertEquals(12.75, falBalance("""{"credits":{"current_balance":" 12.75 "}}""").amount!!, 1e-9)
         val missing = assertThrows<ApiException> { falBalance(fixture("fal/billing-senza-credits.costruita.json")) }
         assertEquals("fal non ha dato il saldo questa volta.", missing.message)
-        for (raw in listOf("null", "\"abc\"", "[1]", "true", "\"1e3\"")) {
+        val huge = "9".repeat(400)   // centinaia di cifre: toDouble dà infinito, rifiutato
+        for (raw in listOf("null", "\"abc\"", "[1]", "true", "\"1e3\"", "\"$huge\"", "\"-$huge\"")) {
             val e = assertThrows<ApiException> { falBalance("""{"credits":{"current_balance":$raw}}""") }
             assertEquals("Risposta di fal cambiata.", e.message)
         }

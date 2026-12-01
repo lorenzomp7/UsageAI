@@ -75,6 +75,7 @@ fun xaiBalance(json: String): UsageWindow {
         ?: throw changed()
     if (!Regex("^-?\\d+(\\.\\d+)?$").matches(v)) throw changed()
     val raw = -v.toDouble() / 100.0
+    if (!raw.isFinite()) throw changed()   // centinaia di cifre: toDouble dà infinito
     val balance = if (raw == 0.0) 0.0 else raw   // niente «-0,00 $»
     var note = moneyText(balance, "USD")
     if (balance <= 0.0) note += ": ricarica il credito"
@@ -120,6 +121,7 @@ fun falBalance(json: String): UsageWindow {
     val balance: Double = when {
         p == null || p is JsonNull -> null
         p.isString -> p.content.takeIf { Regex("^\\s*-?\\d+(?:\\.\\d+)?\\s*$").matches(it) }?.trim()?.toDouble()
+            ?.takeIf { it.isFinite() }   // centinaia di cifre: toDouble dà infinito
         p.booleanOrNull != null -> null
         else -> p.doubleOrNull?.takeIf { it.isFinite() }
     } ?: throw changed()

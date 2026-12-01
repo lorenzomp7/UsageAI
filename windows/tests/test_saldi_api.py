@@ -78,7 +78,8 @@ def test_xai_balance():
     assert sa.xai_balance({"total": {"val": "0"}}).note == "0,00 $: ricarica il credito"
     debito = sa.xai_balance({"total": {"val": "2500"}})
     assert debito.amount == -25.0 and debito.note == "-25,00 $: ricarica il credito"
-    for male in ({"total": {"val": "n/a"}}, {"total": {"val": -1000}}, {"total": {}}, {}, []):
+    for male in ({"total": {"val": "n/a"}}, {"total": {"val": -1000}}, {"total": {}}, {}, [],
+                 {"total": {"val": "-" + "9" * 400}}):   # centinaia di cifre: infinito, rifiutato
         with pytest.raises(ApiError, match="Risposta di xAI \\(API\\) cambiata"):
             sa.xai_balance(male)
 
@@ -107,7 +108,7 @@ def test_fal_balance():
     assert sa.fal_balance({"credits": {"current_balance": " 12.75 "}}).amount == 12.75
     with pytest.raises(ApiError, match="fal non ha dato il saldo questa volta"):
         sa.fal_balance(fixture("fal/billing-senza-credits.costruita.json"))
-    for raw in (None, "abc", [1], True, "1e3"):
+    for raw in (None, "abc", [1], True, "1e3", "9" * 400, "-" + "9" * 400):   # infinito: rifiutato
         with pytest.raises(ApiError, match="Risposta di fal cambiata"):
             sa.fal_balance({"credits": {"current_balance": raw}})
 

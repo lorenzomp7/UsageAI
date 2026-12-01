@@ -520,11 +520,9 @@ def test_amp_executable_ignores_the_current_folder(monkeypatch, tmp_path):
     assert amp.amp_executable() is None   # solo nella cartella corrente (anche se è in PATH): mai
     monkeypatch.setenv("PATH", os.pathsep.join([".", "relativa", str(bin_dir)]))
     assert os.path.normcase(amp.amp_executable()) == os.path.normcase(str(bin_dir / exe_name))
-    real_which = shutil.which
-    # come shutil.which su Windows, che guarda prima la cartella corrente
-    monkeypatch.setattr(amp.shutil, "which", lambda name, path=None: str(here / exe_name) if name.startswith("amp")
-                        else real_which(name, path=path))
-    assert amp.amp_executable() is None
+    # la stessa CLI anche nella cartella corrente non nasconde quella in PATH (su Windows which() la vedrebbe prima)
+    monkeypatch.setenv("PATH", os.pathsep.join([str(bin_dir)]))
+    assert os.path.normcase(amp.amp_executable()) == os.path.normcase(str(bin_dir / exe_name))
 
 
 def test_amp_token_with_control_characters_is_refused_without_echo(monkeypatch):

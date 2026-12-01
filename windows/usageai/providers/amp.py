@@ -21,7 +21,6 @@ import calendar
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import threading
@@ -223,17 +222,26 @@ def _same_dir(a: str, b: str) -> bool:
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+def _amp_names() -> list[str]:
+    """Nomi da cercare: su Windows solo con le estensioni eseguibili (come PATHEXT), altrove «amp»."""
+    if sys.platform == "win32":
+        exts = [e.strip().lower() for e in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(";")]
+        return ["amp" + e for e in (".exe", ".cmd", ".bat", ".com") if e in exts or not any(exts)]
+    return ["amp"]
+
+
 def amp_executable() -> str | None:
-    """La CLI di Amp nelle sole cartelle (assolute) di PATH. Su Windows shutil.which guarda prima la cartella
-    corrente: un «amp.cmd» lasciato lì (per esempio in Download) non va mai eseguito."""
+    """La CLI di Amp nelle sole cartelle (assolute) di PATH, mai nella cartella corrente. Non usa shutil.which:
+    su Windows which() guarda sempre prima la cartella corrente, anche con path=, quindi un «amp.cmd» lasciato
+    lì (per esempio in Download) nasconderebbe quello vero o verrebbe eseguito."""
     cwd = os.getcwd()
     for folder in os.environ.get("PATH", "").split(os.pathsep):
         folder = folder.strip().strip('"')
         if not folder or not os.path.isabs(folder) or _same_dir(folder, cwd):
             continue
-        for name in ("amp", "amp.cmd", "amp.exe"):
-            found = shutil.which(name, path=folder)
-            if found and not _same_dir(os.path.dirname(os.path.abspath(found)), cwd):
+        for name in _amp_names():
+            found = os.path.join(folder, name)
+            if os.path.isfile(found) and (sys.platform == "win32" or os.access(found, os.X_OK)):
                 return found
     return None
 

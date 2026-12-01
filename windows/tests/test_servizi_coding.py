@@ -510,18 +510,19 @@ def test_amp_executable_ignores_the_current_folder(monkeypatch, tmp_path):
     here, bin_dir = tmp_path / "download", tmp_path / "bin"
     here.mkdir()
     bin_dir.mkdir()
+    exe_name = "amp.cmd" if os.name == "nt" else "amp"   # su Windows which() vuole un'estensione di PATHEXT
     for d in (here, bin_dir):
-        exe = d / "amp"
+        exe = d / exe_name
         exe.write_text("#!/bin/sh\n", encoding="utf-8")
         exe.chmod(0o755)
     monkeypatch.chdir(here)
     monkeypatch.setenv("PATH", os.pathsep.join([".", "", str(here)]))
     assert amp.amp_executable() is None   # solo nella cartella corrente (anche se è in PATH): mai
     monkeypatch.setenv("PATH", os.pathsep.join([".", "relativa", str(bin_dir)]))
-    assert amp.amp_executable() == str(bin_dir / "amp")
+    assert os.path.normcase(amp.amp_executable()) == os.path.normcase(str(bin_dir / exe_name))
     real_which = shutil.which
     # come shutil.which su Windows, che guarda prima la cartella corrente
-    monkeypatch.setattr(amp.shutil, "which", lambda name, path=None: str(here / "amp") if name == "amp"
+    monkeypatch.setattr(amp.shutil, "which", lambda name, path=None: str(here / exe_name) if name.startswith("amp")
                         else real_which(name, path=path))
     assert amp.amp_executable() is None
 

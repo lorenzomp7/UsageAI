@@ -52,7 +52,9 @@ class RevisioneSestaAndroidTest {
         for (sezione in listOf("cloud-backup", "device-transfer")) {
             val corpo = Regex("<$sezione>(.*?)</$sezione>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)
                 ?: throw AssertionError("sezione <$sezione> mancante")
-            for ((dominio, percorso) in listOf("sharedpref" to ".", "sharedpref" to "usageai.xml", "file" to ".",
+            // «root» contiene app_webview/ (cookie e localStorage dei login nella WebView). L'app non usa lo storage
+            // protetto del dispositivo (createDeviceProtectedStorageContext, directBootAware): niente domini device_*.
+            for ((dominio, percorso) in listOf("root" to ".", "sharedpref" to ".", "sharedpref" to "usageai.xml", "file" to ".",
                     "database" to ".", "file" to "storico.txt", "file" to "storico.txt.tmp", "file" to "diag.log",
                     "file" to "diag.log.tmp")) {
                 assertTrue("<$sezione> non esclude $dominio $percorso",
@@ -60,6 +62,16 @@ class RevisioneSestaAndroidTest {
             }
             assertFalse("<$sezione> non deve includere niente", corpo.contains("<include"))
         }
+    }
+
+    @Test fun lAppNonUsaLoStorageProtettoDelDispositivo() {
+        // Se un giorno lo usasse, servirebbero anche device_root, device_file, device_database e device_sharedpref.
+        val manifest = sorgente("AndroidManifest.xml")
+        assertFalse(manifest.contains("directBootAware"))
+        val dir = listOf("src/main/java", "app/src/main/java", "android/app/src/main/java").map { File(it) }.first { it.isDirectory }
+        val usi = dir.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { it.readText(Charsets.UTF_8).contains("createDeviceProtectedStorageContext") }.toList()
+        assertEquals(emptyList<File>(), usi)
     }
 
     @Test fun controlloSegnalaLeCredenzialiNonLeggibili() {

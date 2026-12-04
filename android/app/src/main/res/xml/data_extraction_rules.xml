@@ -1,11 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!-- Rev. 6: nessun dato dell'app lascia il telefono, né con il backup né con il passaggio a un telefono nuovo
-     (Android 12+; allowBackup="false" vale per le versioni precedenti). Le credenziali sono cifrate con una chiave
-     del Keystore che non passa al telefono nuovo: lì vanno reinserite. Si esclude ogni dominio intero (path=".")
-     e, in più, i file per nome, nel caso una versione di Android non capisse il punto. Mod. 41: anche il registro
+     (Android 12+; allowBackup="false" vale per le versioni precedenti). Si esclude ogni dominio dell'app per
+     intero (path="."): root (con app_webview/, cioè cookie e localStorage dei login nella WebView), file,
+     database e sharedpref; in più i file per nome, nel caso una versione di Android non capisse il punto. Le
+     credenziali sono cifrate con una chiave del Keystore che non passa al telefono nuovo: lì vanno reinserite.
+     L'app non usa lo storage protetto del dispositivo (niente directBootAware né
+     createDeviceProtectedStorageContext), quindi non servono i domini device_*. Mod. 41: anche il registro
      diagnostico. -->
 <data-extraction-rules>
     <cloud-backup>
+        <exclude domain="root" path="." />
         <exclude domain="sharedpref" path="." />
         <exclude domain="file" path="." />
         <exclude domain="database" path="." />
@@ -16,6 +20,7 @@
         <exclude domain="file" path="diag.log.tmp" />
     </cloud-backup>
     <device-transfer>
+        <exclude domain="root" path="." />
         <exclude domain="sharedpref" path="." />
         <exclude domain="file" path="." />
         <exclude domain="database" path="." />

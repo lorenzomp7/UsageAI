@@ -248,14 +248,15 @@ def _fuso_di_roma(monkeypatch):
     import time
     if not hasattr(time, "tzset"):
         pytest.skip("time.tzset non c'è (Windows)")
+    prima = os.environ.get("TZ")
     monkeypatch.setenv("TZ", "Europe/Rome")
     time.tzset()
     try:
         yield
     finally:
-        monkeypatch.undo()   # TZ com'era prima (o assente)
+        monkeypatch.undo()   # TZ com'era prima (o assente), anche se era già Europe/Rome
         time.tzset()
-        assert os.environ.get("TZ") != "Europe/Rome"
+        assert os.environ.get("TZ") == prima
 
 
 @pytest.mark.parametrize("adesso, atteso", [

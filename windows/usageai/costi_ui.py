@@ -4,7 +4,7 @@ from __future__ import annotations
 import tkinter as tk
 from tkinter import ttk
 
-from . import costi, prezzi
+from . import costi, prezzi, tkicona
 
 NOTA = ("Solo stima ai prezzi delle API: il costo reale è l'abbonamento. UsageAI legge solo i contatori dei "
         "token nei log, mai il testo, e non manda niente a nessuno.")
@@ -17,6 +17,7 @@ def _cambio(v: float) -> str:
 def open_costi(r: dict, eur_per_usd: float, attivo: bool = True, _autoclose_ms: int | None = None) -> None:
     """Blocca finché la finestra è aperta. r: costi.rapporto(...)."""
     root = tk.Tk()
+    tkicona.imposta_icona(root)   # rev. 6: icona di UsageAI, non la piuma di Tk
     if _autoclose_ms:          # solo per il test automatico su GitHub Actions
         root.after(_autoclose_ms, root.destroy)
     root.title("UsageAI · Costo stimato")

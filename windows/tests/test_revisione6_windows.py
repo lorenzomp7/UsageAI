@@ -595,3 +595,53 @@ def test_credenziale_con_una_parte_mancante_non_si_legge(keyring_finto):
 def test_dividi_credenziale():
     assert storage.dividi_credenziale("a" * 2001) == ["a" * 1000, "a" * 1000, "a"]
     assert storage._utente("codex") == "cred:codex" and storage._utente("codex", 3) == "cred:codex#3"
+
+
+# ---------- 10. Icona nelle finestre Tk e testo dell'icona (Q-CI11, Q-mod 6/31, D14) ----------
+
+def test_imposta_icona_non_lancia_mai():
+    from usageai import tkicona
+
+    class RootRotta:
+        def iconphoto(self, *a):
+            raise RuntimeError("niente Tk")
+    tkicona.imposta_icona(RootRotta())
+    tkicona.imposta_icona(None)
+
+
+def test_finestre_impostazioni_storico_e_costi_hanno_l_icona(monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    import gc
+    from usageai import costi, settings_ui
+    from usageai.costi_ui import open_costi
+    from usageai.providers import PROVIDERS
+    from usageai.storico_ui import open_storico
+    viste = []
+    vera = tk.Tk.iconphoto
+
+    def spia(self, default, *imgs):
+        viste.append((self.title(), default))
+        return vera(self, default, *imgs)
+    monkeypatch.setattr(tk.Tk, "iconphoto", spia)
+    now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
+    try:
+        settings_ui.open_settings(Settings(), PROVIDERS, {"claude": True}, {}, autostart=False,
+                                  on_save=lambda *a: None, _autoclose_ms=300)
+        open_storico([], [], now, _autoclose_ms=300)
+        open_costi(costi.rapporto({}, now, 0.92), 0.92, attivo=False, _autoclose_ms=300)
+    except tk.TclError as e:
+        pytest.skip(f"nessun display: {e}")
+    finally:
+        gc.collect()
+    assert [d for _, d in viste] == [True, True, True]
+
+
+def test_testi_dell_icona_e_del_riepilogo_del_lunedi():
+    src = (USAGEAI / "settings_ui.py").read_text(encoding="utf-8")
+    assert '"numero": "Numero: % della finestra più critica"' in src
+    assert "Numero: la finestra più critica (prima l'esaurita, poi quella che finisce prima del reset" in src
+    assert "colore dalla finestra più consumata (arancione dal 60%, rosso dall'85%)" in src
+    assert 'check("Riepilogo del lunedì (dalle 8)"' in src
+    assert "periodo lungo più consumato" not in src and "fra le 8 e le 10" not in src
+    readme = (WINDOWS.parent / "README.md").read_text(encoding="utf-8")
+    assert "Il numero è la % della **finestra più critica**" in readme

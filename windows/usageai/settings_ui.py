@@ -11,6 +11,7 @@ from dataclasses import replace
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from . import tkicona
 from .core import Settings, parse_thresholds
 from .workdays import WORK_DAY_OPTIONS
 
@@ -188,6 +189,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     con dentro solo i servizi modificati. I servizi spenti stanno in settings.disabled_providers.
     """
     root = tk.Tk()
+    tkicona.imposta_icona(root)   # rev. 6: icona di UsageAI, non la piuma di Tk
     if _autoclose_ms:          # solo per il test automatico su GitHub Actions
         root.after(_autoclose_ms, root.destroy)
     root.title("UsageAI · Impostazioni")
@@ -278,7 +280,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     note("Avviso quando mancano 5 punti alla riserva e quando ci entri.")
     roomy_var = check("Molto spazio nella sessione: avviso a metà sessione se sei sotto il 15%",
                       settings.roomy_alerts_enabled)   # mod. 58
-    weekly_var = check("Riepilogo del lunedì (fra le 8 e le 10)", settings.weekly_summary_enabled)   # mod. 44
+    weekly_var = check("Riepilogo del lunedì (dalle 8)", settings.weekly_summary_enabled)   # mod. 44
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
     status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",
@@ -326,14 +328,15 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
     # mod. 31: icona con il numero oppure con due barrette (sessione sopra, periodo lungo sotto)
-    icon_styles = {"numero": "Numero: % del periodo lungo più consumato",
+    icon_styles = {"numero": "Numero: % della finestra più critica",
                    "barrette": "Due barrette: sessione sopra, periodo lungo sotto"}
     ttk.Label(alerts, text="Icona nella barra").grid(row=r, column=0, sticky="w", pady=(8, 0))
     icon_var = tk.StringVar(master=root, value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
     ttk.Combobox(alerts, textvariable=icon_var, values=list(icon_styles.values()), state="readonly",
                  width=48).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
-    note("Numero: colore dalla finestra più critica (arancione dal 60%, rosso dall'85%). Barrette: "
+    note("Numero: la finestra più critica (prima l'esaurita, poi quella che finisce prima del reset, poi la più "
+         "alta); colore dalla finestra più consumata (arancione dal 60%, rosso dall'85%). Barrette: "
          "periodo lungo = settimana o mese; verde sotto il 50%, arancione dal 50%, rosso dall'80%.")
     # mod. 12: costo stimato dai log locali e cambio $/€
     cost_var = check("Costo stimato dai log di Claude Code e Codex (solo su questo PC)", settings.cost_enabled)

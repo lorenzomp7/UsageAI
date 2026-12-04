@@ -10,7 +10,7 @@ from datetime import datetime
 import tkinter as tk
 from tkinter import ttk
 
-from . import storico
+from . import storico, tkicona
 
 WIDTH, HEIGHT, PAD = 640, 320, 34
 
@@ -60,6 +60,7 @@ def draw(canvas, w, points, now: datetime, tz=None) -> list:
 def open_storico(windows: list, points: list, now: datetime, _autoclose_ms: int | None = None) -> None:
     """Blocca finché la finestra è aperta. windows: le finestre con una % (già con giorni di uso)."""
     root = tk.Tk()
+    tkicona.imposta_icona(root)   # rev. 6: icona di UsageAI, non la piuma di Tk
     if _autoclose_ms:          # solo per il test automatico su GitHub Actions
         root.after(_autoclose_ms, root.destroy)
     root.title("UsageAI · Storico")

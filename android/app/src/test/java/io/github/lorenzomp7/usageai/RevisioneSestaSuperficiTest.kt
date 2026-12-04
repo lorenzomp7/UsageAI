@@ -12,7 +12,7 @@ import java.time.Instant
 
 /**
  * Sesta tornata, superfici (rev. 6 A5, mod. 60, Q-CI11): «⚠» e finestra scelti per proprietario (windowOwner) in
- * tutti i widget e superfici.
+ * tutti i widget e superfici, account nel widget 2×2, nomi e anteprime dei widget.
  */
 class RevisioneSestaSuperficiTest {
     private val now: Instant = Instant.parse("2026-12-04T12:00:00Z")
@@ -93,6 +93,28 @@ class RevisioneSestaSuperficiTest {
         assertEquals("Claude", ringService("claude", mapOf("claude:@2" to "401")))
     }
 
+    // ---------- 2. Account nel 2×2 (mod. 60) ----------
+
+    @Test fun ringChoicesListServicesThenTheirAccounts() {
+        val services = listOf("claude" to "Claude", "codex" to "ChatGPT/Codex", "gemini" to "Gemini")
+        val accounts = listOf(ExtraAccount("codex", 2, "Casa"), lavoro, ExtraAccount("claude", 3, "Cliente"))
+        val has = setOf("claude", "claude:@2", "codex", "codex:@2")
+        assertEquals(
+            listOf("claude" to "Claude", "claude:@2" to "Claude · Lavoro", "codex" to "ChatGPT/Codex", "codex:@2" to "ChatGPT/Codex · Casa"),
+            ringChoices(services, accounts, has::contains),
+        )
+        // Nessuna voce «il più critico»: la aggiunge la schermata, come oggi.
+        assertFalse(ringChoices(services, accounts, has::contains).any { it.first == RING_ANY })
+    }
+
+    @Test fun ringChoicesKeepAccountsOfAServiceWithoutMainCredential() {
+        // Solo l'account ha la credenziale: compare, al posto del suo servizio.
+        val got = ringChoices(listOf("claude" to "Claude", "codex" to "ChatGPT/Codex"), listOf(lavoro), setOf("claude:@2", "codex")::contains)
+        assertEquals(listOf("claude:@2" to "Claude · Lavoro", "codex" to "ChatGPT/Codex"), got)
+        // Account di un servizio spento (fuori da services): non compare.
+        assertEquals(emptyList<Pair<String, String>>(), ringChoices(emptyList(), listOf(lavoro)) { true })
+    }
+
     // ---------- agganci nei widget (non eseguibili sulla JVM: si legge il sorgente) ----------
 
     private fun src(name: String): String {
@@ -118,5 +140,10 @@ class RevisioneSestaSuperficiTest {
             assertFalse(name, "slot.provider in errors" in s)
             assertTrue(name, "slotHasError(slot, errors)" in s)
         }
+
+        val config = src("RingWidgetConfigActivity.kt")
+        assertTrue("ringChoices(" in config)
+        assertTrue("windowOwner(it) == provider" in config)
+        assertFalse("it.provider == provider" in config)
     }
 }

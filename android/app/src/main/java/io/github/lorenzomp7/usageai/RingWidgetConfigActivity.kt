@@ -16,8 +16,8 @@ import android.widget.ScrollView
 import android.widget.TextView
 
 /**
- * Scelta del servizio e della finestra per un widget ad anello (mod. 23), oppure «il più critico
- * fra tutti i servizi» (mod. 63).
+ * Scelta del servizio (o di un account in più, mod. 60) e della finestra per un widget ad anello (mod. 23), oppure
+ * «il più critico fra tutti i servizi» (mod. 63).
  * Si apre quando il widget viene aggiunto (APPWIDGET_CONFIGURE) e con pressione lunga → Modifica.
  */
 class RingWidgetConfigActivity : Activity() {
@@ -89,7 +89,9 @@ class RingWidgetConfigActivity : Activity() {
         col.addView(text("Widget ad anello", 24f, bold = true))
 
         val savedService = RingConfig.provider(this, widgetId)
-        val services = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }
+        // mod. 60: servizi accesi con credenziale e, subito dopo ognuno, i suoi account in più («Claude · Lavoro»).
+        val services: List<Pair<String, String>> =
+            ringChoices(SERVICES.filter { store.isEnabled(it.id) }.map { it.id to it.name }, ContiPrefs.list(this), store::hasCredential)
         if (services.isEmpty()) {
             val explanation = if (savedService == null) {
                 "Nessun servizio è configurato e attivo in UsageAI, quindi il widget non viene aggiunto. " +
@@ -110,10 +112,10 @@ class RingWidgetConfigActivity : Activity() {
         // Scelta iniziale: quella in corso prima di una rotazione, poi quella salvata, poi il primo servizio.
         // La prima voce (mod. 63) è «il più critico fra tutti i servizi».
         val restoredService = saved?.getString(STATE_SERVICE)
-        val choices = listOf(RING_ANY to "Il più critico fra tutti i servizi") + services.map { it.id to it.name }
+        val choices = listOf(RING_ANY to "Il più critico fra tutti i servizi") + services
         val initial = choices.firstOrNull { it.first == restoredService }?.first
             ?: choices.firstOrNull { it.first == savedService }?.first
-            ?: services.first().id
+            ?: services.first().first
         val initialWindow = when {
             restoredService == initial -> saved?.getString(STATE_WINDOW) ?: ""
             savedService == initial -> RingConfig.window(this, widgetId)
@@ -161,7 +163,10 @@ class RingWidgetConfigActivity : Activity() {
         return ScrollView(this).apply { addView(col) }
     }
 
-    /** Prima «la più critica», poi le finestre con percentuale di quel servizio viste all'ultimo controllo. */
+    /**
+     * Prima «la più critica», poi le finestre con percentuale viste all'ultimo controllo di quel servizio (solo il
+     * principale) o di quell'account in più (windowOwner, mod. 60).
+     */
     private fun fillWindows(provider: String, selectedKey: String) {
         windowGroup.removeAllViews()
         windowKeys.clear()
@@ -175,7 +180,7 @@ class RingWidgetConfigActivity : Activity() {
             return
         }
         val options = mutableListOf("" to "La più critica (consigliato)")
-        store.lastWindows.filter { it.provider == provider && !it.isInfo }.forEach { w ->
+        store.lastWindows.filter { windowOwner(it) == provider && !it.isInfo }.forEach { w ->
             options += w.key to "${w.label} (${pctLabel(w.utilization)})"
         }
         val selected = if (options.any { it.first == selectedKey }) selectedKey else ""

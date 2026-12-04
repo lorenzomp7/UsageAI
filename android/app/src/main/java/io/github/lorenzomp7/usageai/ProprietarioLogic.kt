@@ -35,3 +35,22 @@ fun slotHasError(slot: MultiSlot, errors: Collection<String>): Boolean {
     val w = slot.window
     return if (w != null) windowOwner(w) in errors else slot.provider in errors
 }
+
+/**
+ * Scelte del widget 2×2 (mod. 60), senza la voce «il più critico» (la aggiunge la schermata): ogni servizio di
+ * [services] (id e nome, già filtrati per «acceso») con credenziale ([has]), e subito dopo i suoi account in più con
+ * credenziale, per numero («Claude · Lavoro»). Un account compare anche se il suo principale non ha credenziale.
+ */
+fun ringChoices(
+    services: List<Pair<String, String>>, accounts: List<ExtraAccount>, has: (String) -> Boolean,
+): List<Pair<String, String>> {
+    val out = mutableListOf<Pair<String, String>>()
+    for ((id, name) in services) {
+        if (has(id)) out += id to name
+        for (acc in accounts.filter { it.service == id }.sortedBy { it.n }) {
+            val accId = accountId(acc.service, acc.n)
+            if (has(accId)) out += accId to "$name · ${acc.name}"
+        }
+    }
+    return out
+}

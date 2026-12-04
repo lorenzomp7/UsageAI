@@ -8,8 +8,8 @@ import java.time.Instant
  * Storico di 30 giorni sul telefono (mod. 21): `filesDir/storico.txt`, una riga per misura (StoricoLogic.kt, dove
  * ci sono anche la lettura e la scrittura del file).
  *
- * Il file è privato dell'app ed escluso dal backup (allowBackup="false"). Lettore e scrittore usano lo stesso
- * oggetto @Synchronized; un errore dello storico non ferma mai il controllo (tutto dentro runCatching).
+ * Il file è privato dell'app ed escluso dal backup e dal passaggio a un telefono nuovo (data_extraction_rules.xml).
+ * Lettore e scrittore usano lo stesso oggetto @Synchronized; un errore dello storico non ferma mai il controllo (tutto dentro runCatching).
  */
 object Storico {
     private const val FILE_NAME = "storico.txt"

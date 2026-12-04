@@ -1,6 +1,7 @@
 package io.github.lorenzomp7.usageai
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -114,8 +115,23 @@ class Store(context: Context, private val accountTag: String? = null) {
         get() = prefs.getStringSet("auth_warned_set", emptySet()) ?: emptySet()
         set(v) { prefs.edit().putStringSet("auth_warned_set", v).apply() }
 
-    fun credential(provider: String): String? =
-        prefs.getString("cred_$provider", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
+    /** Rev. 6: la credenziale salvata, distinguendo «non decifrabile per sempre» da un errore passeggero del Keystore. */
+    fun readCredential(provider: String): CredentialRead =
+        readSavedCredential(prefs.getString("cred_$provider", null), ::keystoreTransientHint) { Crypto.decrypt(it) }
+
+    fun credential(provider: String): String? = (readCredential(provider) as? CredentialRead.Readable)?.value
+
+    /** Rev. 6: errori passeggeri di fila nella lettura delle credenziali, per servizio o account («cred_fail_<id>»). */
+    var credentialFailStreaks: Map<String, Int>
+        get() = prefs.all.mapNotNull { (k, v) ->
+            if (k.startsWith("cred_fail_") && v is Int) k.removePrefix("cred_fail_") to v else null
+        }.toMap()
+        set(v) {
+            val e = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("cred_fail_") && it.removePrefix("cred_fail_") !in v }.forEach { e.remove(it) }
+            for ((id, n) in v) e.putInt("cred_fail_$id", n)
+            e.apply()
+        }
 
     /**
      * Mod. 42: ultimo tentativo fallito di leggere Gemini dalla pagina (ms, 0 = nessuno). Chiave «cache_gemini_…»:
@@ -131,6 +147,7 @@ class Store(context: Context, private val accountTag: String? = null) {
     fun setCredential(provider: String, value: String?) {
         val e = prefs.edit()
         if (value.isNullOrBlank()) e.remove("cred_$provider") else e.putString("cred_$provider", Crypto.encrypt(value.trim()))
+        e.remove("cred_fail_$provider")   // rev. 6: credenziale nuova, serie degli errori azzerata
         // credenziale cambiata: dimentico cache, errori e finestre di quel servizio
         prefs.all.keys.filter { it.startsWith("cache_${provider}_") }.forEach { e.remove(it) }
         e.apply()
@@ -189,6 +206,7 @@ class Store(context: Context, private val accountTag: String? = null) {
         state = withoutAccount(state, id)
         errors = withoutAccount(errors, id)
         authWarned = authWarned - id
+        credentialFailStreaks = credentialFailStreaks - id   // rev. 6
         lastWindows = lastWindows.filter { windowOwner(it) != id }
         quietQueue = quietQueue.filter { !isAccountKey(it.key, id) }
     }
@@ -202,6 +220,13 @@ class Store(context: Context, private val accountTag: String? = null) {
     private fun intList(s: String?): List<Int>? =
         if (s == null) null else s.split(',').mapNotNull { it.trim().toIntOrNull() }
 }
+
+/**
+ * Da Android 13 il Keystore dice se il suo errore (la causa dell'eccezione) è passeggero; prima null (rev. 6).
+ */
+private fun keystoreTransientHint(e: Throwable): Boolean? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) (e.cause as? android.security.KeyStoreException)?.isTransientFailure()
+    else null
 
 private object Crypto {
     private const val ALIAS = "usageai_session_key"
@@ -221,7 +246,12 @@ private object Crypto {
         return gen.generateKey()
     }
 
-    fun encrypt(plain: String): String {
+    /** Rev. 6: con una chiave rotta (non si carica o invalidata) si rigenera, così rifare l'accesso funziona. */
+    fun encrypt(plain: String): String = withKeyRecovery({ encryptOnce(plain) }) {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+    }
+
+    private fun encryptOnce(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val out = cipher.iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))

@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +35,17 @@ object UsageChecker {
 
     /** Lavori che devono finire anche se la schermata si chiude (es. «Togli» un account). */
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** «Aggiorna ora» della schermata: gira sull'I/O, nello scope dell'app; [done] torna sul thread principale (rev. 6). */
+    fun checkFromUi(context: Context, done: () -> Unit) {
+        val app = context.applicationContext
+        appScope.launch {
+            try { check(app) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                DiagLog.internal(app, surfaceErrorLine(Instant.now(), "Aggiorna ora", e.javaClass.simpleName))
+            }
+            withContext(Dispatchers.Main) { done() }
+        }
+    }
 
     /**
      * Account in più tolto (mod. 20 e 60): dentro il Mutex, così un controllo in corso non rimette niente, dimentica
@@ -64,8 +76,10 @@ object UsageChecker {
         val warned = store.authWarned.toMutableSet()
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
-        val active = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
-            .mapNotNull { s -> store.credential(s.id)?.let { s to it } }
+        val all = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
+        val plan = credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)   // rev. 6
+        store.credentialFailStreaks = plan.streaks
+        val active = plan.readable.mapNotNull { (id, cred) -> all.firstOrNull { it.id == id }?.let { it to cred } }
 
         for ((service, credential) in active) {
             try {
@@ -90,12 +104,24 @@ object UsageChecker {
                 kept += previous.filter { ownsWindow(service.id, it) }
             }
         }
+        // Rev. 6 (A1): salvata ma non decifrabile (telefono nuovo, dati ripristinati): resta configurata, con l'errore
+        // e una volta l'avviso di accesso, invece di sparire in silenzio dal controllo.
+        val issues = credentialIssues(plan, warned, errors)
+        errors.clear(); errors.putAll(issues.errors)
+        warned.clear(); warned.addAll(issues.warned)
+        for (id in plan.unreadable) kept += previous.filter { ownsWindow(id, it) }
+        for ((id, _) in plan.failed) kept += previous.filter { ownsWindow(id, it) }   // errore passeggero: righe di prima
+        if (store.authAlertsEnabled) for (id in issues.notify) {
+            Notifier.authExpired(context, all.first { it.id == id }.name, issues.errors[id] ?: UNREADABLE_CREDENTIAL_TEXT)
+        }
 
-        val activeIds = active.map { it.first.id }.toSet()
+        val activeIds = active.map { it.first.id }.toSet() + plan.unreadable + plan.failed.map { it.first }
         val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
         val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState
-        Storico.registra(context, fresh, now)   // mod. 21: storico di 30 giorni
+        // rev. 6 (A4): da qui ogni passo è protetto da solo; un errore va nel registro e gli altri partono lo stesso
+        val logErr: (String, Throwable) -> Unit = { n, e -> DiagLog.internal(context, surfaceErrorLine(Instant.now(), n, e.javaClass.simpleName)) }
+        passoProtetto("Storico", logErr) { Storico.registra(context, fresh, now) }   // mod. 21: storico di 30 giorni
         store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente
@@ -104,11 +130,13 @@ object UsageChecker {
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()
-        ResetAlarm.update(context, now)   // mod. 57
-        AlertDelivery.deliver(context, alerts + SaldiAvvisi.check(context, store.lastWindows, now) + AvvisiPiu.check(context, store.lastWindows, store.state, now), store.lastWindows, now)   // mod. 5, 26, 38; mod. 52; mod. 43, 44, 55, 58
-        UsageWidget.updateAll(context)
-        LiveSurfaces.afterCheck(context, store.lastWindows, now)   // mod. 25, 28, 39
-        Orologio.afterCheck(context, store.lastWindows, now)   // mod. 30
+        passoProtetto("Allarme del reset", logErr) { ResetAlarm.update(context, now) }   // mod. 57
+        val saldi: List<Alert> = passoProtetto("Avvisi dei saldi", logErr) { SaldiAvvisi.check(context, store.lastWindows, now) } ?: emptyList()   // mod. 52
+        val piu: List<Alert> = passoProtetto("Avvisi in più", logErr) { AvvisiPiu.check(context, store.lastWindows, store.state, now) } ?: emptyList()   // mod. 43, 44, 55, 58
+        passoProtetto("Notifiche", logErr) { AlertDelivery.deliver(context, alerts + saldi + piu, store.lastWindows, now) }   // mod. 5, 26, 38
+        passoProtetto("Widget", logErr) { UsageWidget.updateAll(context) }
+        passoProtetto("Barra di stato e Tasker", logErr) { LiveSurfaces.afterCheck(context, store.lastWindows, now) }   // mod. 25, 28, 39
+        passoProtetto("Orologio", logErr) { Orologio.afterCheck(context, store.lastWindows, now) }   // mod. 30
     }
 }
 
@@ -147,7 +175,8 @@ class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
         fun runNow(context: Context) {
             val req = OneTimeWorkRequestBuilder<UsageWorker>().setConstraints(network).build()
-            WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req)
+            // Un tocco sul widget non annulla il controllo in corso (rev. 6): quello aggiorna lo stesso widget.
+            WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req)
         }
     }
 }

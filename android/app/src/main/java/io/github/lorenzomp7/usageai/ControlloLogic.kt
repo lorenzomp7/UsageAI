@@ -1,0 +1,151 @@
+package io.github.lorenzomp7.usageai
+
+/*
+ * Rev. 6: logica pura del controllo dei consumi (UsageWorker.kt), senza Android, provata con JUnit.
+ */
+
+/** Errore e avviso di un servizio con la credenziale salvata ma non più decifrabile (rev. 6, A1). */
+const val UNREADABLE_CREDENTIAL_TEXT = "La credenziale salvata non si può più leggere su questo telefono " +
+    "(telefono nuovo o dati ripristinati): rifai l'accesso o incollala di nuovo."
+
+/** Testo dell'errore di una credenziale non letta per un errore passeggero del Keystore (rev. 6, revisione). */
+fun credentialReadFailedText(errorClass: String): String =
+    "Credenziale non letta adesso (errore del Keystore: $errorClass): riprovo al prossimo controllo; " +
+        "se continua, rifai l'accesso."
+
+/** Esito della lettura di una credenziale salvata (Store.readCredential). */
+sealed class CredentialRead {
+    /** Niente di salvato. */
+    object Missing : CredentialRead()
+    data class Readable(val value: String) : CredentialRead()
+    /** Salvata ma non decifrabile per sempre: chiave diversa (telefono nuovo, dati ripristinati) o dato rovinato. */
+    object Unreadable : CredentialRead()
+    /** Errore passeggero del Keystore: si riprova al prossimo controllo, senza avvisi. */
+    data class Failed(val errorClass: String) : CredentialRead()
+}
+
+/**
+ * Vero per gli errori di decifratura che non passano da soli (rev. 6, revisione):
+ * - tag GCM sbagliato (AEADBadTagException: chiave diversa, telefono nuovo) o padding non valido (BadPaddingException);
+ * - dato salvato rovinato o in un formato non valido (IllegalArgumentException: Base64, IV mancante);
+ * - configurazione del dispositivo (NoSuchAlgorithmException, NoSuchPaddingException, InvalidAlgorithmParameterException);
+ * - chiave invalidata (KeyPermanentlyInvalidatedException di Android, riconosciuta per nome: questo file è puro).
+ * Gli altri sono passeggeri fino al limite di controlli di fila: IllegalBlockSizeException, UnrecoverableKeyException
+ * e InvalidKeyException semplice il Keystore le lancia anche per errori temporanei. [transientHint] è l'indicazione
+ * del Keystore da Android 13 (KeyStoreException.isTransientFailure della causa; null se non c'è): «false» rende
+ * permanente subito, «true» non toglie mai i casi certi sopra.
+ */
+fun isPermanentDecryptError(e: Throwable, transientHint: Boolean? = null): Boolean {
+    val certo = e is javax.crypto.BadPaddingException || e is IllegalArgumentException ||
+        e is java.security.NoSuchAlgorithmException || e is javax.crypto.NoSuchPaddingException ||
+        e is java.security.InvalidAlgorithmParameterException || isKeyPermanentlyInvalidated(e)
+    return certo || transientHint == false
+}
+
+/** KeyPermanentlyInvalidatedException di Android (o una sua sottoclasse), riconosciuta per nome semplice. */
+fun isKeyPermanentlyInvalidated(e: Throwable): Boolean =
+    generateSequence<Class<*>>(e.javaClass) { it.superclass }.any { it.simpleName == "KeyPermanentlyInvalidatedException" }
+
+/**
+ * Legge [saved] (null = niente di salvato, senza decifrare) e classifica l'errore di [decrypt]; [transientHint] dà
+ * l'indicazione del Keystore per l'eccezione (vedi [isPermanentDecryptError]).
+ */
+inline fun readSavedCredential(saved: String?, transientHint: (Throwable) -> Boolean? = { null }, decrypt: (String) -> String): CredentialRead {
+    if (saved == null) return CredentialRead.Missing
+    return try {
+        CredentialRead.Readable(decrypt(saved))
+    } catch (e: Exception) {
+        if (isPermanentDecryptError(e, transientHint(e))) CredentialRead.Unreadable else CredentialRead.Failed(e.javaClass.simpleName)
+    }
+}
+
+/**
+ * Credenziali di un controllo: le leggibili (id, valore), le non decifrabili, quelle con un errore passeggero
+ * (id, classe dell'errore) e le serie di errori passeggeri di fila da salvare ([streaks], solo gli id con una serie).
+ */
+data class CredentialPlan(
+    val readable: List<Pair<String, String>>,
+    val unreadable: List<String>,
+    val failed: List<Pair<String, String>> = emptyList(),
+    val streaks: Map<String, Int> = emptyMap(),
+)
+
+/** Controlli di fila con un errore passeggero dopo i quali la credenziale vale come non leggibile (circa 45 minuti). */
+const val CREDENTIAL_FAIL_LIMIT = 3
+
+/**
+ * Per ogni id: leggibile, non decifrabile, errore passeggero oppure assente (saltato). [failStreak] sono gli errori
+ * passeggeri di fila dei controlli prima (Store.credentialFailStreaks): dal [limit]-esimo di fila la credenziale
+ * vale come non leggibile, così un errore che non passa (dato troncato, chiave che non si carica) arriva una volta
+ * all'avviso di accesso invece di ripetere «riprovo» per sempre. Una lettura riuscita, una credenziale assente o
+ * non leggibile subito azzerano la serie.
+ */
+fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStreak: Map<String, Int> = emptyMap(),
+                   limit: Int = CREDENTIAL_FAIL_LIMIT): CredentialPlan {
+    val readable = mutableListOf<Pair<String, String>>()
+    val unreadable = mutableListOf<String>()
+    val failed = mutableListOf<Pair<String, String>>()
+    val streaks = mutableMapOf<String, Int>()
+    for (id in ids) {
+        when (val r = read(id)) {
+            CredentialRead.Missing -> {}
+            is CredentialRead.Readable -> readable += id to r.value
+            CredentialRead.Unreadable -> unreadable += id
+            is CredentialRead.Failed -> {
+                val n = (failStreak[id] ?: 0) + 1
+                streaks[id] = n
+                if (n >= limit) unreadable += id else failed += id to r.errorClass
+            }
+        }
+    }
+    return CredentialPlan(readable, unreadable, failed, streaks)
+}
+
+/**
+ * Esegue [blocco]; un errore (non un annullamento) va a [onError] con [nome] e dà null (rev. 6, A4). Dopo il
+ * salvataggio dello stato ogni passo del controllo è protetto da solo: un errore non toglie gli altri.
+ */
+inline fun <T> passoProtetto(nome: String, onError: (String, Throwable) -> Unit, blocco: () -> T): T? =
+    try { blocco() } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { onError(nome, e); null }
+
+/** Errori, servizi già avvisati e avvisi di accesso da mandare dopo le credenziali di un controllo. */
+data class CredentialIssues(val errors: Map<String, String>, val warned: Set<String>, val notify: List<String>)
+
+/**
+ * Credenziali salvate ma non decifrabili (rev. 6, A1): l'errore resta finché non si rifà l'accesso, l'avviso arriva
+ * una volta sola ([warned], come per l'accesso scaduto; Store.setCredential e forgetAccount lo riattivano). Quelle
+ * con un errore passeggero del Keystore hanno solo l'errore.
+ */
+fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<String, String>): CredentialIssues {
+    val e = errors.toMutableMap()
+    val w = warned.toMutableSet()
+    val notify = mutableListOf<String>()
+    for (id in plan.unreadable) {
+        e[id] = UNREADABLE_CREDENTIAL_TEXT
+        if (w.add(id)) notify += id
+    }
+    // Errore passeggero: un errore normale del controllo, senza avviso e senza toccare [warned].
+    for ((id, errorClass) in plan.failed) e[id] = credentialReadFailedText(errorClass)
+    return CredentialIssues(e, w, notify)
+}
+
+// ---------- rev. 6 (seconda revisione): chiave del Keystore rotta ----------
+
+/**
+ * Vero se la chiave delle credenziali è rotta e va rigenerata per poter cifrare di nuovo: non si carica
+ * (UnrecoverableKeyException) o è stata invalidata (KeyPermanentlyInvalidatedException, per nome).
+ */
+fun shouldRegenerateKey(e: Throwable): Boolean = e is java.security.UnrecoverableKeyException || isKeyPermanentlyInvalidated(e)
+
+/**
+ * Esegue [op] (cifratura); con una chiave rotta ([shouldRegenerateKey]) riprova una volta (l'errore può essere
+ * passeggero), poi chiama [regenerate] (cancella la chiave: la prossima si crea nuova) e riprova un'ultima volta.
+ * Le altre credenziali, cifrate con la chiave vecchia, diventano non leggibili con il loro avviso. Gli altri errori
+ * risalgono subito.
+ */
+inline fun <T> withKeyRecovery(op: () -> T, regenerate: () -> Unit): T {
+    try { return op() } catch (e: Exception) { if (!shouldRegenerateKey(e)) throw e }
+    try { return op() } catch (e: Exception) { if (!shouldRegenerateKey(e)) throw e }
+    regenerate()
+    return op()
+}

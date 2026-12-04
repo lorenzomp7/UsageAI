@@ -110,14 +110,14 @@ object AvvisiPiu {
             val (alerts, next) = reserveAlerts(windows, AvvisiPiuPrefs.reserve(context), notified, now, suspicious = suspicious)
             if (next != notified) AvvisiPiuPrefs.setReserveNotified(context, next)
             out += alerts
-        }.onFailure { DiagLog.internal(context, "Avvisi della riserva: ${it.javaClass.simpleName}") }
+        }.onFailure { DiagLog.internal(context, surfaceErrorLine(now, "Avvisi della riserva", it.javaClass.simpleName)) }
         runCatching {   // mod. 58: molto spazio nella sessione (spento: solo pulizia delle chiavi)
             val notified: Set<String> = AvvisiPiuPrefs.roomyNotified(context)
             val on: Boolean = AvvisiPiuPrefs.roomyOn(context)
             val (alerts, next) = roomyAlerts(if (on) windows else emptyList(), notified, now, quiet, suspicious = suspicious)
             if (next != notified) AvvisiPiuPrefs.setRoomyNotified(context, next)
             out += alerts
-        }.onFailure { DiagLog.internal(context, "Avviso «molto spazio»: ${it.javaClass.simpleName}") }
+        }.onFailure { DiagLog.internal(context, surfaceErrorLine(now, "Avviso «molto spazio»", it.javaClass.simpleName)) }
         runCatching {   // mod. 44: riepilogo del lunedì (senza dati la settimana non si segna)
             if (AvvisiPiuPrefs.mondayOn(context)) {
                 weeklySummaryDue(now, AvvisiPiuPrefs.mondayLast(context), quiet)?.let { week ->
@@ -127,13 +127,13 @@ object AvvisiPiu {
                     }
                 }
             }
-        }.onFailure { DiagLog.internal(context, "Riepilogo del lunedì: ${it.javaClass.simpleName}") }
+        }.onFailure { DiagLog.internal(context, surfaceErrorLine(now, "Riepilogo del lunedì", it.javaClass.simpleName)) }
         runCatching {   // mod. 55: intervallo della previsione, calcolato qui e letto dalla schermata
             val long: List<UsageWindow> = windows.filter { !it.isInfo && it.isLong && it.resetsAt != null && it.length != null }
             val ranges: Map<String, Pair<Double, Double>> =
                 if (long.isEmpty()) emptyMap() else long.mapNotNull { w -> forecastRange(punti(), w, now)?.let { w.key to it } }.toMap()
             if (ranges != AvvisiPiuPrefs.forecastRanges(context)) AvvisiPiuPrefs.setForecastRanges(context, ranges)
-        }.onFailure { DiagLog.internal(context, "Intervallo della previsione: ${it.javaClass.simpleName}") }
+        }.onFailure { DiagLog.internal(context, surfaceErrorLine(now, "Intervallo della previsione", it.javaClass.simpleName)) }
         return out
     }
 }

@@ -1,0 +1,423 @@
+package io.github.lorenzomp7.usageai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+/**
+ * Revisione sesta, Android core (B2). Dove l'aggancio non si può eseguire sulla JVM (WorkManager, Activity, manifest e
+ * risorse) il test legge il sorgente: i percorsi si provano in ordine perché Gradle parte da `android/app` e
+ * gli script locali anche da altre cartelle.
+ */
+class RevisioneSestaAndroidTest {
+    private fun sorgente(relativo: String): String {
+        val candidati = listOf("src/main/$relativo", "app/src/main/$relativo", "android/app/src/main/$relativo")
+        val f = candidati.map { File(it) }.firstOrNull { it.isFile }
+            ?: throw AssertionError("file non trovato: $relativo (provati: $candidati)")
+        return f.readText(Charsets.UTF_8)
+    }
+
+    private fun kotlin(nome: String): String = sorgente("java/io/github/lorenzomp7/usageai/$nome")
+
+    // ---------- A1: backup, passaggio a un telefono nuovo e credenziale non leggibile ----------
+
+    @Test fun credentialPlanSeparaLeggibiliNonLeggibiliPasseggereEAssenti() {
+        val letture = mapOf(
+            "claude" to CredentialRead.Readable("sk-1"), "codex" to CredentialRead.Unreadable,
+            "cursor" to CredentialRead.Missing, "claude:@2" to CredentialRead.Readable("sk-2"),
+            "gemini" to CredentialRead.Failed("KeyStoreException"),
+        )
+        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2", "gemini"), { letture.getValue(it) })
+        assertEquals(listOf("claude" to "sk-1", "claude:@2" to "sk-2"), p.readable)
+        assertEquals(listOf("codex"), p.unreadable)   // salvata ma non decifrabile: non si salta in silenzio
+        assertEquals(listOf("gemini" to "KeyStoreException"), p.failed)   // errore passeggero del Keystore
+        // «cursor» non ha niente di salvato: né leggibile né da segnalare
+        assertFalse("cursor" in p.unreadable || p.readable.any { it.first == "cursor" } || p.failed.any { it.first == "cursor" })
+    }
+
+    /** Stesso nome semplice della classe di Android (il file della logica è puro: si riconosce per nome). */
+    private class KeyPermanentlyInvalidatedException : java.security.InvalidKeyException("chiave invalidata")
+
+    @Test fun classificazioneDegliErroriDiDecifratura() {
+        // Permanenti subito: chiave diversa, dato rovinato o non valido, configurazione del dispositivo, chiave invalidata.
+        for (e in listOf(javax.crypto.AEADBadTagException("tag"), javax.crypto.BadPaddingException("padding"),
+                IllegalArgumentException("bad base-64"), java.security.NoSuchAlgorithmException("AES/GCM"),
+                javax.crypto.NoSuchPaddingException("NoPadding"), java.security.InvalidAlgorithmParameterException("iv"),
+                KeyPermanentlyInvalidatedException())) {
+            assertTrue(e.javaClass.simpleName, isPermanentDecryptError(e))
+        }
+        // Passeggere (fino al limite di controlli di fila): il Keystore le lancia anche per errori temporanei.
+        for (e in listOf(javax.crypto.IllegalBlockSizeException("ambigua"), java.security.UnrecoverableKeyException("load"),
+                java.security.InvalidKeyException("Keystore operation failed"), java.security.KeyStoreException("occupato"),
+                java.security.ProviderException("keystore2"), IllegalStateException("x"), java.io.IOException("x"))) {
+            assertFalse(e.javaClass.simpleName, isPermanentDecryptError(e))
+        }
+    }
+
+    @Test fun indicazioneDelKeystoreSuAndroid13() {
+        val e = java.security.UnrecoverableKeyException("load")
+        assertTrue(isPermanentDecryptError(e, transientHint = false))    // il Keystore dice: non passa da solo
+        assertFalse(isPermanentDecryptError(e, transientHint = true))
+        assertFalse(isPermanentDecryptError(e, transientHint = null))   // prima di Android 13: nessuna indicazione
+        // I casi certi restano permanenti anche se l'indicazione dicesse il contrario.
+        assertTrue(isPermanentDecryptError(javax.crypto.AEADBadTagException("tag"), transientHint = true))
+    }
+
+    @Test fun letturaDellaCredenzialeSalvata() {
+        val lette = mutableListOf<String>()
+        assertEquals(CredentialRead.Missing, readSavedCredential(null) { lette += it; "x" })
+        assertEquals(emptyList<String>(), lette)   // niente di salvato: niente decifratura
+        assertEquals(CredentialRead.Readable("sk"), readSavedCredential("cifrata") { "sk" })
+        assertEquals(CredentialRead.Unreadable, readSavedCredential("cifrata") { throw javax.crypto.AEADBadTagException("tag") })
+        assertEquals(CredentialRead.Unreadable, readSavedCredential("%%%") { throw IllegalArgumentException("bad base-64") })
+        assertEquals(CredentialRead.Failed("KeyStoreException"),
+            readSavedCredential("cifrata") { throw java.security.KeyStoreException("occupato") })
+        assertEquals(CredentialRead.Failed("ProviderException"),
+            readSavedCredential("cifrata") { throw java.security.ProviderException("keystore2") })
+        assertEquals(CredentialRead.Failed("UnrecoverableKeyException"),
+            readSavedCredential("cifrata") { throw java.security.UnrecoverableKeyException("load") })
+        assertEquals(CredentialRead.Unreadable,
+            readSavedCredential("cifrata", { false }) { throw java.security.UnrecoverableKeyException("load") })
+    }
+
+    @Test fun erroreDelKeystorePasseggeroSenzaAvviso() {
+        val plan = CredentialPlan(readable = emptyList(), unreadable = emptyList(), failed = listOf("codex" to "KeyStoreException"))
+        val r = credentialIssues(plan, warned = emptySet(), errors = emptyMap())
+        assertEquals(emptyList<String>(), r.notify)
+        assertEquals(emptySet<String>(), r.warned)   // authWarned non cambia
+        assertTrue(r.errors.getValue("codex").contains("KeyStoreException"))
+        assertFalse(r.errors.getValue("codex") == UNREADABLE_CREDENTIAL_TEXT)
+        val gia = credentialIssues(plan, warned = setOf("codex"), errors = emptyMap())
+        assertEquals(setOf("codex"), gia.warned)
+    }
+
+    @Test fun erroriPasseggeriDiFilaDiventanoNonLeggibiliAlTerzo() {
+        val ids = listOf("codex")
+        val rotta: (String) -> CredentialRead = { CredentialRead.Failed("IllegalBlockSizeException") }
+        var streaks = emptyMap<String, Int>()
+        var warned = emptySet<String>()
+        var errors = emptyMap<String, String>()
+        val notifiche = mutableListOf<Int>()
+        for (giro in 1..4) {
+            val plan = credentialPlan(ids, rotta, streaks)
+            streaks = plan.streaks
+            val r = credentialIssues(plan, warned, errors)
+            warned = r.warned; errors = r.errors
+            notifiche += r.notify.size
+            if (giro < 3) {
+                assertEquals(listOf("codex" to "IllegalBlockSizeException"), plan.failed)
+                assertTrue(errors.getValue("codex").contains("se continua, rifai l'accesso"))
+            } else {
+                assertEquals(listOf("codex"), plan.unreadable)   // dal terzo di fila: non leggibile
+                assertEquals(UNREADABLE_CREDENTIAL_TEXT, errors["codex"])
+            }
+        }
+        assertEquals(listOf(0, 0, 1, 0), notifiche)   // una notifica sola, al terzo controllo
+        assertEquals(4, streaks["codex"])
+        // Una lettura riuscita azzera la serie: poi si ricomincia da uno.
+        val ok = credentialPlan(ids, { CredentialRead.Readable("sk") }, streaks)
+        assertEquals(emptyMap<String, Int>(), ok.streaks)
+        assertEquals(mapOf("codex" to 1), credentialPlan(ids, rotta, ok.streaks).streaks)
+        // Assente o non leggibile subito: nessuna serie.
+        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Missing }, mapOf("codex" to 2)).streaks)
+        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Unreadable }, mapOf("codex" to 2)).streaks)
+        // Limite diverso
+        assertEquals(listOf("codex"), credentialPlan(ids, rotta, emptyMap(), limit = 1).unreadable)
+    }
+
+    @Test fun serieDegliErroriSalvataEAzzerata() {
+        val st = kotlin("Store.kt")
+        assertTrue(corpo(st, "fun setCredential(provider: String").contains("e.remove(\"cred_fail_\$provider\")"))
+        assertTrue(corpo(st, "fun forgetAccount(id: String)").contains("credentialFailStreaks = credentialFailStreaks - id"))
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)"))
+        assertTrue(w.contains("store.credentialFailStreaks = plan.streaks"))
+    }
+
+    @Test fun chiaveRottaSiRigeneraSoloPerGliErroriDellaChiave() {
+        assertTrue(shouldRegenerateKey(java.security.UnrecoverableKeyException("load")))
+        assertTrue(shouldRegenerateKey(KeyPermanentlyInvalidatedException()))
+        for (e in listOf(java.security.KeyStoreException("occupato"), java.security.ProviderException("keystore2"),
+                java.security.InvalidKeyException("x"), javax.crypto.AEADBadTagException("tag"), IllegalStateException("x"))) {
+            assertFalse(e.javaClass.simpleName, shouldRegenerateKey(e))
+        }
+    }
+
+    @Test fun cifraturaConLaChiaveRigenerataUnaVolta() {
+        // Chiave che non si carica mai: un secondo tentativo (può essere passeggero), poi chiave nuova e un'ultima prova.
+        var tentativi = 0
+        var rigenerata = 0
+        val r = withKeyRecovery({ tentativi++; if (rigenerata == 0) throw java.security.UnrecoverableKeyException("load"); "cifrato" }) { rigenerata++ }
+        assertEquals("cifrato", r)
+        assertEquals(3, tentativi)
+        assertEquals(1, rigenerata)
+        // Errore passeggero che passa al secondo tentativo: nessuna chiave nuova (le altre credenziali restano leggibili).
+        tentativi = 0; rigenerata = 0
+        assertEquals("ok", withKeyRecovery({ tentativi++; if (tentativi == 1) throw java.security.UnrecoverableKeyException("load"); "ok" }) { rigenerata++ })
+        assertEquals(0, rigenerata)
+        // Altri errori: risalgono subito, nessuna chiave nuova.
+        rigenerata = 0
+        val e = runCatching { withKeyRecovery<String>({ throw java.security.KeyStoreException("occupato") }) { rigenerata++ } }.exceptionOrNull()
+        assertTrue(e is java.security.KeyStoreException)
+        assertEquals(0, rigenerata)
+        // Chiave nuova che non va neanche lei: l'errore risale, una rigenerazione sola.
+        rigenerata = 0
+        val f = runCatching { withKeyRecovery<String>({ throw KeyPermanentlyInvalidatedException() }) { rigenerata++ } }.exceptionOrNull()
+        assertTrue(f is KeyPermanentlyInvalidatedException)
+        assertEquals(1, rigenerata)
+    }
+
+    @Test fun cryptoCifraConLaChiaveRigenerata() {
+        val crypto = corpo(kotlin("Store.kt"), "private object Crypto")
+        assertTrue(crypto.contains("withKeyRecovery({ encryptOnce(plain) })"))
+        assertTrue(crypto.contains("deleteEntry(ALIAS)"))
+    }
+
+    @Test fun storeClassificaGliErroriDiDecifratura() {
+        val st = kotlin("Store.kt")
+        assertFalse(st.contains("runCatching { Crypto.decrypt(it) }.getOrNull()"))
+        assertTrue(st.contains("readSavedCredential(prefs.getString(\"cred_\$provider\", null), ::keystoreTransientHint)"))
+        assertTrue(st.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU"))
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("for ((id, _) in plan.failed) kept += previous.filter { ownsWindow(id, it) }"))
+        assertTrue(w.contains("+ plan.failed.map { it.first }"))
+    }
+
+    @Test fun testoDellaCredenzialeNonLeggibile() {
+        assertTrue(UNREADABLE_CREDENTIAL_TEXT.contains("non si può più leggere"))
+        assertTrue(UNREADABLE_CREDENTIAL_TEXT.contains("rifai l'accesso"))
+    }
+
+    @Test fun backupEPassaggioEscludonoTuttiIDatiDellApp() {
+        val xml = sorgente("res/xml/data_extraction_rules.xml")
+        for (sezione in listOf("cloud-backup", "device-transfer")) {
+            val corpo = Regex("<$sezione>(.*?)</$sezione>", RegexOption.DOT_MATCHES_ALL).find(xml)?.groupValues?.get(1)
+                ?: throw AssertionError("sezione <$sezione> mancante")
+            // «root» contiene app_webview/ (cookie e localStorage dei login nella WebView). L'app non usa lo storage
+            // protetto del dispositivo (createDeviceProtectedStorageContext, directBootAware): niente domini device_*.
+            for ((dominio, percorso) in listOf("root" to ".", "sharedpref" to ".", "sharedpref" to "usageai.xml", "file" to ".",
+                    "database" to ".", "file" to "storico.txt", "file" to "storico.txt.tmp", "file" to "diag.log",
+                    "file" to "diag.log.tmp")) {
+                assertTrue("<$sezione> non esclude $dominio $percorso",
+                    Regex("""<exclude\s+domain="$dominio"\s+path="${Regex.escape(percorso)}"\s*/>""").containsMatchIn(corpo))
+            }
+            assertFalse("<$sezione> non deve includere niente", corpo.contains("<include"))
+        }
+    }
+
+    @Test fun lAppNonUsaLoStorageProtettoDelDispositivo() {
+        // Se un giorno lo usasse, servirebbero anche device_root, device_file, device_database e device_sharedpref.
+        val manifest = sorgente("AndroidManifest.xml")
+        assertFalse(manifest.contains("directBootAware"))
+        val dir = listOf("src/main/java", "app/src/main/java", "android/app/src/main/java").map { File(it) }.first { it.isDirectory }
+        val usi = dir.walkTopDown().filter { it.isFile && it.extension == "kt" }
+            .filter { it.readText(Charsets.UTF_8).contains("createDeviceProtectedStorageContext") }.toList()
+        assertEquals(emptyList<File>(), usi)
+    }
+
+    @Test fun credenzialeNonLeggibileNotificataUnaVoltaSola() {
+        val plan = CredentialPlan(readable = listOf("claude" to "sk"), unreadable = listOf("codex", "claude:@2"))
+        // Prima volta: errore e una notifica per ognuna.
+        val primo = credentialIssues(plan, warned = setOf("cursor"), errors = mapOf("cursor" to "Accesso scaduto"))
+        assertEquals(listOf("codex", "claude:@2"), primo.notify)
+        assertEquals(setOf("cursor", "codex", "claude:@2"), primo.warned)
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, primo.errors["codex"])
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, primo.errors["claude:@2"])
+        assertEquals("Accesso scaduto", primo.errors["cursor"])   // gli altri errori restano
+        // Secondo controllo: l'errore resta, nessuna notifica nuova.
+        val secondo = credentialIssues(plan, primo.warned, primo.errors)
+        assertEquals(emptyList<String>(), secondo.notify)
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, secondo.errors["codex"])
+        // setCredential("codex") e forgetAccount("claude:@2") tolgono l'id da authWarned (Store.kt): di nuovo una.
+        val terzo = credentialIssues(plan, secondo.warned - "codex" - "claude:@2", secondo.errors)
+        assertEquals(listOf("codex", "claude:@2"), terzo.notify)
+    }
+
+    @Test fun cambiareOTogliereLaCredenzialeRiattivaLAvviso() {
+        val st = kotlin("Store.kt")
+        assertTrue(corpo(st, "fun setCredential(provider: String").contains("authWarned = authWarned - provider"))
+        assertTrue(corpo(st, "fun forgetAccount(id: String)").contains("authWarned = authWarned - id"))
+    }
+
+    @Test fun controlloSegnalaLeCredenzialiNonLeggibili() {
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)"))
+        assertFalse(w.contains(".mapNotNull { s -> store.credential("))
+        assertTrue(w.contains("credentialIssues(plan, warned, errors)"))
+        assertTrue(w.contains("+ plan.unreadable"))
+    }
+
+    // ---------- A2, A3: rinnovo non annullabile, KEEP, «Aggiorna ora» fuori dal thread principale ----------
+
+    /** Il corpo di una funzione: dalla riga con [firma] alla prima riga che chiude allo stesso rientro. */
+    private fun corpo(testo: String, firma: String): String {
+        val righe = testo.lines()
+        val i = righe.indexOfFirst { it.contains(firma) }
+        if (i < 0) throw AssertionError("funzione non trovata: $firma")
+        val rientro = righe[i].takeWhile { it == ' ' }
+        val fine = (i + 1 until righe.size).firstOrNull { righe[it] == "$rientro}" } ?: righe.lastIndex
+        return righe.subList(i, fine + 1).joinToString("\n")
+    }
+
+    @Test fun unToccoSulWidgetNonAnnullaIlControlloInCorso() {
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("ExistingWorkPolicy.KEEP"))
+        assertFalse(w.contains("ExistingWorkPolicy.REPLACE"))
+    }
+
+    @Test fun aggiornaOraGiraNelloScopeDellAppSullIO() {
+        val w = kotlin("UsageWorker.kt")
+        val f = corpo(w, "fun checkFromUi(context: Context, done: () -> Unit)")
+        assertTrue(f.contains("appScope.launch"))
+        assertTrue(f.contains("withContext(Dispatchers.Main) { done() }"))
+        assertTrue(w.contains("private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)"))
+        val refresh = corpo(kotlin("MainActivity.kt"), "private fun refresh()")
+        assertTrue(refresh.contains("UsageChecker.checkFromUi("))
+        assertFalse(refresh.contains("UsageChecker.check("))
+        assertFalse(refresh.contains("scope.launch"))
+    }
+
+    @Test fun aggiornaOraNonTieneVivaLaSchermata() {
+        val refresh = corpo(kotlin("MainActivity.kt"), "private fun refresh()")
+        assertTrue(refresh.contains("java.lang.ref.WeakReference(this)"))
+        val lambda = refresh.substringAfter("UsageChecker.checkFromUi(")
+        assertTrue(lambda.contains("ref.get()?.afterRefresh()"))
+        // Nella lambda niente campi o metodi della schermata: solo il riferimento debole.
+        for (nome in listOf("refreshButton", "render()", "isFinishing", "this@")) assertFalse(nome, lambda.contains(nome))
+    }
+
+    @Test fun rinnoviDiCodexEGrokNonAnnullabili() {
+        val s = kotlin("Services.kt")
+        assertEquals(2, Regex("""rinnovaSenzaAnnullare\(""").findAll(s).count())
+        // Il salvataggio del token rinnovato sta solo dentro la lambda del rinnovo.
+        assertFalse(s.contains("store.updateCredential(id, token.toCredential())"))
+        assertFalse(s.contains("store.updateCredential(id, oauth.toCredential())"))
+        assertEquals(2, Regex("""\{ store\.updateCredential\(id, it\.toCredential\(\)\) \}""").findAll(s).count())
+    }
+
+    // ---------- A4: ogni passo dopo il salvataggio dello stato protetto da solo ----------
+
+    @Test fun passoProtettoRegistraLErroreEFaPartireIlPassoDopo() {
+        val errori = mutableListOf<Pair<String, String>>()
+        val log: (String, Throwable) -> Unit = { n, e -> errori += n to e.javaClass.simpleName }
+        val fatti = mutableListOf<String>()
+        val a: Int? = passoProtetto("Avvisi dei saldi", log) { throw IllegalStateException("rotto") }
+        passoProtetto("Notifiche", log) { fatti += "notifiche" }
+        assertEquals(null, a)
+        assertEquals(listOf("Avvisi dei saldi" to "IllegalStateException"), errori)
+        assertEquals(listOf("notifiche"), fatti)
+        assertEquals(42, passoProtetto("Widget", log) { 42 })
+    }
+
+    @Test fun passoProtettoLasciaRisalireLAnnullamento() {
+        val errori = mutableListOf<String>()
+        val e = runCatching {
+            passoProtetto("Widget", { n, _ -> errori += n }) { throw kotlinx.coroutines.CancellationException("annullato") }
+        }.exceptionOrNull()
+        assertTrue(e is java.util.concurrent.CancellationException)
+        assertTrue(errori.isEmpty())
+    }
+
+    @Test fun dopoIlSalvataggioDelloStatoOgniPassoEProtetto() {
+        val w = kotlin("UsageWorker.kt")
+        val dopo = w.substringAfter("store.state = newState")
+        for (chiamata in listOf("AlertDelivery.deliver(", "SaldiAvvisi.check(", "AvvisiPiu.check(",
+                "UsageWidget.updateAll(context)", "LiveSurfaces.afterCheck(", "Orologio.afterCheck(", "ResetAlarm.update(",
+                "Storico.registra(")) {
+            val righe = dopo.lines().filter { it.contains(chiamata) }
+            assertTrue("$chiamata non trovata dopo store.state = newState", righe.isNotEmpty())
+            for (r in righe) assertTrue("$chiamata non protetta: $r", r.contains("passoProtetto("))
+        }
+    }
+
+    // ---------- A6: ore di silenzio per il disservizio e il riepilogo del lunedì (stessi casi di Windows) ----------
+
+    private val rome: ZoneId = ZoneId.of("Europe/Rome")
+    private fun romeAt(y: Int, mo: Int, d: Int, hh: Int, mm: Int = 0): Instant =
+        ZonedDateTime.of(y, mo, d, hh, mm, 0, 0, rome).toInstant()
+
+    @Test fun disservizioNelSilenzioAspettaEArrivaSeAncoraGrave() {
+        var r = statusAlertAfterQuiet("claude", true, StatusLevel.MAJOR, true, emptySet())
+        assertEquals(StatusAlertRoute(false, setOf("claude")), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, true, r.pending)   // ancora grave nel silenzio
+        assertEquals(StatusAlertRoute(false, setOf("claude")), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, false, r.pending)  // fine del silenzio
+        assertEquals(StatusAlertRoute(true, emptySet()), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, false, r.pending)  // controllo dopo
+        assertEquals(StatusAlertRoute(false, emptySet()), r)
+    }
+
+    @Test fun disservizioFinitoNelSilenzioNonArriva() {
+        var r = statusAlertAfterQuiet("claude", true, StatusLevel.MAJOR, true, setOf("codex"))
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MINOR, true, r.pending)
+        assertEquals(StatusAlertRoute(false, setOf("codex")), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MINOR, false, r.pending)
+        assertFalse(r.post)
+        assertFalse("claude" in r.pending)
+    }
+
+    @Test fun fuoriDalSilenzioComePrima() {
+        assertEquals(StatusAlertRoute(true, emptySet()), statusAlertAfterQuiet("claude", true, StatusLevel.MAJOR, false, emptySet()))
+        assertEquals(StatusAlertRoute(false, emptySet()), statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, false, emptySet()))
+        assertEquals(StatusAlertRoute(false, emptySet()), statusAlertAfterQuiet("claude", false, StatusLevel.NONE, false, emptySet()))
+    }
+
+    @Test fun riepilogoDelLunediDopoLeOreDiSilenzio() {
+        val lungo = QuietHours(true, 22, 10)
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 10, 30), null, lungo, rome))   // prima si perdeva
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 11, 30, 9, 30), null, lungo, rome))           // ancora silenzio
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 11, 30, 7, 59), null, QuietHours(), rome))
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 15, 0), null, QuietHours(), rome))
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 12, 1, 10, 30), null, lungo, rome))           // martedì
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 11, 30, 10, 30), "2026-W49", lungo, rome))
+    }
+
+    @Test fun statoDeiServiziUsaLAttesaDelleOreDiSilenzio() {
+        val s = kotlin("ServiceStatus.kt")
+        assertTrue(s.contains("statusAlertAfterQuiet(src.provider, notify, next.level, quiet, pending)"))
+        assertTrue(s.contains("StatusPrefs.setPending(context, pending.filter { it in activeIds }.toSet())"))
+        val alert = corpo(s, "private fun alert(context: Context")
+        assertFalse(alert.contains("isQuiet("))
+        assertTrue(kotlin("MainActivity.kt").contains("Riepilogo del lunedì (dalle 8, senza suono)"))
+    }
+
+    // ---------- A7: niente decifrature nella schermata; stato dei servizi anche con i soli account ----------
+
+    @Test fun statoDeiServiziContaAncheISoliAccount() {
+        val accesi = setOf("claude", "codex")
+        val salvate = setOf("claude:@2", "cursor", "gemini:@3")
+        val ids = statusActiveIds(listOf("claude", "codex", "cursor", "gemini"), listOf("claude:@2", "gemini:@3"),
+            { it in accesi }, { it in salvate })
+        assertEquals(setOf("claude"), ids)   // solo l'account in più: c'è; cursor e gemini spenti; codex senza credenziali
+        assertEquals(setOf("codex"), statusActiveIds(listOf("codex"), emptyList(), { true }, { it == "codex" }))
+        assertEquals(emptySet<String>(), statusActiveIds(listOf("codex"), listOf("claude:@2"), { true }, { it == "claude:@2" }))
+    }
+
+    @Test fun schermataEStatoDeiServiziSenzaDecifrature() {
+        val render = corpo(kotlin("MainActivity.kt"), "private fun render()")
+        assertFalse(render.contains("store.credential("))
+        assertTrue(render.contains("store.hasCredential(s.id)"))
+        val active = corpo(kotlin("ServiceStatus.kt"), "fun activeIds(context: Context)")
+        assertFalse(active.contains("store.credential("))
+        assertTrue(active.contains("statusActiveIds("))
+    }
+
+    // ---------- A8, A9: righe del registro con ora e formato; resti morti ----------
+
+    @Test fun avvisiInPiuScrivonoNelRegistroConOraEFormato() {
+        val a = kotlin("AvvisiPiu.kt")
+        assertFalse(a.contains("DiagLog.internal(context, \""))
+        for (testo in listOf("Avvisi della riserva", "Avviso «molto spazio»", "Riepilogo del lunedì", "Intervallo della previsione")) {
+            assertTrue(testo, a.contains("DiagLog.internal(context, surfaceErrorLine(now, \"$testo\", it.javaClass.simpleName))"))
+        }
+    }
+
+    @Test fun updaterNonScriveLUltimoControlloMaiLetto() {
+        assertFalse(kotlin("Updater.kt").contains("last_check_ms"))
+    }
+}

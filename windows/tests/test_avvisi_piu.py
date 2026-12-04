@@ -511,7 +511,7 @@ def test_weekly_summary_due():
     s = Settings()
     assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 8, 30), None, s, rome) == "2026-W49"
     assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 9, 59), None, s, rome) == "2026-W49"
-    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 10, 1), None, s, rome) is None
+    assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 10, 1), None, s, rome) == "2026-W49"   # rev. 6: dalle 8
     assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 7, 59), None, s, rome) is None
     assert piu.weekly_summary_due(_rome_at(rome, 2026, 12, 1, 8, 30), None, s, rome) is None      # martedì
     assert piu.weekly_summary_due(_rome_at(rome, 2026, 11, 30, 8, 30), "2026-W49", s, rome) is None   # già mandato

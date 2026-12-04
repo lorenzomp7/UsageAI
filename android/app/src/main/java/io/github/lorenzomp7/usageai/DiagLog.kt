@@ -8,8 +8,8 @@ import java.time.Instant
  * Registro diagnostico sul telefono (mod. 41): le ultime [DIAG_MAX_LINES] risposte dei servizi,
  * già mascherate da [diagLine] (niente password, cookie, token, email o nomi).
  *
- * Sta in filesDir (privato dell'app, escluso dal backup con allowBackup="false") e si copia o si
- * cancella dalla schermata principale. Un errore del registro non deve mai fermare un controllo:
+ * Sta in filesDir (privato dell'app, escluso dal backup e dal passaggio a un telefono nuovo:
+ * data_extraction_rules.xml) e si copia o si cancella dalla schermata principale. Un errore del registro non deve mai fermare un controllo:
  * tutto è dentro runCatching.
  */
 object DiagLog {

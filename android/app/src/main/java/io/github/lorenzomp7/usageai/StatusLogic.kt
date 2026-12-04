@@ -169,3 +169,29 @@ fun statusesFromJson(s: String?): Map<String, ServiceStatus> {
     }
     return out
 }
+
+// ---------- rev. 6 (A6): disservizi gravi e ore di silenzio ----------
+
+/** Esito di una lettura di stato: notificare adesso ([post]) e i servizi con un disservizio in attesa. */
+data class StatusAlertRoute(val post: Boolean, val pending: Set<String>)
+
+/**
+ * Nel silenzio il disservizio aspetta; dopo, arriva solo se è ancora grave (chi si sveglia vuole sapere se c'è
+ * ancora; uno già finito non serve). [notify] è l'esito di [applyStatusRead] (disservizio grave appena iniziato).
+ */
+fun statusAlertAfterQuiet(provider: String, notify: Boolean, level: StatusLevel, quiet: Boolean, pending: Set<String>): StatusAlertRoute =
+    if (quiet) StatusAlertRoute(false, when {
+        notify -> pending + provider
+        level != StatusLevel.MAJOR -> pending - provider
+        else -> pending
+    })
+    else StatusAlertRoute(notify || (provider in pending && level == StatusLevel.MAJOR), pending - provider)
+
+// ---------- rev. 6 (A7): servizi con lo stato da leggere ----------
+
+/**
+ * Servizi accesi con la credenziale propria **o** quella di un loro account in più ([accounts]: id «claude:@2»).
+ * [has] non decifra niente (Store.hasCredential): va bene anche sul thread principale.
+ */
+fun statusActiveIds(services: List<String>, accounts: List<String>, enabled: (String) -> Boolean, has: (String) -> Boolean): Set<String> =
+    services.filter { s -> enabled(s) && (has(s) || accounts.any { accountBase(it) == s && has(it) }) }.toSet()

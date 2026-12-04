@@ -127,6 +127,20 @@ def should_alert_status(old: ServiceStatus | None, new: ServiceStatus) -> bool:
     return new.level == MAJOR and (old is None or old.level != MAJOR)
 
 
+def status_alert_after_quiet(provider: str, notify: bool, level: str, quiet: bool,
+                             pending: set) -> tuple[bool, set]:
+    """Nel silenzio il disservizio aspetta; dopo, arriva solo se è ancora grave (rev. 6, come statusAlertAfterQuiet).
+
+    Restituisce (notificare adesso?, servizi in attesa)."""
+    if quiet:
+        if notify:
+            return False, pending | {provider}
+        if level != MAJOR:
+            return False, pending - {provider}
+        return False, set(pending)
+    return notify or (provider in pending and level == MAJOR), pending - {provider}
+
+
 def status_line(s: ServiceStatus | None) -> str | None:
     if s is None or s.level not in (MINOR, MAJOR):
         return None
@@ -228,7 +242,7 @@ def aggiorna(app, now: datetime, http=None, tz=None) -> dict:
     """Legge le pagine di stato dei servizi configurati e accesi, salva e notifica i disservizi gravi.
 
     Un errore lascia lo stato di prima, che dopo 60 minuti diventa sconosciuto. Restituisce app.status."""
-    from . import quiet, storage
+    from . import conti, quiet, storage
 
     settings = app.settings
     if not settings.status_enabled:
@@ -236,10 +250,15 @@ def aggiorna(app, now: datetime, http=None, tz=None) -> dict:
         return app.status
     path = storage.data_dir() / FILE
     try:
-        old, google_at = from_json(json.loads(path.read_text(encoding="utf-8")))
+        raw = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        old, google_at = {}, None
-    active = {p.id for p, _ in app.active_providers()}
+        raw = {}
+    old, google_at = from_json(raw)
+    # rev. 6: disservizi iniziati nelle ore di silenzio, in attesa della fine (lettura tollerante)
+    attesa_salvata = raw.get("in_attesa") if isinstance(raw, dict) else None
+    in_attesa = {x for x in attesa_salvata if isinstance(x, str)} if isinstance(attesa_salvata, list) else set()
+    # rev. 6: anche i servizi configurati solo con un account in più («claude:@2» → claude)
+    active = {conti.account_base(p.id) for p, _ in app.active_providers()}
     google_now = google_due(google_at, now)
     sources = [s for s in SOURCES if s.provider in active and (not s.google or google_now)]
     if any(s.google for s in sources):
@@ -266,13 +285,16 @@ def aggiorna(app, now: datetime, http=None, tz=None) -> dict:
         # Confronto con il livello salvato senza scadenza: dopo la sospensione lo stesso disservizio non si ripete.
         new, alert = apply_read(old.get(src.provider), read[0], read[1], src.page_url, now)
         updated[src.provider] = new
-        if alert and settings.status_alerts_enabled and not quiet_now:
+        post, in_attesa = status_alert_after_quiet(src.provider, alert, new.level, quiet_now, in_attesa)
+        if post and settings.status_alerts_enabled:
             name = PROVIDER_NAMES.get(src.provider, src.provider)
             desc = (new.text or "Disservizio in corso").rstrip(".")
             app.notify(f"{name}: disservizio in corso", f"{desc}. La pagina di stato è nel menu di UsageAI.")
     try:
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(to_json(updated, google_at), indent=1, ensure_ascii=False), encoding="utf-8")
+        dati = to_json(updated, google_at)
+        dati["in_attesa"] = sorted(in_attesa & active)
+        tmp.write_text(json.dumps(dati, indent=1, ensure_ascii=False), encoding="utf-8")
         tmp.replace(path)
     except OSError:
         log.exception("stato dei servizi non salvato")

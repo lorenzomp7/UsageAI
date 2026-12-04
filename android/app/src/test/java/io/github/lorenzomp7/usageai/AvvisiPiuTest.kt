@@ -292,7 +292,7 @@ class AvvisiPiuTest {
         val q = QuietHours()
         assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 8, 30), null, q, rome))
         assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 9, 59), null, q, rome))
-        assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 10, 1), null, q, rome))
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 10, 1), null, q, rome))   // rev. 6: dalle 8
         assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 7, 59), null, q, rome))
         assertNull(weeklySummaryDue(romeAt(2026, 12, 1, 8, 30), null, q, rome))             // martedì
         assertNull(weeklySummaryDue(romeAt(2026, 11, 30, 8, 30), "2026-W49", q, rome))       // già mandato

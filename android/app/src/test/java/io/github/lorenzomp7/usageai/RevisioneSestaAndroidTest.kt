@@ -59,13 +59,43 @@ class RevisioneSestaAndroidTest {
         }
     }
 
+    /** Specchio di android.security.KeyStoreException (API 33) con gli indicatori di AOSP. */
+    private class FintaKeyStoreException(val transient: Boolean, val system: Boolean, val auth: Boolean, val code: Int) :
+        Exception("Keystore")
+
+    private fun corrotta(e: Throwable): Boolean =
+        (e.cause as? FintaKeyStoreException)?.let { keystoreKeyCorrupted(it.transient, it.system, it.auth, it.code) } ?: false
+
+    private fun getEntryFallito(causa: FintaKeyStoreException): Throwable =
+        java.security.UnrecoverableKeyException("Failed to obtain information about key").apply { initCause(causa) }
+
     @Test fun indicazioneDelKeystoreSuAndroid13() {
-        val e = java.security.UnrecoverableKeyException("load")
-        assertTrue(isPermanentDecryptError(e, transientHint = false))    // il Keystore dice: non passa da solo
-        assertFalse(isPermanentDecryptError(e, transientHint = true))
-        assertFalse(isPermanentDecryptError(e, transientHint = null))   // prima di Android 13: nessuna indicazione
-        // I casi certi restano permanenti anche se l'indicazione dicesse il contrario.
-        assertTrue(isPermanentDecryptError(javax.crypto.AEADBadTagException("tag"), transientHint = true))
+        // Revisione N1: keystore2 che si riavvia dà SYSTEM_ERROR (solo IS_SYSTEM_ERROR, isTransientFailure falso):
+        // la lettura è un errore passeggero, non «rifai l'accesso» al primo controllo.
+        val sistema = FintaKeyStoreException(transient = false, system = true, auth = false, code = 4)
+        assertEquals(CredentialRead.Failed("UnrecoverableKeyException"),
+            readSavedCredential("cifrata", ::corrotta) { throw getEntryFallito(sistema) })
+        // Codice generico senza indicatori (TOO_MANY_OPERATIONS, codici non mappati): passeggero anche lui.
+        assertFalse(keystoreKeyCorrupted(transient = false, systemError = false, needsAuth = false, code = 10))
+        assertFalse(keystoreKeyCorrupted(transient = false, systemError = false, needsAuth = false, code = 0))
+        // Solo la chiave rovinata, non passeggera, non di sistema e senza sblocco, è permanente subito.
+        assertTrue(keystoreKeyCorrupted(transient = false, systemError = false, needsAuth = false, code = KEYSTORE_ERROR_KEY_CORRUPTED))
+        assertFalse(keystoreKeyCorrupted(transient = true, systemError = false, needsAuth = false, code = KEYSTORE_ERROR_KEY_CORRUPTED))
+        assertFalse(keystoreKeyCorrupted(transient = false, systemError = true, needsAuth = false, code = KEYSTORE_ERROR_KEY_CORRUPTED))
+        assertFalse(keystoreKeyCorrupted(transient = false, systemError = false, needsAuth = true, code = KEYSTORE_ERROR_KEY_CORRUPTED))
+        val rovinata = FintaKeyStoreException(transient = false, system = false, auth = false, code = KEYSTORE_ERROR_KEY_CORRUPTED)
+        assertEquals(CredentialRead.Unreadable, readSavedCredential("cifrata", ::corrotta) { throw getEntryFallito(rovinata) })
+        // Senza causa (prima di Android 13 o eccezione senza KeyStoreException): decide il limite.
+        assertFalse(isPermanentDecryptError(java.security.UnrecoverableKeyException("load")))
+        // I casi certi restano permanenti in ogni caso.
+        assertTrue(isPermanentDecryptError(javax.crypto.AEADBadTagException("tag"), keyCorrupted = false))
+    }
+
+    @Test fun indicazioneDelKeystoreSoloPerLaChiaveRovinata() {
+        val st = kotlin("Store.kt")
+        assertFalse(st.contains("keystoreTransientHint"))
+        assertFalse(kotlin("ControlloLogic.kt").contains("transientHint == false"))
+        assertTrue(st.contains("keystoreKeyCorrupted(k.isTransientFailure, k.isSystemError, k.requiresUserAuthentication(), k.numericErrorCode)"))
     }
 
     @Test fun letturaDellaCredenzialeSalvata() {
@@ -82,6 +112,8 @@ class RevisioneSestaAndroidTest {
         assertEquals(CredentialRead.Failed("UnrecoverableKeyException"),
             readSavedCredential("cifrata") { throw java.security.UnrecoverableKeyException("load") })
         assertEquals(CredentialRead.Unreadable,
+            readSavedCredential("cifrata", { true }) { throw java.security.UnrecoverableKeyException("load") })
+        assertEquals(CredentialRead.Failed("UnrecoverableKeyException"),
             readSavedCredential("cifrata", { false }) { throw java.security.UnrecoverableKeyException("load") })
     }
 
@@ -181,8 +213,8 @@ class RevisioneSestaAndroidTest {
     @Test fun storeClassificaGliErroriDiDecifratura() {
         val st = kotlin("Store.kt")
         assertFalse(st.contains("runCatching { Crypto.decrypt(it) }.getOrNull()"))
-        assertTrue(st.contains("readSavedCredential(prefs.getString(\"cred_\$provider\", null), ::keystoreTransientHint)"))
-        assertTrue(st.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU"))
+        assertTrue(st.contains("readSavedCredential(prefs.getString(\"cred_\$provider\", null), ::keystoreSaysCorrupted)"))
+        assertTrue(st.contains("if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false"))
         val w = kotlin("UsageWorker.kt")
         assertTrue(w.contains("for ((id, _) in plan.failed) kept += previous.filter { ownsWindow(id, it) }"))
         assertTrue(w.contains("+ plan.failed.map { it.first }"))

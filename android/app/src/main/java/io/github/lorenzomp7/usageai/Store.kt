@@ -117,7 +117,7 @@ class Store(context: Context, private val accountTag: String? = null) {
 
     /** Rev. 6: la credenziale salvata, distinguendo «non decifrabile per sempre» da un errore passeggero del Keystore. */
     fun readCredential(provider: String): CredentialRead =
-        readSavedCredential(prefs.getString("cred_$provider", null), ::keystoreTransientHint) { Crypto.decrypt(it) }
+        readSavedCredential(prefs.getString("cred_$provider", null), ::keystoreSaysCorrupted) { Crypto.decrypt(it) }
 
     fun credential(provider: String): String? = (readCredential(provider) as? CredentialRead.Readable)?.value
 
@@ -222,11 +222,14 @@ class Store(context: Context, private val accountTag: String? = null) {
 }
 
 /**
- * Da Android 13 il Keystore dice se il suo errore (la causa dell'eccezione) è passeggero; prima null (rev. 6).
+ * Rev. 6 (revisione N1): da Android 13 il Keystore dice, nella causa dell'eccezione, se la chiave è rovinata per
+ * sempre (keystoreKeyCorrupted); prima, o senza quella causa, falso: decide il limite di controlli e tempo.
  */
-private fun keystoreTransientHint(e: Throwable): Boolean? =
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) (e.cause as? android.security.KeyStoreException)?.isTransientFailure()
-    else null
+private fun keystoreSaysCorrupted(e: Throwable): Boolean {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return false
+    val k = e.cause as? android.security.KeyStoreException ?: return false
+    return keystoreKeyCorrupted(k.isTransientFailure, k.isSystemError, k.requiresUserAuthentication(), k.numericErrorCode)
+}
 
 private object Crypto {
     private const val ALIAS = "usageai_session_key"

@@ -24,38 +24,49 @@ sealed class CredentialRead {
     data class Failed(val errorClass: String) : CredentialRead()
 }
 
+/** android.security.KeyStoreException.ERROR_KEY_CORRUPTED (API 33): la chiave salvata nel Keystore è rovinata. */
+const val KEYSTORE_ERROR_KEY_CORRUPTED = 7
+
+/**
+ * Rev. 6 (revisione N1): vero se l'indicazione del Keystore (KeyStoreException della causa, da Android 13) dice
+ * che la chiave è rovinata per sempre: codice ERROR_KEY_CORRUPTED e l'errore non è passeggero, non è del sistema e
+ * non aspetta lo sblocco. «isTransientFailure() falso» da solo non basta: AOSP lo dà anche a SYSTEM_ERROR
+ * (keystore2 che si riavvia), TOO_MANY_OPERATIONS e a ogni codice senza indicatori, che passano da soli.
+ */
+fun keystoreKeyCorrupted(transient: Boolean, systemError: Boolean, needsAuth: Boolean, code: Int): Boolean =
+    !transient && !systemError && !needsAuth && code == KEYSTORE_ERROR_KEY_CORRUPTED
+
 /**
  * Vero per gli errori di decifratura che non passano da soli (rev. 6, revisione):
  * - tag GCM sbagliato (AEADBadTagException: chiave diversa, telefono nuovo) o padding non valido (BadPaddingException);
  * - dato salvato rovinato o in un formato non valido (IllegalArgumentException: Base64, IV mancante);
  * - configurazione del dispositivo (NoSuchAlgorithmException, NoSuchPaddingException, InvalidAlgorithmParameterException);
- * - chiave invalidata (KeyPermanentlyInvalidatedException di Android, riconosciuta per nome: questo file è puro).
- * Gli altri sono passeggeri fino al limite di controlli di fila: IllegalBlockSizeException, UnrecoverableKeyException
- * e InvalidKeyException semplice il Keystore le lancia anche per errori temporanei. [transientHint] è l'indicazione
- * del Keystore da Android 13 (KeyStoreException.isTransientFailure della causa; null se non c'è): «false» rende
- * permanente subito, «true» non toglie mai i casi certi sopra.
+ * - chiave invalidata (KeyPermanentlyInvalidatedException di Android, riconosciuta per nome: questo file è puro);
+ *   la riconosce solo quando nasce in cipher.init: in getEntry AOSP la trasforma in UnrecoverableKeyException senza
+ *   causa, che passa per il limite come gli altri errori del Keystore;
+ * - [keyCorrupted]: il Keystore dice che la chiave è rovinata ([keystoreKeyCorrupted]).
+ * Gli altri sono passeggeri fino al limite (CREDENTIAL_FAIL_LIMIT e CREDENTIAL_FAIL_MIN_MS): IllegalBlockSizeException,
+ * UnrecoverableKeyException e InvalidKeyException semplice il Keystore le lancia anche per errori temporanei.
  */
-fun isPermanentDecryptError(e: Throwable, transientHint: Boolean? = null): Boolean {
-    val certo = e is javax.crypto.BadPaddingException || e is IllegalArgumentException ||
+fun isPermanentDecryptError(e: Throwable, keyCorrupted: Boolean = false): Boolean =
+    e is javax.crypto.BadPaddingException || e is IllegalArgumentException ||
         e is java.security.NoSuchAlgorithmException || e is javax.crypto.NoSuchPaddingException ||
-        e is java.security.InvalidAlgorithmParameterException || isKeyPermanentlyInvalidated(e)
-    return certo || transientHint == false
-}
+        e is java.security.InvalidAlgorithmParameterException || isKeyPermanentlyInvalidated(e) || keyCorrupted
 
 /** KeyPermanentlyInvalidatedException di Android (o una sua sottoclasse), riconosciuta per nome semplice. */
 fun isKeyPermanentlyInvalidated(e: Throwable): Boolean =
     generateSequence<Class<*>>(e.javaClass) { it.superclass }.any { it.simpleName == "KeyPermanentlyInvalidatedException" }
 
 /**
- * Legge [saved] (null = niente di salvato, senza decifrare) e classifica l'errore di [decrypt]; [transientHint] dà
- * l'indicazione del Keystore per l'eccezione (vedi [isPermanentDecryptError]).
+ * Legge [saved] (null = niente di salvato, senza decifrare) e classifica l'errore di [decrypt]; [keyCorrupted] dice
+ * se per il Keystore la chiave è rovinata (vedi [isPermanentDecryptError]).
  */
-inline fun readSavedCredential(saved: String?, transientHint: (Throwable) -> Boolean? = { null }, decrypt: (String) -> String): CredentialRead {
+inline fun readSavedCredential(saved: String?, keyCorrupted: (Throwable) -> Boolean = { false }, decrypt: (String) -> String): CredentialRead {
     if (saved == null) return CredentialRead.Missing
     return try {
         CredentialRead.Readable(decrypt(saved))
     } catch (e: Exception) {
-        if (isPermanentDecryptError(e, transientHint(e))) CredentialRead.Unreadable else CredentialRead.Failed(e.javaClass.simpleName)
+        if (isPermanentDecryptError(e, keyCorrupted(e))) CredentialRead.Unreadable else CredentialRead.Failed(e.javaClass.simpleName)
     }
 }
 

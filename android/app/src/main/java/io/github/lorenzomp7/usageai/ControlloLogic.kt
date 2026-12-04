@@ -25,3 +25,10 @@ fun credentialPlan(ids: List<String>, has: (String) -> Boolean, read: (String) -
     }
     return CredentialPlan(readable, unreadable)
 }
+
+/**
+ * Esegue [blocco]; un errore (non un annullamento) va a [onError] con [nome] e dà null (rev. 6, A4). Dopo il
+ * salvataggio dello stato ogni passo del controllo è protetto da solo: un errore non toglie gli altri.
+ */
+inline fun <T> passoProtetto(nome: String, onError: (String, Throwable) -> Unit, blocco: () -> T): T? =
+    try { blocco() } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { onError(nome, e); null }

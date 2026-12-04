@@ -118,7 +118,9 @@ object UsageChecker {
         val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
         val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState
-        Storico.registra(context, fresh, now)   // mod. 21: storico di 30 giorni
+        // rev. 6 (A4): da qui ogni passo è protetto da solo; un errore va nel registro e gli altri partono lo stesso
+        val logErr: (String, Throwable) -> Unit = { n, e -> DiagLog.internal(context, surfaceErrorLine(Instant.now(), n, e.javaClass.simpleName)) }
+        passoProtetto("Storico", logErr) { Storico.registra(context, fresh, now) }   // mod. 21: storico di 30 giorni
         store.credentialChanged = store.credentialChanged - changed
         // I servizi spenti spariscono da schermata e widget (la credenziale resta salvata).
         // mod. 3 e 54: schermata e widget leggono le finestre già con giorni di uso e ritmo recente
@@ -127,11 +129,13 @@ object UsageChecker {
         store.errors = errors.filterKeys { it in activeIds }
         store.authWarned = warned
         store.lastCheck = now.toEpochMilli()
-        ResetAlarm.update(context, now)   // mod. 57
-        AlertDelivery.deliver(context, alerts + SaldiAvvisi.check(context, store.lastWindows, now) + AvvisiPiu.check(context, store.lastWindows, store.state, now), store.lastWindows, now)   // mod. 5, 26, 38; mod. 52; mod. 43, 44, 55, 58
-        UsageWidget.updateAll(context)
-        LiveSurfaces.afterCheck(context, store.lastWindows, now)   // mod. 25, 28, 39
-        Orologio.afterCheck(context, store.lastWindows, now)   // mod. 30
+        passoProtetto("Allarme del reset", logErr) { ResetAlarm.update(context, now) }   // mod. 57
+        val saldi: List<Alert> = passoProtetto("Avvisi dei saldi", logErr) { SaldiAvvisi.check(context, store.lastWindows, now) } ?: emptyList()   // mod. 52
+        val piu: List<Alert> = passoProtetto("Avvisi in più", logErr) { AvvisiPiu.check(context, store.lastWindows, store.state, now) } ?: emptyList()   // mod. 43, 44, 55, 58
+        passoProtetto("Notifiche", logErr) { AlertDelivery.deliver(context, alerts + saldi + piu, store.lastWindows, now) }   // mod. 5, 26, 38
+        passoProtetto("Widget", logErr) { UsageWidget.updateAll(context) }
+        passoProtetto("Barra di stato e Tasker", logErr) { LiveSurfaces.afterCheck(context, store.lastWindows, now) }   // mod. 25, 28, 39
+        passoProtetto("Orologio", logErr) { Orologio.afterCheck(context, store.lastWindows, now) }   // mod. 30
     }
 }
 

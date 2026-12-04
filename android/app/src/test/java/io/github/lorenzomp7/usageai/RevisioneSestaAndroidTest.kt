@@ -105,4 +105,39 @@ class RevisioneSestaAndroidTest {
         assertFalse(s.contains("store.updateCredential(id, oauth.toCredential())"))
         assertEquals(2, Regex("""\{ store\.updateCredential\(id, it\.toCredential\(\)\) \}""").findAll(s).count())
     }
+
+    // ---------- A4: ogni passo dopo il salvataggio dello stato protetto da solo ----------
+
+    @Test fun passoProtettoRegistraLErroreEFaPartireIlPassoDopo() {
+        val errori = mutableListOf<Pair<String, String>>()
+        val log: (String, Throwable) -> Unit = { n, e -> errori += n to e.javaClass.simpleName }
+        val fatti = mutableListOf<String>()
+        val a: Int? = passoProtetto("Avvisi dei saldi", log) { throw IllegalStateException("rotto") }
+        passoProtetto("Notifiche", log) { fatti += "notifiche" }
+        assertEquals(null, a)
+        assertEquals(listOf("Avvisi dei saldi" to "IllegalStateException"), errori)
+        assertEquals(listOf("notifiche"), fatti)
+        assertEquals(42, passoProtetto("Widget", log) { 42 })
+    }
+
+    @Test fun passoProtettoLasciaRisalireLAnnullamento() {
+        val errori = mutableListOf<String>()
+        val e = runCatching {
+            passoProtetto("Widget", { n, _ -> errori += n }) { throw kotlinx.coroutines.CancellationException("annullato") }
+        }.exceptionOrNull()
+        assertTrue(e is java.util.concurrent.CancellationException)
+        assertTrue(errori.isEmpty())
+    }
+
+    @Test fun dopoIlSalvataggioDelloStatoOgniPassoEProtetto() {
+        val w = kotlin("UsageWorker.kt")
+        val dopo = w.substringAfter("store.state = newState")
+        for (chiamata in listOf("AlertDelivery.deliver(", "SaldiAvvisi.check(", "AvvisiPiu.check(",
+                "UsageWidget.updateAll(context)", "LiveSurfaces.afterCheck(", "Orologio.afterCheck(", "ResetAlarm.update(",
+                "Storico.registra(")) {
+            val righe = dopo.lines().filter { it.contains(chiamata) }
+            assertTrue("$chiamata non trovata dopo store.state = newState", righe.isNotEmpty())
+            for (r in righe) assertTrue("$chiamata non protetta: $r", r.contains("passoProtetto("))
+        }
+    }
 }

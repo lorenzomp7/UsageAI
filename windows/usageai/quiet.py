@@ -8,6 +8,8 @@ dopo la fine del silenzio.
 from __future__ import annotations
 
 import json
+import os
+import threading
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -124,6 +126,10 @@ def load_queue(folder: Path) -> list[dict]:
 
 def save_queue(folder: Path, queue: list[dict]) -> None:
     path = Path(folder) / QUEUE_FILE
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(queue, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")   # rev. 6: nome unico per thread
+    try:
+        tmp.write_text(json.dumps(queue, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, path)
+    except BaseException:
+        tmp.unlink(missing_ok=True)
+        raise

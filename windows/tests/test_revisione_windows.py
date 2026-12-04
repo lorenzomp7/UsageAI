@@ -7,6 +7,7 @@ import pytest
 
 from usageai import riquadro
 from usageai.core import Settings
+from spia_tk import spia_finestre
 
 
 # ---------- mod. 48: riquadro ----------
@@ -55,10 +56,11 @@ def test_riquadro_non_resta_radice_predefinita_e_le_impostazioni_salvano(monkeyp
     gc.collect()
     from usageai import settings_ui
     from usageai.providers import PROVIDERS
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     app = SimpleNamespace(settings=Settings(hud_enabled=True), all_windows=lambda: [])
     _riquadro_acceso(app)
     try:
-        assert tk._default_root is None   # il Tk del riquadro non è la radice predefinita
+        assert getattr(tk, "_default_root", None) is None   # il Tk del riquadro non è la radice predefinita
         trovati: dict = {}
         vero_bottone = settings_ui.ttk.Button
 
@@ -101,6 +103,7 @@ def test_riquadro_non_resta_radice_predefinita_e_le_impostazioni_salvano(monkeyp
         assert "7" in trovati["campi"] and "9000" in trovati["campi"] and "3" in trovati["campi"]
         assert [(s.interval_min, s.server_port, s.balance_low, s.forecast_enabled) for s in salvate] == \
             [(7, 9000, 3.0, False)]
+        assert ("UsageAI · Impostazioni", True) in finestre
         assert riquadro.attivo()   # il riquadro è rimasto acceso
     finally:
         _spegni_riquadro(app)
@@ -242,6 +245,7 @@ def _impostazioni_gemini_cli(monkeypatch, configured, spunta):
     import gc as gcmod
     from usageai import settings_ui
     from usageai.providers import PROVIDERS
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     trovati: dict = {}
     vero_bottone, vero_check = settings_ui.ttk.Button, settings_ui.ttk.Checkbutton
 
@@ -278,6 +282,7 @@ def _impostazioni_gemini_cli(monkeypatch, configured, spunta):
         trovati.pop("salva", None)
         trovati.pop("spunta", None)
         gcmod.collect()
+    assert ("UsageAI · Impostazioni", True) in finestre
     return trovati.get("iniziale"), salvate
 
 

@@ -338,8 +338,15 @@ def test_check_lock_is_reentrant_for_credential_change(tmp_path, monkeypatch):
     from usageai import app as app_mod
     monkeypatch.setenv("APPDATA", str(tmp_path))
     a = app_mod.UsageApp(providers=[], http=object(), tray=None)
-    with a._check_lock:
-        a.forget_provider("claude")       # dentro on_save il lock è già preso: non deve bloccarsi
+    import threading
+
+    def come_on_save():
+        with a._check_lock:
+            a.forget_provider("claude")   # dentro on_save il lock è già preso: non deve bloccarsi
+    t = threading.Thread(target=come_on_save, daemon=True)   # rev. 6 (Q-T2): con un tempo massimo
+    t.start()
+    t.join(5)
+    assert not t.is_alive()
 
 
 def test_settings_window_keeps_fields_it_does_not_show(monkeypatch):

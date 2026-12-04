@@ -18,6 +18,7 @@ import pytest
 from usageai import costi, prezzi, storico, storage
 from usageai.core import Settings, Window
 from usageai.storico import Punto
+from spia_tk import spia_finestre
 
 UTC = timezone.utc
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)   # venerdì
@@ -622,8 +623,9 @@ def test_cambio_non_valido_torna_al_default(tmp_path, monkeypatch):
     assert s.eur_per_usd == 0.95 and s.cost_enabled is False
 
 
-def test_finestre_storico_e_costi_si_aprono_e_chiudono(tmp_path):
+def test_finestre_storico_e_costi_si_aprono_e_chiudono(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     from usageai.costi_ui import open_costi
     from usageai.storico_ui import open_storico
     c, x = copia_dati(tmp_path)
@@ -635,3 +637,4 @@ def test_finestre_storico_e_costi_si_aprono_e_chiudono(tmp_path):
         open_costi(r, 0.92, attivo=False, _autoclose_ms=300)
     except tk.TclError as e:  # nessun display (Linux senza X)
         pytest.skip(f"nessun display: {e}")
+    assert finestre == [("UsageAI · Storico", True), ("UsageAI · Storico", True), ("UsageAI · Costo stimato", True)]

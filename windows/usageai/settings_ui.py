@@ -4,12 +4,14 @@ Ogni avviso e ogni servizio ha il suo interruttore.
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import replace
 
 import tkinter as tk
 from tkinter import messagebox, ttk
 
+from . import tkicona
 from .core import Settings, parse_thresholds
 from .workdays import WORK_DAY_OPTIONS
 
@@ -187,6 +189,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     con dentro solo i servizi modificati. I servizi spenti stanno in settings.disabled_providers.
     """
     root = tk.Tk()
+    tkicona.imposta_icona(root)   # rev. 6: icona di UsageAI, non la piuma di Tk
     if _autoclose_ms:          # solo per il test automatico su GitHub Actions
         root.after(_autoclose_ms, root.destroy)
     root.title("UsageAI · Impostazioni")
@@ -270,14 +273,14 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     # mod. 43: riserva dei periodi lunghi, una per tutti i servizi
     ttk.Label(alerts, text="Riserva settimanale (periodi lunghi)").grid(row=r, column=0, sticky="w", pady=(8, 0))
     reserve_labels = {0: "Nessuna", 10: "10%", 20: "20%", 30: "30%"}
-    reserve_var = tk.StringVar(value=reserve_labels.get(settings.reserve_pct, "Nessuna"))
+    reserve_var = tk.StringVar(master=root, value=reserve_labels.get(settings.reserve_pct, "Nessuna"))
     ttk.Combobox(alerts, textvariable=reserve_var, values=list(reserve_labels.values()), state="readonly",
                  width=18).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
     note("Avviso quando mancano 5 punti alla riserva e quando ci entri.")
     roomy_var = check("Molto spazio nella sessione: avviso a metà sessione se sei sotto il 15%",
                       settings.roomy_alerts_enabled)   # mod. 58
-    weekly_var = check("Riepilogo del lunedì (fra le 8 e le 10)", settings.weekly_summary_enabled)   # mod. 44
+    weekly_var = check("Riepilogo del lunedì (dalle 8)", settings.weekly_summary_enabled)   # mod. 44
     reset_var = check("Avviso di reset: una finestra quasi esaurita è di nuovo disponibile",
                       settings.reset_alerts_enabled)
     status_var = check("Stato dei servizi: pallino giallo o rosso quando un servizio ha problemi in corso",
@@ -325,14 +328,15 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     record_var = check("Salva le risposte dei servizi con campi nuovi (pulite da token ed email) "
                        "per migliorare l'app", settings.record_responses)
     # mod. 31: icona con il numero oppure con due barrette (sessione sopra, periodo lungo sotto)
-    icon_styles = {"numero": "Numero: % del periodo lungo più consumato",
+    icon_styles = {"numero": "Numero: % della finestra più critica",
                    "barrette": "Due barrette: sessione sopra, periodo lungo sotto"}
     ttk.Label(alerts, text="Icona nella barra").grid(row=r, column=0, sticky="w", pady=(8, 0))
     icon_var = tk.StringVar(master=root, value=icon_styles.get(settings.icon_style, icon_styles["numero"]))
     ttk.Combobox(alerts, textvariable=icon_var, values=list(icon_styles.values()), state="readonly",
                  width=48).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
-    note("Numero: colore dalla finestra più critica (arancione dal 60%, rosso dall'85%). Barrette: "
+    note("Numero: la finestra più critica (prima l'esaurita, poi quella che finisce prima del reset, poi la più "
+         "alta); colore dalla finestra più consumata (arancione dal 60%, rosso dall'85%). Barrette: "
          "periodo lungo = settimana o mese; verde sotto il 50%, arancione dal 50%, rosso dall'80%.")
     # mod. 12: costo stimato dai log locali e cambio $/€
     cost_var = check("Costo stimato dai log di Claude Code e Codex (solo su questo PC)", settings.cost_enabled)
@@ -408,7 +412,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     acc_row = 1
     for acc in conti.parse_accounts(settings.accounts):
         pid = conti.account_id(acc["service"], acc["n"])
-        tv = tk.BooleanVar(value=False)
+        tv = tk.BooleanVar(master=root, value=False)
         ttk.Checkbutton(acc_tab, text=f"Togli «{nomi.get(acc['service'], acc['service'])} · {acc['name']}»",
                         variable=tv).grid(row=acc_row, column=0, columnspan=2, sticky="w", pady=(6, 0))
         togli_vars[pid] = tv
@@ -423,8 +427,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     servizi_acc = [(p.name, p.id) for p in providers
                    if not conti.is_account_id(p.id) and p.id not in conti.SENZA_ACCOUNT
                    and (configured.get(p.id) or auto.get(p.id))]
-    acc_service_var = tk.StringVar(value=servizi_acc[0][0] if servizi_acc else "")
-    acc_name_var, acc_cred_var = tk.StringVar(), tk.StringVar()
+    acc_service_var = tk.StringVar(master=root, value=servizi_acc[0][0] if servizi_acc else "")
+    acc_name_var, acc_cred_var = tk.StringVar(master=root), tk.StringVar(master=root)
     for i, (label, widget) in enumerate((
             ("Servizio", ttk.Combobox(acc_tab, textvariable=acc_service_var, values=[n for n, _ in servizi_acc],
                                       state="readonly", width=30)),
@@ -526,7 +530,13 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
             elif pid in remove_vars and remove_vars[pid].get():
                 creds[pid] = None
         creds.update(account_creds)   # mod. 20 e 60: credenziali degli account aggiunti (None = account tolto)
-        on_save(new, creds, auto_var.get())
+        try:
+            on_save(new, creds, auto_var.get())
+        except Exception as e:
+            logging.getLogger("usageai").exception("salvataggio delle Impostazioni non riuscito")
+            messagebox.showerror("Salvataggio non riuscito",
+                                 f"{type(e).__name__}: {e}\nI dettagli sono in usageai.log.", parent=root)
+            return
         root.destroy()
 
     btns = ttk.Frame(outer)

@@ -65,10 +65,6 @@ def window_owner(w) -> str:
     return candidate if is_account_id(candidate) and w.key.startswith(candidate + ":") else w.provider
 
 
-def owns_window(pid: str, w) -> bool:
-    return window_owner(w) == pid
-
-
 def valid_name(name) -> bool:
     """Nome dell'account: da 1 a 20 caratteri (senza spazi ai lati), senza «:» «;» «,» «=» e senza a capo."""
     return (isinstance(name, str) and name == name.strip() and 1 <= len(name) <= 20

@@ -75,10 +75,14 @@ class LinkError(Exception):
 
 # ---------- dati della barra ----------
 
-def claude_dir() -> Path:
-    """Cartella di configurazione di Claude Code: CLAUDE_CONFIG_DIR se impostata, altrimenti ~/.claude."""
-    custom = os.environ.get("CLAUDE_CONFIG_DIR")
-    return Path(custom).expanduser() if custom else Path.home() / ".claude"
+def claude_dir(env=os.environ, home: Path | None = None) -> Path:
+    """Cartella di configurazione di Claude Code: CLAUDE_CONFIG_DIR se impostata, altrimenti ~/.claude.
+    Con più cartelle separate da virgola (come per ccusage) vale la prima (rev. 6, D11); il costo stimato
+    (costi.py) le legge tutte."""
+    for d in (env.get("CLAUDE_CONFIG_DIR") or "").split(","):
+        if d.strip():
+            return Path(d.strip()).expanduser()
+    return (home or Path.home()) / ".claude"
 
 
 def _number(v) -> float | None:

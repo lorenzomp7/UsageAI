@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import json
 import logging
+import socket
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -21,6 +23,7 @@ log = logging.getLogger("usageai")
 INDIRIZZO = "127.0.0.1"
 PORTA_PREDEFINITA = 8787
 PORTA_MIN, PORTA_MAX = 1024, 65535
+MAX_CONNESSIONI = 8   # rev. 6: le altre si chiudono subito (ogni connessione muta tiene un thread 10 s)
 
 
 def host_valido(host: str | None, porta: int) -> bool:
@@ -122,8 +125,31 @@ class _Server(ThreadingHTTPServer):
     allow_reuse_address = False   # su Windows permetterebbe a due programmi la stessa porta
 
     def __init__(self, porta: int, app):
+        self._posti = threading.BoundedSemaphore(MAX_CONNESSIONI)   # rev. 6
+        self.avviato = threading.Event()   # serve_forever partito: solo allora shutdown() non si blocca
         super().__init__((INDIRIZZO, porta), _Gestore)
         self.app = app
+
+    def server_bind(self):
+        if hasattr(socket, "SO_EXCLUSIVEADDRUSE"):   # Windows: nessun altro programma sulla stessa porta
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
+    def process_request(self, request, client_address):
+        if not self._posti.acquire(blocking=False):
+            self.shutdown_request(request)   # troppe connessioni insieme: questa si chiude subito
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._posti.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._posti.release()
 
 
 _lock = threading.Lock()
@@ -141,11 +167,21 @@ def ferma() -> None:
         _ferma()
 
 
+def _servi(s) -> None:
+    s.avviato.set()
+    s.serve_forever()
+
+
 def _ferma() -> None:
+    """Non si blocca mai (rev. 6, D8): shutdown() solo se serve_forever è partito, e al massimo 5 secondi in tutto."""
     s = _attivo.pop("server", None)
     if s is not None:
+        fine = time.monotonic() + 5
         try:
-            s.shutdown()
+            if s.avviato.wait(2):
+                t = threading.Thread(target=s.shutdown, daemon=True)
+                t.start()
+                t.join(max(0.0, fine - time.monotonic()))
         finally:
             s.server_close()
         log.info("server locale fermato")
@@ -169,5 +205,5 @@ def applica(app) -> None:
             app.notify(f"UsageAI: la porta {porta} è occupata", "Cambia porta nelle Impostazioni (Server locale).")
             return
         _attivo["server"] = s
-        threading.Thread(target=s.serve_forever, name="usageai-server", daemon=True).start()
+        threading.Thread(target=_servi, args=(s,), name="usageai-server", daemon=True).start()
         log.info("server locale su http://%s:%d/usage", INDIRIZZO, porta)

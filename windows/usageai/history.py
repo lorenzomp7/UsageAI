@@ -106,7 +106,3 @@ def enrich(w: Window, ws: WindowState | None, work_days: int, now: datetime, tz=
     r = _recent_rate(ws.samples, now, w.is_long, wd, tz) if ws is not None and w.length is not None else None
     return replace(w, recent_per_hour=r[0] if r else None, recent_hours=r[1] / _HOUR_MS if r else None,
                    work_days=wd)
-
-
-def enrich_all(windows: list[Window], state: dict, work_days: int, now: datetime, tz=None) -> list[Window]:
-    return [enrich(w, state.get(w.key), work_days, now, tz) for w in windows]

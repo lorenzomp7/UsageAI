@@ -58,6 +58,7 @@ log = logging.getLogger("usageai")
 # dà errore e la notifica non parte. Si contano le unità UTF-16, come fa Windows.
 TRAY_TEXT_MAX = 255
 TRAY_TITLE_MAX = 63
+TRAY_TIP_MAX = 127   # szTip WCHAR[128], in unità UTF-16
 
 
 def _utf16_len(s: str) -> int:
@@ -77,6 +78,15 @@ def _fit(s: str, limit: int) -> str:
 def _default_http():
     from curl_cffi import requests as creq   # impronta TLS di Chrome: passa i controlli anti-bot
     return creq.Session(impersonate="chrome")
+
+
+def _auto_credential(p):
+    """auto_credential() che non ferma mai controlli, stato e Impostazioni (rev. 6)."""
+    try:
+        return p.auto_credential()
+    except Exception:
+        log.exception("%s: credenziale del PC non letta", getattr(p, "id", "?"))
+        return None
 
 
 class UsageApp:
@@ -136,7 +146,7 @@ class UsageApp:
         for p in self.providers:
             if p.id in self.settings.disabled_providers:
                 continue
-            cred = storage.get_credential(p.id) or p.auto_credential()
+            cred = storage.get_credential(p.id) or _auto_credential(p)
             if cred:
                 out.append((p, cred))
         return out
@@ -186,9 +196,18 @@ class UsageApp:
         self.last_check = now
         storico.registra(storage.data_dir(), fresh, now)   # mod. 21
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
-        alerts = alerts + saldi.avvisi(self, now)   # mod. 52
-        alerts = alerts + piu.avvisi(self, now)   # mod. 43, 44, 55, 58
-        storage.save_state(self.state, self.caches)
+        try:
+            alerts = alerts + saldi.avvisi(self, now)   # mod. 52
+        except Exception:
+            log.exception("avvisi dei saldi non calcolati")
+        try:
+            alerts = alerts + piu.avvisi(self, now)   # mod. 43, 44, 55, 58
+        except Exception:
+            log.exception("avvisi in più non calcolati")
+        try:
+            storage.save_state(self.state, self.caches)
+        except OSError:
+            log.exception("stato non salvato: gli avvisi partono lo stesso")
         self.deliver(alerts, now)   # mod. 5, 38
         return alerts
 
@@ -200,8 +219,16 @@ class UsageApp:
             except Exception:
                 log.exception("errore inatteso")
                 self.general_error = "Errore inatteso: vedi usageai.log"
-            self.refresh_tray()
-            self._wake.wait(self.next_wait())
+            try:
+                self.refresh_tray()
+            except Exception:
+                log.exception("icona non aggiornata")
+            try:
+                wait = self.next_wait()
+            except Exception:
+                log.exception("attesa non calcolata: riprovo fra 5 minuti")
+                wait = 300.0
+            self._wake.wait(wait)
             self._wake.clear()
 
     def next_wait(self) -> float:
@@ -225,7 +252,10 @@ class UsageApp:
             self.windows.pop(pid, None)
             if pid == "claude":
                 statusline.forget_session(self)
-            storage.save_state(self.state, self.caches)
+            try:
+                storage.save_state(self.state, self.caches)
+            except OSError:
+                log.exception("stato non salvato")
 
     def forget_account(self, pid: str) -> None:
         """Account in più tolto o nuovo (mod. 20 e 60): dimentica stato, finestre, errore, storico e avvisi in coda
@@ -249,7 +279,10 @@ class UsageApp:
                     quiet.save_queue(storage.data_dir(), kept)
                 except OSError:
                     log.exception("coda del silenzio non salvata")
-            storage.save_state(self.state, self.caches)
+            try:
+                storage.save_state(self.state, self.caches)
+            except OSError:
+                log.exception("stato non salvato")
 
     def deliver(self, alerts: list, now: datetime) -> None:
         """Mostra gli avvisi di un controllo (mod. 38): nelle ore di silenzio solo quelli critici, gli altri
@@ -334,8 +367,8 @@ class UsageApp:
             elif p.id in self.errors:
                 parts.append(f"{p.name} ⚠")
         if not parts:
-            return f"UsageAI · {self.general_error}"[:127] if self.general_error else "UsageAI"
-        return ("UsageAI · " + " · ".join(parts))[:127]
+            return _fit(f"UsageAI · {self.general_error}", TRAY_TIP_MAX) if self.general_error else "UsageAI"
+        return _fit("UsageAI · " + " · ".join(parts), TRAY_TIP_MAX)
 
     def menu_lines(self) -> list[str]:
         now = datetime.now(timezone.utc)
@@ -409,6 +442,9 @@ class UsageApp:
             from .settings_ui import open_settings
 
             def on_save(new_settings, credentials: dict, autostart: bool):
+                for value in credentials.values():   # rev. 6: prima di cambiare qualcosa, niente salvataggio a metà
+                    if value:
+                        storage.controlla_credenziale(value)
                 cambiati = conti.account_cambiati(self.settings.accounts, new_settings.accounts)   # mod. 20 e 60
                 self.settings = new_settings
                 if self._con_account:   # mod. 20 e 60: account aggiunti o tolti
@@ -431,9 +467,12 @@ class UsageApp:
                 self.refresh_now()
 
             configured = {p.id: storage.get_credential(p.id) is not None for p in self.providers}
-            auto = {p.id: p.auto_credential() is not None for p in self.providers}
+            auto = {p.id: _auto_credential(p) is not None for p in self.providers}
             open_settings(self.settings, self.providers, configured, auto,
                           storage.autostart_enabled(), on_save)
+        except Exception:
+            log.exception("Impostazioni non aperte")
+            self.notify("UsageAI: Impostazioni non aperte", "Errore inatteso: i dettagli sono in usageai.log.")
         finally:
             gc.collect()   # Variable e cicli di Tk si cancellano in questo thread, non in quello del riquadro
             self._settings_open.release()
@@ -457,6 +496,8 @@ class UsageApp:
     def open_update(self, *_):
         if self.update_info:
             webbrowser.open(self.update_info["exe"])
+            log.info("impronta attesa %s", self.update_info["sha256"])
+            self.notify(*updater.testo_impronta(self.update_info))   # rev. 6, D9
 
     # ---------- registro diagnostico (mod. 41) ----------
 
@@ -523,12 +564,6 @@ class UsageApp:
         """Scarica pricing.json dalla repo (al massimo ogni 6 ore); lo chiama costi.loop prima della scansione."""
         return prezzi.aggiorna(storage.data_dir())
 
-    def open_prezzi_personali(self, *_):
-        try:
-            prezzi.apri_personali(storage.data_dir())
-        except OSError:
-            log.exception("prezzi personali non aperti")
-
     # ---------- riquadro sempre in primo piano (mod. 48) ----------
 
     def toggle_riquadro(self, *_):
@@ -542,6 +577,8 @@ class UsageApp:
 
 def run():
     import pystray
+    import tkinter
+    tkinter.NoDefaultRoot()   # rev. 6: ogni Var e immagine ha il suo master (finestre in thread diversi)
 
     logging.basicConfig(
         filename=storage.data_dir() / "usageai.log", level=logging.INFO,

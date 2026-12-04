@@ -76,7 +76,7 @@ Valgono per tutti i servizi. **Ogni opzione si accende e si spegne da sola** (Wi
 | Ore di silenzio | spento | Di notte (23-7 di default) le notifiche non critiche aspettano la fine e arrivano in un solo riassunto |
 | Controlla <servizio> | acceso se configurato | Un singolo servizio; la credenziale resta salvata |
 | Avvia con Windows (solo Windows) | spento | L'avvio automatico |
-| Icona nella barra (solo Windows) | numero | Il numero è la % del periodo lungo più consumato, colorata secondo la finestra più critica (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
+| Icona nella barra (solo Windows) | numero | Il numero è la % della **finestra più critica** (prima l'esaurita, poi quella che finisce prima del reset, poi la più alta), il colore viene dalla finestra **più consumata** (arancione dal 60%, rosso dall'85%). Le due barrette mostrano la sessione sopra e il periodo lungo (settimana o mese) sotto, con una scala propria: verde sotto il 50%, arancione dal 50%, rosso dall'80% |
 | Costo stimato (solo Windows) | acceso | La stima in € dai log locali di Claude Code e Codex e la riga nel menu |
 | Controllo adattivo (solo Windows) | spento | L'intervallo che cambia da solo fra 2 e 30 minuti secondo l'uso (vedi sotto) |
 | Server locale (solo Windows) | spento | I valori in JSON su `http://127.0.0.1:8787/usage`, solo per i programmi di questo PC |
@@ -261,7 +261,7 @@ Passando dalla versione 1 (solo Claude) le soglie, lo stato e il login di Claude
 ## Aggiornare le app
 
 - **Android**: all'apertura e una volta al giorno l'app legge `update-android.json` dalla release «Ultima build». Se c'è una versione più nuova arriva **una notifica per versione** (canale «Aggiornamenti»); in fondo alla schermata principale, sezione «Aggiornamenti», vedi la versione installata e quella disponibile, e il pulsante «Controlla aggiornamenti». All'apertura, una versione nuova mai vista apre una volta la finestra di aggiornamento. Premendo «Installa» l'app scarica l'APK, controlla che lo **SHA-256** sia quello pubblicato e che la **firma** sia uguale a quella dell'app installata, poi Android chiede conferma (se l'app nel frattempo è finita in background, la conferma arriva come notifica). Un APK scaricato male, diverso da quello pubblicato o firmato con un'altra chiave viene rifiutato. Finché la chiave di firma resta segreta, questo protegge anche da un APK costruito ad arte. La prima volta Android chiede di consentire a UsageAI l'installazione di app sconosciute. Dati e credenziali restano. L'installazione parte solo da un pulsante nell'app, mai da sola.
-- **Windows**: all'avvio e ogni 24 ore l'app legge `update-windows.json`. Se c'è un exe più nuovo ricevi una notifica e nel menu dell'icona compare **«Nuova versione disponibile (build N): scarica»**, che apre il download. Chiudi UsageAI e sostituisci il vecchio `UsageAI.exe` nello stesso posto (così l'avvio automatico e il collegamento a Claude Code continuano a funzionare).
+- **Windows**: all'avvio e ogni 24 ore l'app legge `update-windows.json`. Se c'è un exe più nuovo ricevi una notifica e nel menu dell'icona compare **«Nuova versione disponibile (build N): scarica»**, che apre il download. Chiudi UsageAI e sostituisci il vecchio `UsageAI.exe` nello stesso posto (così l'avvio automatico e il collegamento a Claude Code continuano a funzionare). Dopo il clic arriva un fumetto con l'impronta SHA-256 del file: con `certutil -hashfile UsageAI-<N>.exe SHA256` (il nome del file scaricato) controlli che sia quello pubblicato. Nelle ore di silenzio l'avviso aspetta la fine.
 - Ogni build di GitHub Actions ha un numero che cresce da solo: su Android il `versionCode` è 1000 + numero della build, su Windows il numero della build è dentro l'exe. Solo dai push su `main` la release riceve l'APK o l'exe con il numero nel nome (`UsageAI-1057.apk`, `UsageAI-57.exe`, tenuti gli ultimi 3), poi il file JSON che li indica, poi le copie con il nome fisso `UsageAI.apk` e `UsageAI.exe` per lo scaricamento a mano. Su `main` un build già partito non viene annullato da un push nuovo, e la pubblicazione si ferma se il numero non è più alto di quello già pubblicato.
 - Per lo sviluppo: le build locali hanno `versionCode` 7 (`assembleDebug` è firmata con `debug.keystore`, `assembleRelease` esce senza firma) e non si installano sopra quelle di GitHub senza disinstallare; l'exe avviato con `python main.py` non avvisa mai.
 
@@ -294,6 +294,7 @@ Ogni servizio ha le istruzioni anche dentro l'app (Windows: Impostazioni → sch
 - **xAI (API)**: su console.x.ai → Settings → Management Keys crea una chiave di gestione con la lettura della fatturazione. Incolla il team ID, uno spazio e la chiave (per esempio `team-123 xai-…`). Le chiavi delle API normali non funzionano. È un servizio diverso da Grok (abbonamento SuperGrok).
 - **DeepInfra**: crea una chiave API su deepinfra.com/dash e incollala.
 - **fal**: su fal.ai/dashboard/keys crea una chiave con il permesso di lettura della fatturazione (preset BILLING o READONLY) e incollala.
+- Su Windows le credenziali molto lunghe (per esempio i cookie interi di chatgpt.com o gemini.google.com) si salvano divise in più voci della Gestione credenziali («UsageAI», `cred:<servizio>#1`, `#2`…): non cancellarle a mano una per una.
 
 ## Claude Code: limiti dalla barra di stato (solo Windows)
 
@@ -308,6 +309,7 @@ Se usi [Claude Code](https://code.claude.com/docs/en/statusline), UsageAI può l
 - Il comando deve funzionare sia in Git Bash sia in PowerShell, quindi senza virgolette: se il percorso di `%APPDATA%` contiene spazi o lettere accentate (es. nome utente «Lorenzo M»), UsageAI usa il nome corto di Windows (8.3, es. `C:/Users/LORENZ~1/…`) o `~/AppData/…`; se nessuno dei due va, «Collega» lo dice e non cambia nulla.
 - Se «Scollega» non trova la barra salvata (`%APPDATA%\UsageAI\statusline-originale.json`), non tocca `settings.json` e indica l'ultima copia di sicurezza da ripristinare a mano.
 - Se la barra di prima si aggiornava a tempo (`refreshInterval`), con UsageAI lo fa al massimo ogni 30 secondi.
+- Con `CLAUDE_CONFIG_DIR` impostata UsageAI usa quella cartella; se ne contiene più d'una separate da virgola (come per ccusage), la barra usa la prima e il costo stimato le legge tutte.
 - Claude Code usa la barra con questa precedenza: impostazioni gestite dall'organizzazione, poi `.claude/settings.local.json` e `.claude/settings.json` del progetto, poi `~/.claude/settings.json` (quella che cambia UsageAI). Se una delle prime ha una barra propria, vince quella. La barra resta vuota anche nelle cartelle non ancora considerate attendibili da Claude Code o con `disableAllHooks`.
 
 ## Storico
@@ -396,7 +398,7 @@ crediti) hanno `percent` vuoto e il testo in `info`. **Perché solo questo PC**:
 (mai alla rete), accetta solo le richieste con `Host: 127.0.0.1:<porta>` o `localhost:<porta>` (così una pagina web
 non può leggerlo con un trucco DNS), non manda intestazioni CORS e non contiene credenziali: solo percentuali,
 reset ed errori come nel menu. Per questo non serve un token. Una connessione che non manda niente si chiude dopo 10
-secondi. Se la porta è occupata arriva una notifica (se le notifiche sono accese) e una riga nel registro: cambiala
+secondi. Al massimo 8 connessioni insieme: le altre si chiudono subito. Se la porta è occupata arriva una notifica (se le notifiche sono accese) e una riga nel registro: cambiala
 nelle Impostazioni.
 
 **Riquadro sempre in primo piano** (menu dell'icona → «Riquadro sempre in primo piano»; spento di default; idea di

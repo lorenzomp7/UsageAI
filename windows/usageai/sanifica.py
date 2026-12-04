@@ -75,6 +75,17 @@ def _uuid_finto(valore: str, tabella: dict[str, str]) -> str:
     return tabella[valore]
 
 
+def _numero_finto(valore, tabella: dict):
+    """Rev. 6 (D13): stesso numero vero → stesso numero finto (900001, 900002…), dello stesso tipo."""
+    chiave = f"#{valore}"
+    if chiave not in tabella:
+        tabella[chiave] = 900000 + sum(1 for k in tabella if k.startswith("#")) + 1
+    return type(valore)(tabella[chiave])
+
+
+CHIAVI_TELEFONO = ("phone", "telefono")
+
+
 def pulisci_testo(s: str, ids: dict[str, str]) -> str:
     s = RE_JWT.sub("<rimosso>", s)
     s = RE_CHIAVE.sub("<rimosso>", s)
@@ -84,19 +95,25 @@ def pulisci_testo(s: str, ids: dict[str, str]) -> str:
 
 
 def pulisci(obj, ids: dict[str, str], chiave: str = ""):
-    """Copia di obj senza segreti. Numeri e booleani restano (sono i dati che servono ai test)."""
+    """Copia di obj senza segreti. Numeri e booleani restano (sono i dati che servono ai test), tranne i numeri
+    sotto chiavi di identificativi (numero finto stabile) e di telefono (rev. 6, D13)."""
     low = chiave.lower()
     if isinstance(obj, dict):
         return {k: pulisci(v, ids, k) for k, v in obj.items()}
     if isinstance(obj, list):
         return [pulisci(v, ids, chiave) for v in obj]
     if isinstance(obj, str):
-        if any(k in low for k in CHIAVI_SEGRETE):
+        if any(k in low for k in CHIAVI_SEGRETE + CHIAVI_TELEFONO):
             return "<rimosso>"
         tecnico = any(t in low for t in NOMI_TECNICI)
         if not tecnico and any(k in low for k in CHIAVI_ID):
             return _segnaposto(obj, ids, "id")
         return pulisci_testo(obj, ids)
+    if isinstance(obj, (int, float)) and not isinstance(obj, bool):
+        if any(k in low for k in CHIAVI_TELEFONO):
+            return "<rimosso>"
+        if not any(t in low for t in NOMI_TECNICI) and any(k in low for k in CHIAVI_ID):
+            return _numero_finto(obj, ids)
     return obj
 
 

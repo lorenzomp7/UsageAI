@@ -25,8 +25,6 @@ def test_account_keys_and_owner():
     assert acc.key == "claude:@2:five_hour" and acc.label == "Lavoro · five_hour" and acc.provider == "claude"
     assert acc.full_label == "Claude · Lavoro · five_hour"
     assert conti.window_owner(main) == "claude" and conti.window_owner(acc) == "claude:@2"
-    assert conti.owns_window("claude", main) and not conti.owns_window("claude", acc)
-    assert conti.owns_window("claude:@2", acc) and not conti.owns_window("claude:@2", main)
     odd = Window("claude", "claude:@x:five_hour", "x", 1, None, None)
     assert conti.window_owner(odd) == "claude"
     assert conti.is_account_id("claude:@2") and not conti.is_account_id("claude")

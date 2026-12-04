@@ -19,6 +19,9 @@ data class Complicazione(
     /** Valore dell'anello (RANGED_VALUE da 0 a 100): oltre il 100% l'anello è pieno, il testo dice il valore vero. */
     val valoreAnello: Float get() = pct.coerceIn(0, 100).toFloat()
 
+    /** Vero finché il dato vale ([validaFino] escluso): scaduto, il servizio manda «nessun dato» senza aspettare il quadrante. */
+    fun valida(now: Instant): Boolean = now.isBefore(validaFino)
+
     companion object {
         /**
          * Revisione B3, punto 2: per quanto il quadrante mostra il dato senza un invio nuovo dal telefono (che manda
@@ -29,13 +32,14 @@ data class Complicazione(
 
         /**
          * Revisione B3, punto 6: titolo breve fisso per ogni servizio del telefono (PROVIDER_NAMES nel modulo app),
-         * al massimo 6 caratteri, perché il testo breve di una complicazione deve stare sotto i 7. Il nome intero
-         * resta nella descrizione per i lettori di schermo. Un servizio nuovo va aggiunto qui (lo controlla il test).
+         * al massimo 7 caratteri come dice la documentazione del titolo (il limite «meno di 7» vale per il testo, cioè
+         * «82%»): il nome intero quando ci sta, un'abbreviazione leggibile per i nomi lunghi. Il nome intero resta
+         * nella descrizione per i lettori di schermo. Un servizio nuovo va aggiunto qui (lo controlla il test).
          */
         val TITOLI: Map<String, String> = linkedMapOf(
             "Claude" to "Claude", "ChatGPT/Codex" to "GPT", "Gemini" to "Gemini", "Cursor" to "Cursor",
-            "Copilot" to "Copilt", "OpenCode" to "OpCode", "Amp" to "Amp", "Windsurf" to "WSurf",
-            "Perplexity" to "Pplx", "Grok" to "Grok", "Mistral" to "Mistrl", "OpenRouter" to "OpRout",
+            "Copilot" to "Copilot", "OpenCode" to "OpenC.", "Amp" to "Amp", "Windsurf" to "Windsrf",
+            "Perplexity" to "Pplx", "Grok" to "Grok", "Mistral" to "Mistral", "OpenRouter" to "OpenR.",
             "Kimi Code" to "Kimi", "z.ai" to "z.ai", "DeepSeek" to "DSeek", "Moonshot (API)" to "Moon",
             "xAI (API)" to "xAI", "DeepInfra" to "DInfra", "fal" to "fal",
         )
@@ -43,16 +47,16 @@ data class Complicazione(
 }
 
 /**
- * Titolo breve per il quadrante, al massimo 6 caratteri. Il telefono manda «<servizio> <finestra>» («ChatGPT/Codex
+ * Titolo breve per il quadrante, al massimo 7 caratteri. Il telefono manda «<servizio> <finestra>» («ChatGPT/Codex
  * 5 h», «Claude Lavoro · 5 h»): per i servizi noti l'abbreviazione fissa di [Complicazione.TITOLI] («GPT»), con il
- * nome più lungo che combacia; per gli altri la prima parola, tagliata a 6.
+ * nome più lungo che combacia; per gli altri la prima parola, tagliata a 7.
  */
 fun titoloComplicazione(nome: String): String {
     val t: String = nome.trim()
     val noto: String? = Complicazione.TITOLI.keys.filter { t == it || t.startsWith("$it ") }.maxByOrNull { it.length }
     if (noto != null) return Complicazione.TITOLI.getValue(noto)
     val primo: String = t.substringBefore(' ').ifEmpty { t }
-    return primo.take(6)
+    return primo.take(7)
 }
 
 /**

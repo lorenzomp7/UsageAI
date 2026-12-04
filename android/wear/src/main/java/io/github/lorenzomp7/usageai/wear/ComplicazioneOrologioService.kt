@@ -25,8 +25,10 @@ class ComplicazioneOrologioService : ComplicationDataSourceService() {
         listener: ComplicationDataSourceService.ComplicationRequestListener,
     ) {
         val spento: Boolean = DatiOrologioPrefs.spento(this)
+        // Un dato già scaduto (nessun invio dal telefono da 3 ore, o reset passato) diventa subito «nessun dato»,
+        // senza dipendere da come il quadrante tratta la scadenza.
         val c: Complicazione? = runCatching {
-            datiComplicazione(leggiDatiTile(DatiOrologioPrefs.json(this)), spento)
+            datiComplicazione(leggiDatiTile(DatiOrologioPrefs.json(this)), spento)?.takeIf { it.valida(java.time.Instant.now()) }
         }.getOrNull()
         listener.onComplicationData(dato(request.complicationType, c, conScadenza = true))
     }

@@ -1,6 +1,7 @@
 package io.github.lorenzomp7.usageai.wear
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -29,17 +30,22 @@ class ComplicazioneLogicTest {
         assertNull(datiComplicazione(dati(), spento = false))
     }
 
-    @Test fun titoloAlMassimoSeiCaratteriConAbbreviazioniFisse() {
-        // Revisione B3, punto 6: il testo breve deve stare sotto i 7 caratteri; il nome intero resta nella descrizione.
+    @Test fun titoloAlMassimoSetteCaratteriConAbbreviazioniFisse() {
+        // Il titolo al massimo 7 caratteri (documentazione ufficiale; «meno di 7» vale solo per il testo); il nome
+        // intero resta nella descrizione.
         assertEquals("GPT", titoloComplicazione("ChatGPT/Codex 5 h"))
         assertEquals("Claude", titoloComplicazione("Claude Lavoro · 5 h"))
         assertEquals("Pplx", titoloComplicazione("Perplexity mese"))
         assertEquals("Kimi", titoloComplicazione("Kimi Code 5 h"))
         assertEquals("Moon", titoloComplicazione("Moonshot (API) saldo"))
         assertEquals("Amp", titoloComplicazione("Amp"))
-        assertEquals("Copilt", titoloComplicazione("  Copilot mese"))
-        // Un servizio sconosciuto: la prima parola, al massimo 6 caratteri.
-        assertEquals("Sconos", titoloComplicazione("Sconosciuto 5 h"))
+        assertEquals("Copilot", titoloComplicazione("  Copilot mese"))
+        assertEquals("Mistral", titoloComplicazione("Mistral mese"))
+        assertEquals("OpenR.", titoloComplicazione("OpenRouter saldo"))
+        assertEquals("OpenC.", titoloComplicazione("OpenCode 5 h"))
+        assertEquals("Windsrf", titoloComplicazione("Windsurf mese"))
+        // Un servizio sconosciuto: la prima parola, al massimo 7 caratteri.
+        assertEquals("Sconosc", titoloComplicazione("Sconosciuto 5 h"))
         assertEquals("GPT", datiComplicazione(dati(RigaTile("ChatGPT/Codex 5 h", 82, null)), spento = false)!!.titolo)
         assertEquals("ChatGPT/Codex 5 h, 82%", datiComplicazione(dati(RigaTile("ChatGPT/Codex 5 h", 82, null)), spento = false)!!.descrizione)
     }
@@ -49,7 +55,10 @@ class ComplicazioneLogicTest {
         val rel = "src/main/java/io/github/lorenzomp7/usageai/UsageLogic.kt"
         val f = listOf(File("../app/$rel"), File("app/$rel"), File("android/app/$rel")).first { it.exists() }
         val blocco = f.readText().substringAfter("val PROVIDER_NAMES = linkedMapOf(").substringBefore("\n)")
-        return Regex("\"[a-z]+\" to \"([^\"]+)\"").findAll(blocco).map { it.groupValues[1] }.toList()
+        // Qualunque chiave (anche con cifre); e tante voci quante righe con « to » nell'elenco.
+        val nomi = Regex("\"[^\"]+\" to \"([^\"]+)\"").findAll(blocco).map { it.groupValues[1] }.toList()
+        assertEquals(blocco.lines().count { " to \"" in it }, nomi.size)
+        return nomi
     }
 
     @Test fun ogniServizioNotoHaUnTitoloBreveFisso() {
@@ -58,12 +67,29 @@ class ComplicazioneLogicTest {
         for (n in nomi) {
             val atteso: String? = Complicazione.TITOLI[n]
             assertTrue("$n senza abbreviazione fissa in Complicazione.TITOLI", atteso != null)
-            assertTrue("$n → $atteso", atteso!!.length in 1..6)
+            assertTrue("$n → $atteso", atteso!!.length in 1..7)
             // Il telefono manda «<servizio> <finestra>»: il titolo è quello fisso, anche per un account in più.
             assertEquals(n, atteso, titoloComplicazione("$n 5 h"))
             assertEquals(n, atteso, titoloComplicazione("$n Lavoro · sett."))
             assertEquals(n, atteso, titoloComplicazione(n))
         }
+    }
+
+    @Test fun ilTestoStaSottoISetteCaratteri() {
+        // Il testo breve («82%») deve stare sotto i 7 caratteri: la percentuale arriva al massimo a 999.
+        for (p in listOf(0, 7, 82, 100, 120, 999, -3)) {
+            val t = datiComplicazione(dati(RigaTile("Claude 5 h", p, null)), spento = false)!!.testo
+            assertTrue(t, t.length < 7)
+        }
+    }
+
+    @Test fun datoScadutoNonSiMostra() {
+        // Revisione delle correzioni, punto 3: dopo validaFino il servizio manda «nessun dato» da sé.
+        val c = datiComplicazione(dati(RigaTile("Claude 5 h", 82, null)), spento = false)!!
+        assertTrue(c.valida(t))
+        assertTrue(c.valida(c.validaFino.minusSeconds(1)))
+        assertFalse(c.valida(c.validaFino))
+        assertFalse(c.valida(c.validaFino.plusSeconds(3600)))
     }
 
     @Test fun oltreCentoIlTestoRestaMaLAnelloSiFermaACento() {

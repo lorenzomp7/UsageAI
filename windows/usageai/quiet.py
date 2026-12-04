@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import os
 import threading
+import time
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -100,10 +101,17 @@ def summary(items: list[dict]) -> tuple[str, str] | None:
     return title, "\n".join(lines)
 
 
+# Rev. 6 (CI Windows): su Windows un os.replace su silenzio.json mentre un altro thread lo scrive o lo legge dà
+# PermissionError; il nome unico del temporaneo non basta. Un lock per letture e scritture della coda.
+_coda = threading.Lock()
+
+
 def load_queue(folder: Path) -> list[dict]:
     """Legge la coda; un file mancante o rovinato vale come coda vuota."""
     try:
-        raw = json.loads((Path(folder) / QUEUE_FILE).read_text(encoding="utf-8"))
+        with _coda:
+            testo = (Path(folder) / QUEUE_FILE).read_text(encoding="utf-8")
+        raw = json.loads(testo)
     except (OSError, ValueError):
         return []
     out = []
@@ -125,11 +133,22 @@ def load_queue(folder: Path) -> list[dict]:
 
 
 def save_queue(folder: Path, queue: list[dict]) -> None:
+    """Scrittura atomica come storage._write_json: lock, temporaneo con nome unico, replace ritentato fino a 5 volte
+    (50 ms) se il file è aperto da un altro programma (antivirus, OneDrive); se fallisce il temporaneo si cancella."""
     path = Path(folder) / QUEUE_FILE
-    tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")   # rev. 6: nome unico per thread
-    try:
-        tmp.write_text(json.dumps(queue, indent=2, ensure_ascii=False), encoding="utf-8")
-        os.replace(tmp, path)
-    except BaseException:
-        tmp.unlink(missing_ok=True)
-        raise
+    testo = json.dumps(queue, indent=2, ensure_ascii=False)
+    with _coda:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")   # rev. 6: nome unico
+        try:
+            tmp.write_text(testo, encoding="utf-8")
+            for tentativo in range(5):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    if tentativo == 4:
+                        raise
+                    time.sleep(0.05)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise

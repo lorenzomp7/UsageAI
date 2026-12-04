@@ -698,6 +698,83 @@ def test_coda_del_silenzio_scritta_da_piu_thread(tmp_path):
     assert not list(tmp_path.glob("*.tmp"))
 
 
+def _come_windows(monkeypatch, quiet):
+    """os.replace e la lettura di silenzio.json come su Windows: PermissionError se un'altra scrittura o lettura dello
+    stesso file è in corso (sul runner il nome unico del temporaneo non bastava)."""
+    import pathlib
+    occupato = threading.Lock()
+    vero_replace, vera_lettura = os.replace, pathlib.Path.read_text
+
+    def replace(a, b):
+        if not occupato.acquire(blocking=False):
+            raise PermissionError(13, "Access is denied")
+        try:
+            time.sleep(0.001)
+            return vero_replace(a, b)
+        finally:
+            occupato.release()
+
+    def lettura(self, *a, **k):
+        if self.name != quiet.QUEUE_FILE:
+            return vera_lettura(self, *a, **k)
+        if not occupato.acquire(blocking=False):
+            raise PermissionError(13, "Access is denied")
+        try:
+            time.sleep(0.001)
+            return vera_lettura(self, *a, **k)
+        finally:
+            occupato.release()
+    monkeypatch.setattr(quiet.os, "replace", replace)
+    monkeypatch.setattr(pathlib.Path, "read_text", lettura)
+
+
+def test_coda_del_silenzio_da_piu_thread_come_su_windows(tmp_path, monkeypatch):
+    from usageai import quiet
+    _come_windows(monkeypatch, quiet)
+    quiet.save_queue(tmp_path, [{"key": "k", "title": "t", "text": "", "at": 1.0}])
+    errori, vuote = [], []
+
+    def scrivi(n):
+        for i in range(50):
+            try:
+                quiet.save_queue(tmp_path, [{"key": f"k{n}:{i}", "title": "t", "text": "", "at": 1.0}])
+            except Exception as e:   # noqa: BLE001
+                errori.append(e)
+
+    def leggi():
+        for _ in range(100):
+            if quiet.load_queue(tmp_path) == []:
+                vuote.append(1)   # una coda letta vuota per errore si riscriverebbe vuota: avvisi persi
+    ts = [threading.Thread(target=scrivi, args=(n,)) for n in range(3)] + [threading.Thread(target=leggi)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert errori == [] and vuote == []
+    assert len(quiet.load_queue(tmp_path)) == 1
+    assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_coda_del_silenzio_ritenta_se_il_file_e_bloccato(tmp_path, monkeypatch):
+    """Antivirus o OneDrive tengono aperto silenzio.json per un attimo: replace ritentato, come storage._write_json."""
+    from usageai import quiet
+    monkeypatch.setattr(quiet.time, "sleep", lambda s: None, raising=False)
+    vero, volte = os.replace, {"n": 0}
+
+    def replace(a, b):
+        volte["n"] += 1
+        if volte["n"] <= 2:
+            raise PermissionError(13, "Access is denied")
+        return vero(a, b)
+    monkeypatch.setattr(quiet.os, "replace", replace)
+    quiet.save_queue(tmp_path, [{"key": "k", "title": "t", "text": "", "at": 1.0}])
+    assert [e["key"] for e in quiet.load_queue(tmp_path)] == ["k"] and volte["n"] == 3
+    monkeypatch.setattr(quiet.os, "replace", lambda a, b: (_ for _ in ()).throw(PermissionError(13, "x")))
+    with pytest.raises(PermissionError):
+        quiet.save_queue(tmp_path, [])
+    assert not list(tmp_path.glob("*.tmp"))
+
+
 def test_credenziale_vecchio_formato_a_voce_singola(keyring_finto):
     keyring_finto.voci[("UsageAI", "cred:codex")] = "x" * 1200   # salvata prima della divisione
     assert storage.get_credential("codex") == "x" * 1200

@@ -251,3 +251,58 @@ def test_replace_ritentato_su_permission_error(tmp_path, monkeypatch):
     with pytest.raises(PermissionError):
         storage._write_json(tmp_path / "state.json", {"b": 2})
     assert not list(tmp_path.glob("*.tmp"))
+
+
+# ---------- 3. Suggerimento dell'icona e ciclo protetto (W3, D5) ----------
+
+def test_suggerimento_dell_icona_entro_127_unita_utf16(tmp_path, monkeypatch):
+    servizi = [ServizioFinto(f"s{i}", f"Servizio {i} · Lavoro 🚀🚀🚀", [finestra(f"s{i}", "Sessione", 40)])
+               for i in range(6)]
+    a, _ = app_finta(tmp_path, monkeypatch, servizi, {f"s{i}": "k" for i in range(6)})
+    a.check_once()
+    t = a.tooltip()
+    assert app_mod._utf16_len(t) <= 127
+    assert t.endswith("…")
+    a.windows.clear()
+    a.general_error = "🚀" * 100
+    assert app_mod._utf16_len(a.tooltip()) <= 127
+
+
+def test_ciclo_dei_controlli_sopravvive_a_icona_e_attesa_rotte(tmp_path, monkeypatch):
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+
+    class TrayRotto(TrayFinto):
+        @property
+        def title(self):
+            return ""
+
+        @title.setter
+        def title(self, v):
+            raise ValueError("string too long")
+    a.tray = TrayRotto()
+    controlli = []
+    monkeypatch.setattr(a, "check_once", lambda: controlli.append(1))
+    monkeypatch.setattr(a, "check_status", lambda: None)
+    attese = []
+
+    def next_wait_rotto():
+        if len(attese) == 0:
+            raise RuntimeError("bug")
+        return 1.0
+    monkeypatch.setattr(a, "next_wait", next_wait_rotto)
+
+    class Sveglia:
+        def wait(self, s):
+            attese.append(s)
+            if len(attese) >= 2:
+                a._stop.set()
+
+        def clear(self):
+            pass
+
+        def set(self):
+            pass
+    a._wake = Sveglia()
+    a.loop()
+    assert len(controlli) == 2
+    assert attese[0] == 300.0

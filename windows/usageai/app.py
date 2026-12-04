@@ -58,6 +58,7 @@ log = logging.getLogger("usageai")
 # dà errore e la notifica non parte. Si contano le unità UTF-16, come fa Windows.
 TRAY_TEXT_MAX = 255
 TRAY_TITLE_MAX = 63
+TRAY_TIP_MAX = 127   # szTip WCHAR[128], in unità UTF-16
 
 
 def _utf16_len(s: str) -> int:
@@ -209,8 +210,16 @@ class UsageApp:
             except Exception:
                 log.exception("errore inatteso")
                 self.general_error = "Errore inatteso: vedi usageai.log"
-            self.refresh_tray()
-            self._wake.wait(self.next_wait())
+            try:
+                self.refresh_tray()
+            except Exception:
+                log.exception("icona non aggiornata")
+            try:
+                wait = self.next_wait()
+            except Exception:
+                log.exception("attesa non calcolata: riprovo fra 5 minuti")
+                wait = 300.0
+            self._wake.wait(wait)
             self._wake.clear()
 
     def next_wait(self) -> float:
@@ -349,8 +358,8 @@ class UsageApp:
             elif p.id in self.errors:
                 parts.append(f"{p.name} ⚠")
         if not parts:
-            return f"UsageAI · {self.general_error}"[:127] if self.general_error else "UsageAI"
-        return ("UsageAI · " + " · ".join(parts))[:127]
+            return _fit(f"UsageAI · {self.general_error}", TRAY_TIP_MAX) if self.general_error else "UsageAI"
+        return _fit("UsageAI · " + " · ".join(parts), TRAY_TIP_MAX)
 
     def menu_lines(self) -> list[str]:
         now = datetime.now(timezone.utc)

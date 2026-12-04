@@ -3,10 +3,15 @@ name: Build Windows
 on:
   push:
     branches: [main, main_claude]
-    paths: ["windows/**", "fixtures/**", "tools/**", ".github/workflows/build-windows.yml"]
+    paths: ["windows/**", "fixtures/**", "tools/**", "pricing.json", ".github/workflows/build-windows.yml"]
   pull_request:
-    paths: ["windows/**", "fixtures/**", "tools/**"]
+    paths: ["windows/**", "fixtures/**", "tools/**", "pricing.json"]
   workflow_dispatch:
+    inputs:
+      forza:
+        description: "Pubblica anche senza modifiche all'app"
+        type: boolean
+        default: false
 
 # Sola lettura: solo il job che pubblica può scrivere nella release.
 permissions:
@@ -21,15 +26,55 @@ concurrency:
 jobs:
   build:
     runs-on: windows-latest
+    # Rev. 6 (Q-CI3, D34): «false» quando l'app non è cambiata dal commit pubblicato (il job pubblica allora non parte).
+    outputs:
+      pubblica: ${{ steps.serve.outputs.pubblica }}
     defaults:
       run:
         working-directory: windows
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # tutta la storia: serve a «Serve pubblicare?» per confrontare con il commit pubblicato
 
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+
+      # Rev. 6 (Q-CI3, D34): si pubblica solo se l'app è cambiata rispetto al commit pubblicato (campo «commit» di
+      # update-windows.json). Test, fixture, strumenti, pricing.json e workflow da soli compilano e provano, ma non
+      # producono un exe nuovo con l'avviso d'aggiornamento. «Run workflow» con «forza» pubblica comunque. Quando non
+      # si sa (JSON o commit mancante) si pubblica. I percorsi che non esistono non danno errore.
+      - name: Serve pubblicare?
+        id: serve
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORZA: ${{ inputs.forza && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          percorsi=(windows/usageai windows/main.py windows/barra.py windows/assets windows/requirements.txt)
+          pubblica=true
+          commit=""
+          if [ "$FORZA" = "true" ]; then
+            echo "::notice::«forza»: pubblico anche senza modifiche all'app"
+          else
+            if gh release download ultima-build --pattern update-windows.json --output pubblicato-prima.json 2>/dev/null; then
+              commit=$(python -c 'import json; v = json.load(open("pubblicato-prima.json", encoding="utf-8")).get("commit", ""); print(v if isinstance(v, str) else "")' || true)
+              rm -f pubblicato-prima.json
+            fi
+            if [ -z "$commit" ] || ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
+              echo "Commit pubblicato sconosciuto (${commit:-nessuno}): pubblico."
+            elif git diff --quiet "$commit" HEAD -- "${percorsi[@]}"; then
+              pubblica=false
+              echo "::notice::Nessuna modifica all'app dal commit pubblicato $commit: niente EXE nuovo"
+            else
+              echo "L'app è cambiata dal commit pubblicato $commit: pubblico."
+            fi
+          fi
+          echo "pubblica=$pubblica" >> "$GITHUB_OUTPUT"
 
       - name: Dipendenze
         run: |
@@ -188,7 +233,7 @@ jobs:
   # Pubblica nella release: solo su main, unico job con il permesso di scrittura.
   pubblica:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.pubblica != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: write

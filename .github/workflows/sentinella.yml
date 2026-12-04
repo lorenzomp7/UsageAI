@@ -1,7 +1,8 @@
 name: Sentinella build
 
 # Rete di sicurezza: se un push su main non ha fatto partire le build (succede con alcuni
-# push fatti da app e integrazioni), questa le avvia da sola entro mezz'ora.
+# push fatti da app e integrazioni), questa le avvia da sola al suo giro (programmato ogni mezz'ora, ma GitHub lo
+# ritarda: di solito poche volte al giorno). Una build già fallita sullo stesso commit non si rilancia (rev. 6, Q-CI1).
 on:
   schedule:
     - cron: "17,47 * * * *"
@@ -26,8 +27,9 @@ jobs:
         run: |
           set -euo pipefail
           head=$(git rev-parse HEAD)
+          # $2: i percorsi che fanno partire quel workflow (gli stessi di «on.push.paths», rev. 6 Q-CI3 e Q-CI5).
           check() {
-            local workflow=$1 dir=$2
+            local workflow=$1 paths=$2
             # Se c'è già una build in coda o in corso, non faccio nulla.
             active=$(gh run list --workflow "$workflow" --branch main --limit 5 \
               --json status --jq '[.[] | select(.status != "completed")] | length')
@@ -36,12 +38,24 @@ jobs:
             last=$(gh run list --workflow "$workflow" --branch main --status success --limit 1 \
               --json headSha --jq '.[0].headSha // ""')
             if [ "$last" = "$head" ]; then echo "$workflow: già compilato $head"; return; fi
+            # $paths senza virgolette, apposta: un percorso per parola.
+            # shellcheck disable=SC2086
             if [ -n "$last" ] && git cat-file -e "$last" 2>/dev/null \
-               && git diff --quiet "$last" "$head" -- "$dir" fixtures tools ".github/workflows/$workflow"; then
-              echo "$workflow: nessuna modifica in $dir da $last"; return
+               && git diff --quiet "$last" "$head" -- $paths; then
+              echo "$workflow: nessuna modifica in $paths da $last"; return
+            fi
+            # Rev. 6 (Q-CI1): una build di questo commit già finita male (fallita o annullata) non si rilancia,
+            # altrimenti la Sentinella la riavvierebbe a ogni giro. Una volta sola; poi serve un commit nuovo
+            # oppure «Run workflow» a mano.
+            tried=$(gh run list --workflow "$workflow" --branch main --limit 20 \
+              --json headSha,status,conclusion \
+              --jq "[.[] | select(.headSha == \"$head\" and .status == \"completed\" and .conclusion != \"success\")] | length")
+            if [ "$tried" != "0" ]; then
+              echo "::warning::$workflow: la build di $head è già fallita, non la rilancio"
+              return
             fi
             echo "$workflow: avvio la build di $head"
             gh workflow run "$workflow" --ref main
           }
-          check build-android.yml android
-          check build-windows.yml windows
+          check build-android.yml "android fixtures .github/workflows/build-android.yml"
+          check build-windows.yml "windows fixtures tools pricing.json .github/workflows/build-windows.yml"

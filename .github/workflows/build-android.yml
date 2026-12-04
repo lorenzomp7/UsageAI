@@ -7,6 +7,11 @@ on:
   pull_request:
     paths: ["android/**", "fixtures/**"]
   workflow_dispatch:
+    inputs:
+      forza:
+        description: "Pubblica anche senza modifiche all'app"
+        type: boolean
+        default: false
 
 # Sola lettura: solo il job firma-pubblica può scrivere nella release.
 permissions:
@@ -24,12 +29,53 @@ jobs:
     runs-on: ubuntu-latest
     env:
       PUBBLICA: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') }}
+    # Rev. 6 (Q-CI3, D34): «false» quando l'app non è cambiata dal commit pubblicato (firma-pubblica allora non parte).
+    outputs:
+      pubblica: ${{ steps.serve.outputs.pubblica }}
     defaults:
       run:
         working-directory: android
         shell: bash      # bash -eo pipefail: un errore di gradle non resta nascosto dietro tee
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # tutta la storia: serve a «Serve pubblicare?» per confrontare con il commit pubblicato
+
+      # Rev. 6 (Q-CI3, D34): si pubblica solo se l'app è cambiata rispetto al commit pubblicato (campo «commit» di
+      # update-android.json). Test, fixture e workflow da soli compilano e provano (APK di prova firmato con
+      # debug.keystore), ma non producono un APK nuovo con la notifica d'aggiornamento. «Run workflow» con «forza»
+      # pubblica comunque (serve quando cambia il modo di costruire l'app). Quando non si sa (JSON o commit mancante)
+      # si pubblica. I percorsi che non esistono non danno errore.
+      - name: Serve pubblicare?
+        id: serve
+        if: env.PUBBLICA == 'true'
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORZA: ${{ inputs.forza && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          percorsi=(android/app/src/main android/app/build.gradle.kts android/app/debug.keystore android/wear/src/main
+            android/wear/build.gradle.kts android/build.gradle.kts android/settings.gradle.kts android/gradle.properties)
+          pubblica=true
+          commit=""
+          if [ "$FORZA" = "true" ]; then
+            echo "::notice::«forza»: pubblico anche senza modifiche all'app"
+          else
+            if gh release download ultima-build --pattern update-android.json --output pubblicato-prima.json 2>/dev/null; then
+              commit=$(python3 -c 'import json; v = json.load(open("pubblicato-prima.json", encoding="utf-8")).get("commit", ""); print(v if isinstance(v, str) else "")' || true)
+              rm -f pubblicato-prima.json
+            fi
+            if [ -z "$commit" ] || ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
+              echo "Commit pubblicato sconosciuto (${commit:-nessuno}): pubblico."
+            elif git diff --quiet "$commit" HEAD -- "${percorsi[@]}"; then
+              pubblica=false
+              echo "::notice::Nessuna modifica all'app dal commit pubblicato $commit: niente APK nuovo"
+            else
+              echo "L'app è cambiata dal commit pubblicato $commit: pubblico."
+            fi
+          fi
+          echo "pubblica=$pubblica" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-java@v4
         with:
@@ -117,9 +163,10 @@ jobs:
           }
           ls -l UsageAI-non-firmato.apk UsageAI-Wear-non-firmato.apk
 
-      # Fuori da main: APK di prova firmato con debug.keystore, installabile ma non pubblicabile.
+      # Fuori da main (o su main senza modifiche all'app): APK di prova firmato con debug.keystore, installabile ma
+      # non pubblicabile.
       - name: Firma di prova (debug.keystore)
-        if: env.PUBBLICA != 'true'
+        if: env.PUBBLICA != 'true' || steps.serve.outputs.pubblica == 'false'
         run: |
           "$BUILD_TOOLS/apksigner" sign --ks app/debug.keystore --ks-pass pass:android \
             --ks-key-alias androiddebugkey --key-pass pass:android --out UsageAI.apk UsageAI-non-firmato.apk
@@ -132,7 +179,7 @@ jobs:
           "$BUILD_TOOLS/apksigner" verify --print-certs UsageAI-Wear.apk | grep 'SHA-256 digest'
 
       - name: Carica l'APK di prova
-        if: env.PUBBLICA != 'true'
+        if: env.PUBBLICA != 'true' || steps.serve.outputs.pubblica == 'false'
         uses: actions/upload-artifact@v4
         with:
           name: UsageAI-android
@@ -141,7 +188,7 @@ jobs:
             android/UsageAI-Wear.apk
 
       - name: Carica l'APK da firmare
-        if: env.PUBBLICA == 'true'
+        if: env.PUBBLICA == 'true' && steps.serve.outputs.pubblica != 'false'
         uses: actions/upload-artifact@v4
         with:
           name: UsageAI-android-non-firmato
@@ -153,7 +200,9 @@ jobs:
   # limitato al branch main, e questo job non esegue Gradle né il codice dell'app.
   firma-pubblica:
     needs: build
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: >-
+      github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+      && needs.build.outputs.pubblica != 'false'
     runs-on: ubuntu-latest
     environment: firma
     permissions:

@@ -152,4 +152,58 @@ class RevisioneSestaServiziTest {
             Parsers.deepseek("""{"balance_infos":[{"currency":"USD","total_balance":"1_000"}]}""")
         }.exceptionOrNull() is ApiException)
     }
+
+    // --- Mod. 50: Copilot, avviso quando si supera il compreso dei crediti AI ------------------------------------
+
+    private fun copilot(entitlement: Int, usati: Int): List<UsageWindow> {
+        val f = listOf(File("../../fixtures"), File("../fixtures"), File("fixtures")).first { it.isDirectory }
+        val testo = File(f, "copilot/user-credits.CopilotUsageModelsTests_swift.json").readText()
+        val vecchio = Regex("\"premium_interactions\":\\s*\\{[^}]*\\}").find(testo)!!.value
+        val nuovo = "\"premium_interactions\": {\"unlimited\": false, \"entitlement\": $entitlement, \"remaining\": 0, " +
+            "\"percent_remaining\": 0.0, \"quota_id\": \"premium_interactions\", \"credits_used\": $usati}"
+        return Parsers.copilot(testo.replace(vecchio, nuovo))
+    }
+
+    @Test
+    fun copilotOverage_unAvvisoFinchéLaRigaResta() {
+        val oltre = copilot(300, 420)
+        assertTrue(oltre.any { it.key == "copilot:overage" })
+        val (avvisi, notificati) = copilotOverageAlerts(oltre, emptySet())
+        val a = avvisi.single()
+        assertEquals("copilot:overage", a.key)
+        assertEquals("Copilot: oltre i crediti compresi", a.title)
+        assertFalse(a.critical)
+        assertTrue(a.text.startsWith("120 crediti oltre i compresi"))
+        assertTrue(a.text.endsWith(". Da qui l'uso in più si paga a parte, se hai un budget su GitHub."))
+        assertEquals(setOf("copilot"), notificati)
+        assertEquals(emptyList<Alert>() to setOf("copilot"), copilotOverageAlerts(oltre, notificati))
+        val sotto = copilot(300, 100)
+        assertFalse(sotto.any { it.key == "copilot:overage" })
+        assertEquals(emptyList<Alert>() to emptySet<String>(), copilotOverageAlerts(sotto, notificati))
+        assertEquals("copilot:overage", copilotOverageAlerts(oltre, emptySet()).first.single().key)
+    }
+
+    @Test
+    fun copilotOverage_accountSeparatoDalPrincipale() {
+        val principale = copilot(300, 420)
+        val account = accountWindows(copilot(50, 80), ExtraAccount("copilot", 2, "Lavoro"))
+        val (avvisi, notificati) = copilotOverageAlerts(principale + account, emptySet())
+        assertEquals(listOf("copilot:overage" to "Copilot: oltre i crediti compresi",
+            "copilot:@2:overage" to "Copilot · Lavoro: oltre i crediti compresi"), avvisi.map { it.key to it.title })
+        assertTrue(avvisi[1].text.startsWith("30 crediti oltre i compresi"))
+        assertEquals(setOf("copilot", "copilot:@2"), notificati)
+        val (soloAccount, dopo) = copilotOverageAlerts(copilot(300, 100) + account, setOf("copilot"))
+        assertEquals(listOf("copilot:@2:overage"), soloAccount.map { it.key })
+        assertEquals(setOf("copilot:@2"), dopo)
+        val altre = listOf(UsageWindow("cursor", "cursor:overage", "Uso aggiuntivo in corso", 0.0, null, null, note = "x"),
+            UsageWindow("copilot", "copilot:credits_used", "Crediti AI", 0.0, null, null, note = "x"))
+        assertEquals(emptyList<Alert>() to emptySet<String>(), copilotOverageAlerts(altre, emptySet()))
+    }
+
+    @Test
+    fun saldiAvvisi_comprendeCopilot() {
+        val src = sorgente("Saldi.kt")
+        assertTrue(src.contains("copilotOverageAlerts(windows, "))
+        assertTrue(src.contains("\"copilot_overage_notified\""))
+    }
 }

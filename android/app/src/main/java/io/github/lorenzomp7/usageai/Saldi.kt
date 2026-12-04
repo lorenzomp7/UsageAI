@@ -17,6 +17,7 @@ object SaldiPrefs {
     private const val DEFAULT_LOW = 5.0
     private const val EXPIRY_ON = "expiry_alert_on"
     private const val EXPIRY_NOTIFIED = "expiry_notified"
+    private const val COPILOT_NOTIFIED = "copilot_overage_notified"   // mod. 50
 
     private fun prefs(context: Context) = context.applicationContext.getSharedPreferences("usageai", Context.MODE_PRIVATE)
 
@@ -52,15 +53,30 @@ object SaldiPrefs {
     fun setExpiryNotified(context: Context, keys: Set<String>) {
         prefs(context).edit().putString(EXPIRY_NOTIFIED, buildJsonArray { keys.sorted().forEach { add(JsonPrimitive(it)) } }.toString()).apply()
     }
+
+    /** Mod. 50: proprietari («copilot», «copilot:@2») già avvisati di Copilot oltre i compresi, come array JSON. */
+    fun copilotNotified(context: Context): Set<String> {
+        val raw = prefs(context).getString(COPILOT_NOTIFIED, null) ?: return emptySet()
+        val arr = runCatching { Json.parseToJsonElement(raw) as? JsonArray }.getOrNull() ?: return emptySet()
+        return arr.mapNotNull { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.contentOrNull }.toSet()
+    }
+
+    fun setCopilotNotified(context: Context, owners: Set<String>) {
+        prefs(context).edit().putString(COPILOT_NOTIFIED, buildJsonArray { owners.sorted().forEach { add(JsonPrimitive(it)) } }.toString()).apply()
+    }
 }
 
-/** Mod. 52: avvisi dei crediti in scadenza, aggiunti a quelli del controllo in UsageWorker. */
+/** Mod. 52 e 50: avvisi dei crediti in scadenza e di Copilot oltre i compresi, aggiunti a quelli del controllo in UsageWorker. */
 object SaldiAvvisi {
     @Synchronized
     fun check(context: Context, windows: List<UsageWindow>, now: Instant): List<Alert> {
         val notified: Set<String> = SaldiPrefs.expiryNotified(context)
         val (alerts, next) = expiryAlerts(windows, now, SaldiPrefs.expiryAlertOn(context), notified)
         if (next != notified) SaldiPrefs.setExpiryNotified(context, next)
-        return alerts
+        // Mod. 50: sempre acceso (basta «Notifiche attive»), un avviso per proprietario finché la riga resta
+        val copilotNotified: Set<String> = SaldiPrefs.copilotNotified(context)
+        val (copilot, copilotNext) = copilotOverageAlerts(windows, copilotNotified)
+        if (copilotNext != copilotNotified) SaldiPrefs.setCopilotNotified(context, copilotNext)
+        return alerts + copilot
     }
 }

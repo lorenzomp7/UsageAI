@@ -1,4 +1,4 @@
-"""Saldi prepagati (mod. 14) e crediti in scadenza (mod. 52): logica pura.
+"""Saldi prepagati (mod. 14), crediti in scadenza (mod. 52) e Copilot oltre i compresi (mod. 50): logica pura.
 
 È la stessa dell'app Android: SaldiLogic.kt (stessi nomi in snake_case).
 """
@@ -78,15 +78,40 @@ def expiry_alerts(windows: list[Window], now: datetime, enabled: bool,
     return alerts, kept | {a.key for a in alerts}
 
 
+def copilot_overage_alerts(windows: list[Window], notified: set[str]) -> tuple[list[Alert], set[str]]:
+    """Mod. 50: un avviso per proprietario («copilot», «copilot:@2») quando compare la riga «Uso aggiuntivo in
+    corso» (chiave «copilot:overage» o «copilot:@N:overage»); si riattiva quando la riga sparisce (mese nuovo).
+    Il nuovo insieme è dei proprietari che hanno la riga adesso. Non critico: nelle ore di silenzio va in coda.
+    Come copilotOverageAlerts in SaldiLogic.kt."""
+    from .conti import window_owner   # qui: conti → providers → amp → saldi darebbe un import circolare
+    alerts: list[Alert] = []
+    adesso: set[str] = set()
+    for w in windows:
+        if w.provider != "copilot":
+            continue
+        owner = window_owner(w)
+        if w.key != f"{owner}:overage" or owner in adesso:
+            continue
+        adesso.add(owner)
+        if owner in notified:
+            continue
+        name = PROVIDER_NAMES.get("copilot", "Copilot")
+        account = w.label.rsplit(" · ", 1)[0] if owner != "copilot" and " · " in w.label else ""
+        title = f"{name} · {account}: oltre i crediti compresi" if account else f"{name}: oltre i crediti compresi"
+        nota = (w.note or "Crediti oltre i compresi").strip()
+        alerts.append(Alert(key=f"{owner}:overage", title=title, text=f"{nota}. Da qui l'uso in più si paga a parte, se hai un budget su GitHub."))
+    return alerts, adesso
+
+
 # Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio): le chiavi già avvisate sopravvivono al
 # cambio della credenziale di Perplexity, che svuota solo caches["perplexity"] (come SaldiPrefs su Android).
 SALDI_CACHE = "saldi"
 
 
 def avvisi(app, now: datetime) -> list[Alert]:
-    """Avvisi dei crediti in scadenza per l'app Windows. Le chiavi già avvisate stanno in caches["saldi"]
-    (state.json), che l'app salva subito dopo; quelle salvate da versioni precedenti nella cache di Perplexity
-    si spostano lì."""
+    """Avvisi dei crediti in scadenza e di Copilot oltre i compresi (mod. 50) per l'app Windows. Le chiavi già
+    avvisate stanno in caches["saldi"] (state.json), che l'app salva subito dopo; quelle salvate da versioni
+    precedenti nella cache di Perplexity si spostano lì."""
     cache = app.caches.setdefault(SALDI_CACHE, {})
     saved = cache.get("expiry_notified")
     notified = {k for k in saved if isinstance(k, str)} if isinstance(saved, list) else set()
@@ -98,4 +123,10 @@ def avvisi(app, now: datetime) -> list[Alert]:
     alerts, new = expiry_alerts(windows, now, app.settings.expiry_alerts_enabled, notified)
     if new or "expiry_notified" in cache:
         cache["expiry_notified"] = sorted(new)
-    return alerts
+    # Mod. 50: Copilot oltre i crediti compresi (sempre acceso: basta «Notifiche attive»)
+    saved = cache.get("copilot_overage_notified")
+    copilot_notified = {k for k in saved if isinstance(k, str)} if isinstance(saved, list) else set()
+    copilot, copilot_new = copilot_overage_alerts(windows, copilot_notified)
+    if copilot_new or "copilot_overage_notified" in cache:
+        cache["copilot_overage_notified"] = sorted(copilot_new)
+    return alerts + copilot

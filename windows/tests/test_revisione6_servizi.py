@@ -360,3 +360,69 @@ def test_claude_limits_che_non_e_una_lista_non_lancia(limits):
     now = datetime(2026, 4, 30, 12, tzinfo=timezone.utc)
     ws = claude.parse({"limits": limits, "five_hour": {"utilization": 30, "resets_at": "2026-04-30T15:00:00Z"}}, now)
     assert [w.key for w in ws] == ["claude:five_hour"]
+
+
+# --- Mod. 50: Copilot, avviso quando si supera il compreso dei crediti AI ----------------------------------------------
+
+def _copilot(entitlement, usati):
+    import json
+    from pathlib import Path
+
+    from usageai.providers import copilot
+    f = Path(__file__).resolve().parents[2] / "fixtures" / "copilot" / "user-credits.CopilotUsageModelsTests_swift.json"
+    dati = json.loads(f.read_text(encoding="utf-8"))
+    p = dati["quota_snapshots"]["premium_interactions"]
+    p.update({"unlimited": False, "entitlement": entitlement, "remaining": 0, "percent_remaining": 0.0,
+              "credits_used": usati})
+    return copilot.parse(dati)
+
+
+def test_copilot_overage_un_avviso_finche_la_riga_resta():
+    from usageai.saldi import copilot_overage_alerts
+    oltre = _copilot(300, 420)
+    assert any(w.key == "copilot:overage" for w in oltre)
+    (a,), notificati = copilot_overage_alerts(oltre, set())
+    assert a.key == "copilot:overage" and a.title == "Copilot: oltre i crediti compresi" and not a.critical
+    assert a.text.startswith("120 crediti oltre i compresi") and a.text.endswith(
+        ". Da qui l'uso in più si paga a parte, se hai un budget su GitHub.")
+    assert notificati == {"copilot"}
+    assert copilot_overage_alerts(oltre, notificati) == ([], {"copilot"})        # secondo giro: niente
+    sotto = _copilot(300, 100)
+    assert not any(w.key == "copilot:overage" for w in sotto)
+    assert copilot_overage_alerts(sotto, notificati) == ([], set())              # riga sparita: si riattiva
+    (b,), _ = copilot_overage_alerts(oltre, set())                               # tornata: di nuovo
+    assert b.key == "copilot:overage"
+
+
+def test_copilot_overage_account_separato_dal_principale():
+    from usageai import conti
+    from usageai.saldi import copilot_overage_alerts
+    principale = _copilot(300, 420)
+    account = conti.account_windows(_copilot(50, 80), {"service": "copilot", "n": 2, "name": "Lavoro"})
+    avvisi, notificati = copilot_overage_alerts(principale + account, set())
+    assert [(a.key, a.title) for a in avvisi] == [
+        ("copilot:overage", "Copilot: oltre i crediti compresi"),
+        ("copilot:@2:overage", "Copilot · Lavoro: oltre i crediti compresi")]
+    assert avvisi[1].text.startswith("30 crediti oltre i compresi")
+    assert notificati == {"copilot", "copilot:@2"}
+    solo_account, dopo = copilot_overage_alerts(_copilot(300, 100) + account, {"copilot"})
+    assert [a.key for a in solo_account] == ["copilot:@2:overage"] and dopo == {"copilot:@2"}
+    # una riga con un'altra chiave o di un altro servizio non conta
+    altre = [Window("cursor", "cursor:overage", "Uso aggiuntivo in corso", 0, None, None, note="x"),
+             Window("copilot", "copilot:credits_used", "Crediti AI", 0, None, None, note="x")]
+    assert copilot_overage_alerts(altre, set()) == ([], set())
+
+
+def test_saldi_avvisi_comprende_copilot_e_ricorda_gli_avvisati():
+    from types import SimpleNamespace
+
+    from usageai import saldi
+    app = SimpleNamespace(caches={}, windows={"copilot": _copilot(300, 420)},
+                          settings=SimpleNamespace(expiry_alerts_enabled=False))
+    now = datetime(2026, 8, 20, 12, tzinfo=timezone.utc)
+    (a,) = saldi.avvisi(app, now)
+    assert a.key == "copilot:overage"
+    assert app.caches["saldi"]["copilot_overage_notified"] == ["copilot"]
+    assert saldi.avvisi(app, now) == []
+    app.caches["saldi"]["copilot_overage_notified"] = "rotto"   # valore strano in state.json: si riparte
+    assert [x.key for x in saldi.avvisi(app, now)] == ["copilot:overage"]

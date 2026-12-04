@@ -68,3 +68,27 @@ fun expiryAlerts(windows: List<UsageWindow>, now: Instant, enabled: Boolean, not
     val alerts: List<Alert> = windows.mapNotNull { expiryAlert(it, now, kept) }.distinctBy { it.key }
     return alerts to (kept + alerts.map { it.key })
 }
+
+
+/**
+ * Mod. 50: un avviso per proprietario («copilot», «copilot:@2») quando compare la riga «Uso aggiuntivo in corso»
+ * (chiave «copilot:overage» o «copilot:@N:overage»); si riattiva quando la riga sparisce (mese nuovo). Il nuovo
+ * insieme è dei proprietari che hanno la riga adesso. Non critico: nelle ore di silenzio va in coda.
+ * Come copilot_overage_alerts in saldi.py.
+ */
+fun copilotOverageAlerts(windows: List<UsageWindow>, notified: Set<String>): Pair<List<Alert>, Set<String>> {
+    val alerts = mutableListOf<Alert>()
+    val adesso = linkedSetOf<String>()
+    for (w in windows) {
+        if (w.provider != "copilot") continue
+        val owner = windowOwner(w)
+        if (w.key != "$owner:overage" || !adesso.add(owner)) continue
+        if (owner in notified) continue
+        val name: String = PROVIDER_NAMES["copilot"] ?: "Copilot"
+        val account: String = if (owner != "copilot" && " · " in w.label) w.label.substringBeforeLast(" · ") else ""
+        val title = if (account.isNotEmpty()) "$name · $account: oltre i crediti compresi" else "$name: oltre i crediti compresi"
+        val nota = (w.note ?: "Crediti oltre i compresi").trim()
+        alerts += Alert("$owner:overage", title, "$nota. Da qui l'uso in più si paga a parte, se hai un budget su GitHub.")
+    }
+    return alerts to adesso
+}

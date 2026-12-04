@@ -498,3 +498,21 @@ def test_nuova_versione_nelle_ore_di_silenzio_va_in_coda(tmp_path, monkeypatch):
     giorno = datetime(2026, 12, 4, 12, 0).astimezone()
     updater.check(b, tmp_path / "giorno", lambda: _info(457), current=400, now=giorno)
     assert [t for t, _ in tray_b.notes] == ["UsageAI: nuova versione"]
+
+
+# ---------- 7. Numeri nelle risposte salvate (W9, D13) ----------
+
+def test_pulisci_toglie_numeri_identificativi_e_telefoni():
+    from usageai import sanifica
+    ids: dict = {}
+    out = sanifica.pulisci({"user_id": 123456, "org_id": 123456, "account_id": 77, "phone": 393331234567,
+                            "telefono": "+39 333 1234567", "limit": 50, "model": "x", "ok": True,
+                            "display_name_id": 5, "used": 12.5}, ids)
+    assert out["user_id"] == out["org_id"] and isinstance(out["user_id"], int) and out["user_id"] != 123456
+    assert isinstance(out["account_id"], int) and out["account_id"] not in (77, out["user_id"])
+    assert out["phone"] == "<rimosso>" and out["telefono"] == "<rimosso>"
+    assert out["limit"] == 50 and out["model"] == "x" and out["ok"] is True and out["used"] == 12.5
+    assert out["display_name_id"] == 5   # nome tecnico: resta
+    # stesso numero in un'altra risposta (stessa tabella): stesso finto
+    assert sanifica.pulisci({"customer_id": 123456}, ids)["customer_id"] == out["user_id"]
+    assert isinstance(sanifica.pulisci({"account_id": 7.0}, ids)["account_id"], float)

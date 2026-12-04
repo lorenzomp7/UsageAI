@@ -8,22 +8,61 @@ package io.github.lorenzomp7.usageai
 const val UNREADABLE_CREDENTIAL_TEXT = "La credenziale salvata non si può più leggere su questo telefono " +
     "(telefono nuovo o dati ripristinati): rifai l'accesso o incollala di nuovo."
 
-/** Credenziali di un controllo: le leggibili (id, valore) e gli id salvati ma non decifrabili. */
-data class CredentialPlan(val readable: List<Pair<String, String>>, val unreadable: List<String>)
+/** Testo dell'errore di una credenziale non letta per un errore passeggero del Keystore (rev. 6, revisione). */
+fun credentialReadFailedText(errorClass: String): String =
+    "Credenziale non letta adesso (errore del Keystore: $errorClass): riprovo al prossimo controllo."
+
+/** Esito della lettura di una credenziale salvata (Store.readCredential). */
+sealed class CredentialRead {
+    /** Niente di salvato. */
+    object Missing : CredentialRead()
+    data class Readable(val value: String) : CredentialRead()
+    /** Salvata ma non decifrabile per sempre: chiave diversa (telefono nuovo, dati ripristinati) o dato rovinato. */
+    object Unreadable : CredentialRead()
+    /** Errore passeggero del Keystore: si riprova al prossimo controllo, senza avvisi. */
+    data class Failed(val errorClass: String) : CredentialRead()
+}
 
 /**
- * Per ogni id: credenziale leggibile, oppure salvata ma non decifrabile (la chiave del Keystore non c'è più, per
- * esempio su un telefono nuovo), oppure assente (saltato). Solo le salvate si decifrano.
+ * Vero solo per gli errori di decifratura che non passano da soli: tag GCM sbagliato (chiave diversa), chiave non
+ * recuperabile o non valida, dato salvato rovinato o in un formato non valido (Base64, IV mancante). Gli altri
+ * (KeyStoreException, ProviderException…) sono passeggeri.
  */
-fun credentialPlan(ids: List<String>, has: (String) -> Boolean, read: (String) -> String?): CredentialPlan {
+fun isPermanentDecryptError(e: Throwable): Boolean =
+    e is javax.crypto.AEADBadTagException || e is java.security.UnrecoverableKeyException ||
+        e is java.security.InvalidKeyException || e is IllegalArgumentException
+
+/** Legge [saved] (null = niente di salvato, senza decifrare) e classifica l'errore di [decrypt]. */
+inline fun readSavedCredential(saved: String?, decrypt: (String) -> String): CredentialRead {
+    if (saved == null) return CredentialRead.Missing
+    return try {
+        CredentialRead.Readable(decrypt(saved))
+    } catch (e: Exception) {
+        if (isPermanentDecryptError(e)) CredentialRead.Unreadable else CredentialRead.Failed(e.javaClass.simpleName)
+    }
+}
+
+/** Credenziali di un controllo: le leggibili (id, valore), le non decifrabili e quelle con un errore passeggero. */
+data class CredentialPlan(
+    val readable: List<Pair<String, String>>,
+    val unreadable: List<String>,
+    val failed: List<Pair<String, String>> = emptyList(),
+)
+
+/** Per ogni id: leggibile, non decifrabile, errore passeggero (id, classe dell'errore) oppure assente (saltato). */
+fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead): CredentialPlan {
     val readable = mutableListOf<Pair<String, String>>()
     val unreadable = mutableListOf<String>()
+    val failed = mutableListOf<Pair<String, String>>()
     for (id in ids) {
-        if (!has(id)) continue
-        val value = read(id)
-        if (value != null) readable += id to value else unreadable += id
+        when (val r = read(id)) {
+            CredentialRead.Missing -> {}
+            is CredentialRead.Readable -> readable += id to r.value
+            CredentialRead.Unreadable -> unreadable += id
+            is CredentialRead.Failed -> failed += id to r.errorClass
+        }
     }
-    return CredentialPlan(readable, unreadable)
+    return CredentialPlan(readable, unreadable, failed)
 }
 
 /**
@@ -38,7 +77,8 @@ data class CredentialIssues(val errors: Map<String, String>, val warned: Set<Str
 
 /**
  * Credenziali salvate ma non decifrabili (rev. 6, A1): l'errore resta finché non si rifà l'accesso, l'avviso arriva
- * una volta sola ([warned], come per l'accesso scaduto; Store.setCredential e forgetAccount lo riattivano).
+ * una volta sola ([warned], come per l'accesso scaduto; Store.setCredential e forgetAccount lo riattivano). Quelle
+ * con un errore passeggero del Keystore hanno solo l'errore.
  */
 fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<String, String>): CredentialIssues {
     val e = errors.toMutableMap()
@@ -48,5 +88,7 @@ fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<Stri
         e[id] = UNREADABLE_CREDENTIAL_TEXT
         if (w.add(id)) notify += id
     }
+    // Errore passeggero: un errore normale del controllo, senza avviso e senza toccare [warned].
+    for ((id, errorClass) in plan.failed) e[id] = credentialReadFailedText(errorClass)
     return CredentialIssues(e, w, notify)
 }

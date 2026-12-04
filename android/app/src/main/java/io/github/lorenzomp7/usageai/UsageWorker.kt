@@ -77,7 +77,7 @@ object UsageChecker {
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
         val all = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
-        val plan = credentialPlan(all.map { it.id }, store::hasCredential, store::credential)   // rev. 6
+        val plan = credentialPlan(all.map { it.id }, store::readCredential)   // rev. 6
         val active = plan.readable.mapNotNull { (id, cred) -> all.firstOrNull { it.id == id }?.let { it to cred } }
 
         for ((service, credential) in active) {
@@ -109,11 +109,12 @@ object UsageChecker {
         errors.clear(); errors.putAll(issues.errors)
         warned.clear(); warned.addAll(issues.warned)
         for (id in plan.unreadable) kept += previous.filter { ownsWindow(id, it) }
+        for ((id, _) in plan.failed) kept += previous.filter { ownsWindow(id, it) }   // errore passeggero: righe di prima
         if (store.authAlertsEnabled) for (id in issues.notify) {
             Notifier.authExpired(context, all.first { it.id == id }.name, issues.errors[id] ?: UNREADABLE_CREDENTIAL_TEXT)
         }
 
-        val activeIds = active.map { it.first.id }.toSet() + plan.unreadable
+        val activeIds = active.map { it.first.id }.toSet() + plan.unreadable + plan.failed.map { it.first }
         val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
         val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState

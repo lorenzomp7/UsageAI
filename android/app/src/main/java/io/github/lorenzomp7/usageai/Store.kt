@@ -114,8 +114,11 @@ class Store(context: Context, private val accountTag: String? = null) {
         get() = prefs.getStringSet("auth_warned_set", emptySet()) ?: emptySet()
         set(v) { prefs.edit().putStringSet("auth_warned_set", v).apply() }
 
-    fun credential(provider: String): String? =
-        prefs.getString("cred_$provider", null)?.let { runCatching { Crypto.decrypt(it) }.getOrNull() }
+    /** Rev. 6: la credenziale salvata, distinguendo «non decifrabile per sempre» da un errore passeggero del Keystore. */
+    fun readCredential(provider: String): CredentialRead =
+        readSavedCredential(prefs.getString("cred_$provider", null)) { Crypto.decrypt(it) }
+
+    fun credential(provider: String): String? = (readCredential(provider) as? CredentialRead.Readable)?.value
 
     /**
      * Mod. 42: ultimo tentativo fallito di leggere Gemini dalla pagina (ms, 0 = nessuno). Chiave «cache_gemini_…»:

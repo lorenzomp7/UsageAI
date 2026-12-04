@@ -26,20 +26,62 @@ class RevisioneSestaAndroidTest {
 
     // ---------- A1: backup, passaggio a un telefono nuovo e credenziale non leggibile ----------
 
-    @Test fun credentialPlanSeparaLeggibiliNonLeggibiliEAssenti() {
-        val salvate = mapOf("claude" to "cifrata-ok", "codex" to "cifrata-rotta", "claude:@2" to "cifrata-ok")
-        val leggibili = mapOf("claude" to "sk-1", "claude:@2" to "sk-2")
-        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2"), { it in salvate }, { leggibili[it] })
+    @Test fun credentialPlanSeparaLeggibiliNonLeggibiliPasseggereEAssenti() {
+        val letture = mapOf(
+            "claude" to CredentialRead.Readable("sk-1"), "codex" to CredentialRead.Unreadable,
+            "cursor" to CredentialRead.Missing, "claude:@2" to CredentialRead.Readable("sk-2"),
+            "gemini" to CredentialRead.Failed("KeyStoreException"),
+        )
+        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2", "gemini")) { letture.getValue(it) }
         assertEquals(listOf("claude" to "sk-1", "claude:@2" to "sk-2"), p.readable)
         assertEquals(listOf("codex"), p.unreadable)   // salvata ma non decifrabile: non si salta in silenzio
+        assertEquals(listOf("gemini" to "KeyStoreException"), p.failed)   // errore passeggero del Keystore
         // «cursor» non ha niente di salvato: né leggibile né da segnalare
-        assertFalse("cursor" in p.unreadable || p.readable.any { it.first == "cursor" })
+        assertFalse("cursor" in p.unreadable || p.readable.any { it.first == "cursor" } || p.failed.any { it.first == "cursor" })
     }
 
-    @Test fun credentialPlanNonDecifraLeAssenti() {
+    @Test fun soloGliErroriPermanentiRendonoLaCredenzialeNonLeggibile() {
+        for (e in listOf(javax.crypto.AEADBadTagException("tag"), java.security.UnrecoverableKeyException("chiave"),
+                java.security.InvalidKeyException("chiave"), IllegalArgumentException("bad base-64"))) {
+            assertTrue(e.javaClass.simpleName, isPermanentDecryptError(e))
+        }
+        for (e in listOf(java.security.KeyStoreException("occupato"), java.security.ProviderException("keystore2"),
+                IllegalStateException("x"), java.io.IOException("x"))) {
+            assertFalse(e.javaClass.simpleName, isPermanentDecryptError(e))
+        }
+    }
+
+    @Test fun letturaDellaCredenzialeSalvata() {
         val lette = mutableListOf<String>()
-        credentialPlan(listOf("a", "b"), { it == "b" }) { lette += it; "x" }
-        assertEquals(listOf("b"), lette)
+        assertEquals(CredentialRead.Missing, readSavedCredential(null) { lette += it; "x" })
+        assertEquals(emptyList<String>(), lette)   // niente di salvato: niente decifratura
+        assertEquals(CredentialRead.Readable("sk"), readSavedCredential("cifrata") { "sk" })
+        assertEquals(CredentialRead.Unreadable, readSavedCredential("cifrata") { throw javax.crypto.AEADBadTagException("tag") })
+        assertEquals(CredentialRead.Unreadable, readSavedCredential("%%%") { throw IllegalArgumentException("bad base-64") })
+        assertEquals(CredentialRead.Failed("KeyStoreException"),
+            readSavedCredential("cifrata") { throw java.security.KeyStoreException("occupato") })
+        assertEquals(CredentialRead.Failed("ProviderException"),
+            readSavedCredential("cifrata") { throw java.security.ProviderException("keystore2") })
+    }
+
+    @Test fun erroreDelKeystorePasseggeroSenzaAvviso() {
+        val plan = CredentialPlan(readable = emptyList(), unreadable = emptyList(), failed = listOf("codex" to "KeyStoreException"))
+        val r = credentialIssues(plan, warned = emptySet(), errors = emptyMap())
+        assertEquals(emptyList<String>(), r.notify)
+        assertEquals(emptySet<String>(), r.warned)   // authWarned non cambia
+        assertTrue(r.errors.getValue("codex").contains("KeyStoreException"))
+        assertFalse(r.errors.getValue("codex") == UNREADABLE_CREDENTIAL_TEXT)
+        val gia = credentialIssues(plan, warned = setOf("codex"), errors = emptyMap())
+        assertEquals(setOf("codex"), gia.warned)
+    }
+
+    @Test fun storeClassificaGliErroriDiDecifratura() {
+        val st = kotlin("Store.kt")
+        assertFalse(st.contains("runCatching { Crypto.decrypt(it) }.getOrNull()"))
+        assertTrue(st.contains("readSavedCredential(prefs.getString(\"cred_\$provider\", null))"))
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("for ((id, _) in plan.failed) kept += previous.filter { ownsWindow(id, it) }"))
+        assertTrue(w.contains("+ plan.failed.map { it.first }"))
     }
 
     @Test fun testoDellaCredenzialeNonLeggibile() {
@@ -100,7 +142,7 @@ class RevisioneSestaAndroidTest {
 
     @Test fun controlloSegnalaLeCredenzialiNonLeggibili() {
         val w = kotlin("UsageWorker.kt")
-        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::hasCredential, store::credential)"))
+        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential)"))
         assertFalse(w.contains(".mapNotNull { s -> store.credential("))
         assertTrue(w.contains("credentialIssues(plan, warned, errors)"))
         assertTrue(w.contains("+ plan.unreadable"))

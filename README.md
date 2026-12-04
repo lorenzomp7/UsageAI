@@ -223,7 +223,8 @@ si salvano con «Salva».
   ora del reset; l'orologio non ha credenziali e non va in rete per i servizi.
   - **Complicazione** «UsageAI» sul quadrante: la percentuale del servizio più critico (anello o testo breve,
     secondo il quadrante, con il nome breve: «82%» e «Claude»), aggiornata quando il telefono manda dati nuovi
-    (niente aggiornamenti periodici). Con l'invio spento o senza dati è vuota. Si aggiunge dal quadrante: pressione
+    (niente aggiornamenti periodici). Con l'invio spento o senza dati è vuota; se il telefono non manda dati per 3
+    ore (o la finestra mostrata si azzera prima) si svuota da sola, invece di mostrare un valore vecchio. Si aggiunge dal quadrante: pressione
     lunga → Modifica → tocca un posto delle complicazioni → «UsageAI».
   - Si accende in «Barra di stato e automazioni» → «Orologio Wear OS» (spento di default: finché non lo accendi,
     l'app non chiama mai Play Services). Spegnendolo il dato sull'orologio si cancella, anche se in quel momento

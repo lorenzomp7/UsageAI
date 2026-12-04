@@ -356,4 +356,34 @@ class RevisioneSestaServiziTest {
         assertTrue(src.contains("copilotOverageAlerts(windows, copilotNotified, attivi)"))
         assertTrue(src.contains("store.hasCredential(accountId(it.service, it.n))"))
     }
+
+    // --- Terza revisione di B1 (integrazione), problema 1: «Togli» toglie subito l'account dai già avvisati ----------
+
+    @Test
+    fun copilotOverage_toltoERiaggiuntoSenzaControlloInMezzo() {
+        // «Togli» Lavoro e subito «Aggiungi account» Casa (n = 2) senza un controllo in mezzo: lo scenario della revisione.
+        val p = copilot(300, 420)
+        val lavoro = accountWindows(copilot(50, 80), ExtraAccount("copilot", 2, "Lavoro"))
+        val n1 = copilotOverageAlerts(p + lavoro, emptySet(), setOf("copilot", "copilot:@2")).second
+        assertEquals(setOf("copilot", "copilot:@2"), n1)
+        // UsageChecker.forgetAccount (dentro il mutex): setCopilotNotified(copilotNotified - id)
+        val dopoTogli = n1 - "copilot:@2"
+        val casa = accountWindows(copilot(40, 90), ExtraAccount("copilot", 2, "Casa"))
+        val (avvisi, n2) = copilotOverageAlerts(p + casa, dopoTogli, setOf("copilot", "copilot:@2"))
+        assertEquals(listOf("copilot:@2:overage" to "Copilot · Casa: oltre i crediti compresi"), avvisi.map { it.key to it.title })
+        assertEquals(setOf("copilot", "copilot:@2"), n2)
+        // Senza togliere l'id (com'era): nessun avviso per Casa.
+        assertEquals(emptyList<Alert>(), copilotOverageAlerts(p + casa, n1, setOf("copilot", "copilot:@2")).first)
+    }
+
+    @Test
+    fun forgetAccount_togliLAccountDaiGiaAvvisatiDiCopilot() {
+        val src = sorgente("UsageWorker.kt")
+        val i = src.indexOf("fun forgetAccount(context: Context, id: String)")
+        val corpo = src.substring(i, src.indexOf("\n    }\n", i))
+        val mutex = corpo.substring(corpo.indexOf("mutex.withLock {"))
+        assertTrue(mutex.contains("SaldiPrefs.setCopilotNotified(app, SaldiPrefs.copilotNotified(app) - id)"))
+        // dentro il blocco del mutex, prima che si chiuda
+        assertTrue(mutex.indexOf("SaldiPrefs.setCopilotNotified") < mutex.indexOf("\n            }"))
+    }
 }

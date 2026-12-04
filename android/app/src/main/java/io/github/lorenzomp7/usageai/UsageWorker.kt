@@ -49,7 +49,7 @@ object UsageChecker {
 
     /**
      * Account in più tolto (mod. 20 e 60): dentro il Mutex, così un controllo in corso non rimette niente, dimentica
-     * stato, errore, righe, storico, avvisi in coda, silenzi e notifiche di [id]. Un account aggiunto dopo con lo
+     * stato, errore, righe, storico, avvisi in coda, silenzi, notifiche e «già avvisato» di Copilot di [id]. Un account aggiunto dopo con lo
      * stesso numero riparte da zero.
      */
     fun forgetAccount(context: Context, id: String) {
@@ -60,6 +60,9 @@ object UsageChecker {
                 Store(app).forgetAccount(id)
                 Storico.togli(app) { isAccountKey(it, id) }
                 AlertDelivery.cancelAccount(app, id)
+                // Copilot oltre i crediti: un account aggiunto subito dopo con lo stesso numero, senza un controllo in
+                // mezzo, ha il suo avviso (seconda revisione di B1, problema 1).
+                SaldiPrefs.setCopilotNotified(app, SaldiPrefs.copilotNotified(app) - id)
             }
             UsageWidget.updateAll(app)
         }

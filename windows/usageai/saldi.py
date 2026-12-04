@@ -128,6 +128,20 @@ def _copilot_attivi(app) -> set[str] | None:
         return None
 
 
+def dimentica_copilot(caches: dict, ids) -> bool:
+    """Toglie ids dai proprietari Copilot già avvisati (caches["saldi"], se è una lista); vero se è cambiato.
+    Da chiamare sotto _check_lock (forget_account, forget_provider, on_save)."""
+    s = caches.get(SALDI_CACHE)
+    if not isinstance(s, dict) or not isinstance(s.get("copilot_overage_notified"), list):
+        return False
+    prima = s["copilot_overage_notified"]
+    dopo = [k for k in prima if k not in ids]
+    if dopo == prima:
+        return False
+    s["copilot_overage_notified"] = dopo
+    return True
+
+
 def avvisi(app, now: datetime) -> list[Alert]:
     """Avvisi dei crediti in scadenza e di Copilot oltre i compresi (mod. 50) per l'app Windows. Le chiavi già
     avvisate stanno in caches["saldi"] (state.json), che l'app salva subito dopo; quelle salvate da versioni

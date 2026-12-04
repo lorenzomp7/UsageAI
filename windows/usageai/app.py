@@ -259,9 +259,10 @@ class UsageApp:
                 log.exception("stato non salvato")
 
     def forget_account(self, pid: str) -> None:
-        """Account in più tolto o nuovo (mod. 20 e 60): dimentica stato, finestre, errore, storico e avvisi in coda
-        delle ore di silenzio di pid, così un account aggiunto dopo con lo stesso numero non li eredita. Su Windows
-        le notifiche sono fumetti dell'icona: non restano aperte, non c'è niente da cancellare."""
+        """Account in più tolto o nuovo (mod. 20 e 60): dimentica stato, finestre, errore, storico, avvisi in coda
+        delle ore di silenzio e «già avvisato» di Copilot oltre i crediti di pid, così un account aggiunto dopo con lo
+        stesso numero non li eredita. Su Windows le notifiche sono fumetti dell'icona: non restano aperte, non c'è
+        niente da cancellare."""
         if not conti.is_account_id(pid):
             return
         with self._check_lock:
@@ -269,6 +270,8 @@ class UsageApp:
             self.windows.pop(pid, None)
             self.errors.pop(pid, None)
             self.auth_warned.discard(pid)
+            # Copilot oltre i crediti: un account nuovo con lo stesso numero, anche nello stesso «Salva», ha il suo avviso
+            saldi.dimentica_copilot(self.caches, {pid})
             storico.togli(storage.data_dir(), lambda k: conti.is_account_key(k, pid))
             queue = getattr(self, "_quiet_queue", None)
             if queue is None:

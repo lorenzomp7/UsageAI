@@ -716,7 +716,10 @@ class MainActivity : Activity() {
             .show()
     }
 
-    /** Solo il nome cambia (credenziale, storico e stato restano); le righe lo mostrano dal prossimo controllo. */
+    /**
+     * Solo il nome cambia (credenziale, storico e stato restano); le righe lo mostrano dal prossimo controllo, i widget
+     * 2×2 legati all'account subito.
+     */
     private fun renameAccount(acc: ExtraAccount) {
         val input = EditText(this).apply {
             setText(acc.name)
@@ -736,6 +739,9 @@ class MainActivity : Activity() {
                         Toast.makeText(this, "C'è già un account «$name»", Toast.LENGTH_LONG).show()
                     else -> {
                         ContiPrefs.save(this, list.map { if (it.service == acc.service && it.n == acc.n) it.copy(name = name) else it })
+                        // I widget 2×2 legati all'account prendono il nome nuovo: non dicono «Account cambiato».
+                        RingConfig.renameAccount(this, accountId(acc.service, acc.n), acc.name, name)
+                        UsageWidget.updateAll(this)
                         refresh()
                     }
                 }
@@ -753,6 +759,7 @@ class MainActivity : Activity() {
                 store.setCredential(a.id, null)   // toglie anche cache, errore e righe dell'account (windowOwner)
                 ContiPrefs.save(this, ContiPrefs.list(this).filter { accountId(it.service, it.n) != a.id })
                 UsageChecker.forgetAccount(applicationContext, a.id)   // stato, storico, notifiche e coda: il numero riparte da zero
+                RingConfig.forgetAccount(this, a.id)   // i widget 2×2 legati all'account tornano a chiedere la scelta
                 UsageWidget.updateAll(this)
                 render()
             }

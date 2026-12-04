@@ -204,9 +204,9 @@ si salvano con «Salva».
   - **Widget per account (solo Android)**: nel widget «UsageAI · più servizi», con «Servizi scelti da te», ogni
     account è una scelta a sé («Claude · Lavoro», subito dopo il suo servizio); scegliendo il servizio («Claude») si
     vede solo il principale. Con «I più critici» conta la finestra più critica di tutto il servizio, account
-    compresi. Nel widget ad anello (2×2) si sceglie anche un account; se poi lo rinomini, o lo togli e ne aggiungi
-    un altro che prende il suo posto, il 2×2 dice «Account cambiato» e un tocco riapre la scelta (non mostra in
-    silenzio l'account nuovo). Il widget «previsione» resta per servizio
+    compresi. Nel widget ad anello (2×2) si sceglie anche un account; se lo rinomini, il 2×2 prende il nome nuovo;
+    se lo togli, il 2×2 torna a chiedere la scelta (un account aggiunto dopo con lo stesso numero non compare al suo
+    posto). Il widget «previsione» resta per servizio
     (la finestra più critica di tutto il servizio, account compresi, con il nome dell'account davanti); le %
     accanto all'orologio nella barra di stato mostrano solo il principale. «⚠» segna solo chi ha l'errore: il
     principale o quell'account. Non c'è un selettore dell'account in alto, per scelta: tutte le righe stanno nella

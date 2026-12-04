@@ -141,6 +141,63 @@ class RevisioneSestaSuperficiTest {
         assertTrue("RingConfig.save(this, widgetId, provider, chosenWindow, accountName)" in config)
     }
 
+    // ---------- integrazione: «Rinomina» e «Togli» aggiornano i widget 2×2 legati all'account ----------
+
+    private val prefsDeiWidget: Map<String, Any?> = mapOf(
+        "ring_7_provider" to "claude:@2", "ring_7_window" to "", "ring_7_account" to "Lavoro",
+        "ring_8_provider" to "claude", "ring_8_window" to "claude:five_hour",
+        "ring_9_provider" to "claude:@2", "ring_9_window" to "claude:@2:five_hour",   // configurazione di prima, senza nome
+        "ring_10_provider" to "claude:@2", "ring_10_account" to "Vecchio",          // già «Account cambiato»
+        "ring_11_provider" to "codex:@2", "ring_11_account" to "Lavoro",
+        "ring_12_provider" to RING_ANY, "altro" to 3, "ring_x_provider" to "claude",
+    )
+
+    @Test fun ringSavedReadsTheWidgetPrefs() {
+        assertEquals(listOf(
+            RingSaved(7, "claude:@2", "Lavoro"), RingSaved(8, "claude", null), RingSaved(9, "claude:@2", null),
+            RingSaved(10, "claude:@2", "Vecchio"), RingSaved(11, "codex:@2", "Lavoro"), RingSaved(12, RING_ANY, null),
+        ), ringSavedFromPrefs(prefsDeiWidget))
+    }
+
+    @Test fun renamingAnAccountKeepsItsRingWidgetsWithoutAccountChanged() {
+        val saved = ringSavedFromPrefs(prefsDeiWidget)
+        // «Lavoro» di Claude rinominato «Cliente»: il 7 (e il 9, senza nome) prendono il nome nuovo; il 10 no.
+        assertEquals(listOf(7, 9), ringWidgetsToRename(saved, "claude:@2", "Lavoro"))
+        val dopo = ExtraAccount("claude", 2, "Cliente")
+        for (id in listOf(7, 9)) assertFalse(ringAccountChanged("claude:@2", "Cliente", listOf(dopo)))
+        // Senza l'aggiornamento il 7 direbbe «Account cambiato» (com'era prima).
+        assertTrue(ringAccountChanged("claude:@2", "Lavoro", listOf(dopo)))
+        assertTrue(ringAccountChanged("claude:@2", "Vecchio", listOf(dopo)))   // il 10 resta da scegliere di nuovo
+        // Un servizio non è mai un account in più.
+        assertEquals(emptyList<Int>(), ringWidgetsToRename(saved, "claude", "Lavoro"))
+    }
+
+    @Test fun removingAnAccountClearsItsRingWidgets() {
+        val saved = ringSavedFromPrefs(prefsDeiWidget)
+        assertEquals(listOf(7, 9, 10), ringWidgetsOfAccount(saved, "claude:@2"))
+        assertEquals(listOf(11), ringWidgetsOfAccount(saved, "codex:@2"))
+        assertEquals(emptyList<Int>(), ringWidgetsOfAccount(saved, "claude"))
+        assertEquals(emptyList<Int>(), ringWidgetsOfAccount(saved, RING_ANY))
+    }
+
+    @Test fun mainActivityUpdatesRingWidgetsOnRenameAndRemove() {
+        val main = src("MainActivity.kt")
+        val rename = main.substring(main.indexOf("private fun renameAccount("), main.indexOf("private fun removeAccount("))
+        assertTrue("RingConfig.renameAccount(this, accountId(acc.service, acc.n), acc.name, name)" in rename)
+        assertTrue(rename.indexOf("ContiPrefs.save(") < rename.indexOf("RingConfig.renameAccount("))
+        assertTrue(rename.indexOf("RingConfig.renameAccount(") < rename.indexOf("UsageWidget.updateAll(this)"))
+        val remove = main.substring(main.indexOf("private fun removeAccount("))
+        assertTrue("RingConfig.forgetAccount(this, a.id)" in remove)
+        assertTrue(remove.indexOf("RingConfig.forgetAccount(") < remove.indexOf("UsageWidget.updateAll(this)"))
+        val ring = src("RingWidget.kt")
+        assertTrue("ringWidgetsToRename(saved(context), accountId, oldName)" in ring)
+        assertTrue("for (id in ringWidgetsOfAccount(saved(context), accountId)) remove(context, id)" in ring)
+        // README: niente più «rifai la scelta dopo Rinomina».
+        val readme = listOf("../../README.md", "../README.md", "README.md").map { java.io.File(it) }.first { it.isFile }.readText()
+        assertFalse("se poi lo rinomini, o lo togli e ne aggiungi" in readme)
+        assertTrue("se lo rinomini, il 2×2 prende il nome nuovo" in readme)
+    }
+
     // ---------- agganci nei widget (non eseguibili sulla JVM: si legge il sorgente) ----------
 
     private fun src(name: String): String {

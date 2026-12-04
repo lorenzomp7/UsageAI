@@ -67,3 +67,31 @@ fun ringAccountChanged(provider: String, savedName: String?, accounts: List<Extr
     val acc = accounts.firstOrNull { accountId(it.service, it.n) == provider } ?: return false
     return acc.name != savedName
 }
+
+/** Configurazione salvata di un widget 2×2 (RingConfig): servizio o account scelto e nome dell'account, se c'è. */
+data class RingSaved(val widgetId: Int, val provider: String, val accountName: String?)
+
+/** Le configurazioni dei widget 2×2 dalle chiavi di RingConfig («ring_<id>_provider», «ring_<id>_account»). */
+fun ringSavedFromPrefs(all: Map<String, *>): List<RingSaved> =
+    all.mapNotNull { (k, v) ->
+        val id = Regex("""ring_(-?\d+)_provider""").matchEntire(k)?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+        val provider = v as? String ?: return@mapNotNull null
+        RingSaved(id, provider, all["ring_${id}_account"] as? String)
+    }.sortedBy { it.widgetId }
+
+/**
+ * «Rinomina» di un account in più (MainActivity): i widget 2×2 legati a [accountId] con il nome di prima
+ * ([oldName], o senza nome salvato, configurazione di prima) prendono il nome nuovo, così non dicono «Account
+ * cambiato». Un widget che dice già «Account cambiato» (nome salvato diverso) resta com'è: lì l'account è un altro.
+ */
+fun ringWidgetsToRename(saved: List<RingSaved>, accountId: String, oldName: String): List<Int> =
+    if (!isAccountId(accountId)) emptyList()
+    else saved.filter { it.provider == accountId && (it.accountName == null || it.accountName == oldName) }.map { it.widgetId }
+
+/**
+ * «Togli» di un account in più (MainActivity): i widget 2×2 legati a [accountId]. La loro scelta si cancella, così
+ * il widget torna a chiedere quale servizio mostrare (e un account aggiunto dopo con lo stesso numero non compare
+ * al suo posto).
+ */
+fun ringWidgetsOfAccount(saved: List<RingSaved>, accountId: String): List<Int> =
+    if (!isAccountId(accountId)) emptyList() else saved.filter { it.provider == accountId }.map { it.widgetId }

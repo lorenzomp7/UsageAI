@@ -259,4 +259,20 @@ object RingConfig {
             .remove("ring_${id}_account")
             .apply()
     }
+
+    private fun saved(context: Context): List<RingSaved> = ringSavedFromPrefs(prefs(context).all)
+
+    /** «Rinomina» di un account in più: i 2×2 legati a lui prendono il nome nuovo (niente «Account cambiato»). */
+    fun renameAccount(context: Context, accountId: String, oldName: String, newName: String) {
+        val ids = ringWidgetsToRename(saved(context), accountId, oldName)
+        if (ids.isEmpty()) return
+        val e = prefs(context).edit()
+        for (id in ids) e.putString("ring_${id}_account", newName)
+        e.commit()
+    }
+
+    /** «Togli» di un account in più: i 2×2 legati a lui tornano a chiedere la scelta. */
+    fun forgetAccount(context: Context, accountId: String) {
+        for (id in ringWidgetsOfAccount(saved(context), accountId)) remove(context, id)
+    }
 }

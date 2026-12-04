@@ -146,4 +146,49 @@ class RevisioneSestaSuperficiTest {
         assertTrue("windowOwner(it) == provider" in config)
         assertFalse("it.provider == provider" in config)
     }
+
+    // ---------- 3. Nome e anteprime dei widget (Q-CI11, D33) ----------
+
+    /** File del modulo app (cartella di lavoro: android/app con Gradle e run_kt.sh, oppure la radice della repo). */
+    private fun appFile(path: String): File =
+        listOf(File(path), File("app/$path"), File("android/app/$path")).firstOrNull { it.exists() }
+            ?: throw AssertionError("manca $path")
+
+    /** Tutte le stringhe di res/values*.xml del modulo app. */
+    private fun strings(): Map<String, String> {
+        val dir = appFile("src/main/res")
+        val re = Regex("""<string name="([^"]+)">([^<]*)</string>""")
+        return dir.listFiles { f -> f.isDirectory && f.name.startsWith("values") }!!.flatMap { d ->
+            d.listFiles { f -> f.name.endsWith(".xml") }!!.flatMap { f -> re.findAll(f.readText()).map { it.groupValues[1] to it.groupValues[2] }.toList() }
+        }.toMap()
+    }
+
+    @Test fun everyWidgetHasAPreviewImageThatExists() {
+        val infos = appFile("src/main/res/xml").listFiles { f -> f.name.endsWith("_widget_info.xml") }!!.sortedBy { it.name }
+        assertEquals(listOf("list_widget_info.xml", "multi_widget_info.xml", "ring_widget_info.xml", "usage_widget_info.xml"), infos.map { it.name })
+        for (f in infos) {
+            val m = Regex("""android:previewImage="@drawable/([a-z0-9_]+)"""").find(f.readText())
+            assertTrue("${f.name} senza previewImage", m != null)
+            val drawable = appFile("src/main/res/drawable/${m!!.groupValues[1]}.xml").readText()
+            assertTrue(f.name, "<vector" in drawable)
+            // Niente testo nelle anteprime: solo forme.
+            assertFalse(f.name, "<text" in drawable)
+        }
+    }
+
+    @Test fun everyWidgetIsCalledUsageAI() {
+        val manifest = appFile("src/main/AndroidManifest.xml").readText()
+        val names = strings()
+        val receivers = Regex("""<receiver[\s\S]*?</receiver>""").findAll(manifest).map { it.value }
+            .filter { "android.appwidget.provider" in it }.toList()
+        assertEquals(4, receivers.size)
+        for (r in receivers) {
+            val key = Regex("""android:label="@string/([a-z_]+)"""").find(r)!!.groupValues[1]
+            val label = names.getValue(key)
+            assertTrue("$key = $label", label.startsWith("UsageAI"))
+        }
+        assertEquals("UsageAI · previsione", names["widget_name"])
+        val ring = names.getValue("ring_widget_description")
+        assertTrue(ring, "account" in ring && "il più critico" in ring && "Un solo servizio" !in ring)
+    }
 }

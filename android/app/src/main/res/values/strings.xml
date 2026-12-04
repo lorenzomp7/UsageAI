@@ -1,10 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">UsageAI</string>
-    <string name="widget_name">Consumo AI</string>
+    <string name="widget_name">UsageAI · previsione</string>
     <string name="widget_description">La finestra più critica di ogni servizio AI, con la previsione</string>
     <string name="widget_empty">Nessun dato: apri UsageAI e configura un servizio.</string>
     <string name="tile_label">UsageAI</string>
     <string name="ring_widget_name">UsageAI · servizio</string>
-    <string name="ring_widget_description">Un solo servizio con anello percentuale: lo scegli quando aggiungi il widget</string>
+    <string name="ring_widget_description">Un servizio, un account o il più critico fra tutti, con anello percentuale: lo scegli quando aggiungi il widget</string>
 </resources>

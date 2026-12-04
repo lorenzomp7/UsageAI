@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anteprima del widget «UsageAI · previsione» (3×3): barre con il segno della previsione. Solo forme, niente testo: sfondo scuro arrotondato come widget_bg,
+     colori dell'app (verde, arancione, rosso). Rev. 6, Q-CI11, D33. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="180dp"
+    android:height="180dp"
+    android:viewportWidth="300"
+    android:viewportHeight="300">
+    <path
+        android:pathData="M22,0 H278 A22,22 0 0,1 300,22 V278 A22,22 0 0,1 278,300 H22 A22,22 0 0,1 0,278 V22 A22,22 0 0,1 22,0 Z"
+        android:fillColor="#E61E2530" />
+    <path
+        android:pathData="M29,22 H129 A5,5 0 0,1 129,32 H29 A5,5 0 0,1 29,22 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M28.5,60 H149.5 A4.5,4.5 0 0,1 149.5,69 H28.5 A4.5,4.5 0 0,1 28.5,60 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M30,78 H270 A6,6 0 0,1 270,90 H30 A6,6 0 0,1 30,78 Z"
+        android:fillColor="#33FFFFFF" />
+    <path
+        android:pathData="M30,78 H239.76 A6,6 0 0,1 239.76,90 H30 A6,6 0 0,1 30,78 Z"
+        android:fillColor="#FFD2322D" />
+    <path
+        android:pathData="M274,75 V93"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M28.5,118 H149.5 A4.5,4.5 0 0,1 149.5,127 H28.5 A4.5,4.5 0 0,1 28.5,118 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M30,136 H270 A6,6 0 0,1 270,148 H30 A6,6 0 0,1 30,136 Z"
+        android:fillColor="#33FFFFFF" />
+    <path
+        android:pathData="M30,136 H184.32 A6,6 0 0,1 184.32,148 H30 A6,6 0 0,1 30,136 Z"
+        android:fillColor="#FFE68C14" />
+    <path
+        android:pathData="M250.8,133 V151"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M28.5,176 H149.5 A4.5,4.5 0 0,1 149.5,185 H28.5 A4.5,4.5 0 0,1 28.5,176 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M30,194 H270 A6,6 0 0,1 270,206 H30 A6,6 0 0,1 30,194 Z"
+        android:fillColor="#33FFFFFF" />
+    <path
+        android:pathData="M30,194 H123.84 A6,6 0 0,1 123.84,206 H30 A6,6 0 0,1 30,194 Z"
+        android:fillColor="#FF2EA043" />
+    <path
+        android:pathData="M175.2,191 V209"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M28.5,234 H149.5 A4.5,4.5 0 0,1 149.5,243 H28.5 A4.5,4.5 0 0,1 28.5,234 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M30,252 H270 A6,6 0 0,1 270,264 H30 A6,6 0 0,1 30,252 Z"
+        android:fillColor="#33FFFFFF" />
+    <path
+        android:pathData="M30,252 H81 A6,6 0 0,1 81,264 H30 A6,6 0 0,1 30,252 Z"
+        android:fillColor="#FF2EA043" />
+    <path
+        android:pathData="M112.2,249 V267"
+        android:strokeColor="#FFFFFFFF"
+        android:strokeWidth="4"
+        android:strokeLineCap="round" />
+</vector>

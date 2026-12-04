@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anteprima del widget «UsageAI · servizio» (2×2): un anello. Solo forme, niente testo: sfondo scuro arrotondato come widget_bg,
+     colori dell'app (verde, arancione, rosso). Rev. 6, Q-CI11, D33. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="110dp"
+    android:height="110dp"
+    android:viewportWidth="200"
+    android:viewportHeight="200">
+    <path
+        android:pathData="M22,0 H178 A22,22 0 0,1 200,22 V178 A22,22 0 0,1 178,200 H22 A22,22 0 0,1 0,178 V22 A22,22 0 0,1 22,0 Z"
+        android:fillColor="#E61E2530" />
+    <path
+        android:pathData="M65,22 H135 A5,5 0 0,1 135,32 H65 A5,5 0 0,1 65,22 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M100,56 A48,48 0 1,1 100,152 A48,48 0 1,1 100,56"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="12"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M100,56 A48,48 0 1,1 52.85,112.99"
+        android:strokeColor="#FFE68C14"
+        android:strokeWidth="12"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M74,170 H126 A4,4 0 0,1 126,178 H74 A4,4 0 0,1 74,170 Z"
+        android:fillColor="#59FFFFFF" />
+</vector>

@@ -385,3 +385,69 @@ def test_salvataggio_che_fallisce_mostra_l_errore_e_lascia_la_finestra_aperta(mo
     assert trovati.get("errori") and trovati["errori"][0][0] == "Salvataggio non riuscito"
     assert "OSError: Gestione credenziali piena" in trovati["errori"][0][1]
     assert trovati.get("aperta_dopo") is True
+
+
+# ---------- 5. Server locale (W7, D8) ----------
+
+import socket   # noqa: E402
+import threading   # noqa: E402
+import time   # noqa: E402
+
+from usageai import server_locale   # noqa: E402
+
+
+def _porta_libera() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def test_server_locale_chiude_le_connessioni_oltre_il_limite(tmp_path, monkeypatch):
+    monkeypatch.setattr(server_locale, "MAX_CONNESSIONI", 2, raising=False)
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+    porta = _porta_libera()
+    a.settings.server_enabled, a.settings.server_port = True, porta
+    server_locale.applica(a)
+    clienti = []
+    try:
+        for _ in range(3):
+            c = socket.create_connection(("127.0.0.1", porta), timeout=5)
+            clienti.append(c)
+            time.sleep(0.2)
+        clienti[2].settimeout(1)
+        assert clienti[2].recv(10) == b""   # terza connessione: chiusa subito
+        for c in clienti[:2]:
+            c.settimeout(0.3)
+            with pytest.raises(socket.timeout):   # le prime due restano aperte
+                c.recv(10)
+    finally:
+        for c in clienti:
+            c.close()
+        server_locale.ferma()
+
+
+def test_ferma_non_si_blocca_con_un_server_mai_partito(tmp_path, monkeypatch):
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+    s = server_locale._Server(0, a)
+    server_locale._attivo["server"] = s
+    t = threading.Thread(target=server_locale.ferma, daemon=True)
+    inizio = time.monotonic()
+    t.start()
+    t.join(5)
+    vivo = t.is_alive()
+    if vivo:   # senza la correzione: sblocca shutdown() per non fermare gli altri test
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        t.join(5)
+    assert not vivo
+    assert time.monotonic() - inizio < 3
+    assert server_locale.porta_attiva() is None
+
+
+@pytest.mark.skipif(not hasattr(socket, "SO_EXCLUSIVEADDRUSE"), reason="solo Windows")
+def test_server_locale_porta_esclusiva_su_windows(tmp_path, monkeypatch):
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+    s = server_locale._Server(0, a)
+    try:
+        assert s.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) != 0
+    finally:
+        s.server_close()

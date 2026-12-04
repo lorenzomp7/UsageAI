@@ -111,3 +111,143 @@ def test_impostazioni_si_aprono_e_salvano_senza_radice_predefinita(tmp_path):
     assert r.returncode == 0, r.stderr[-2000:]
     assert "ERRORE" not in r.stdout
     assert "RISERVA 20 ACCOUNT ['Lavoro']" in r.stdout
+
+
+# ---------- aiuti comuni ----------
+
+from datetime import datetime, timedelta, timezone   # noqa: E402
+
+from usageai import app as app_mod   # noqa: E402
+from usageai import storage   # noqa: E402
+from usageai.core import Settings, Window   # noqa: E402
+from usageai.providers import Provider   # noqa: E402
+
+
+class TrayFinto:
+    def __init__(self):
+        self.notes, self.icon, self._title = [], None, ""
+
+    def notify(self, text, title):
+        self.notes.append((title, text))
+
+    def update_menu(self):
+        pass
+
+    @property
+    def title(self):
+        return self._title
+
+    @title.setter
+    def title(self, v):
+        self._title = v
+
+
+class ServizioFinto(Provider):
+    def __init__(self, pid, name, result=None, auto=None, auto_exc=None):
+        self.id, self.name, self.result, self.auto, self.auto_exc = pid, name, result, auto, auto_exc
+
+    def auto_credential(self):
+        if self.auto_exc:
+            raise self.auto_exc
+        return self.auto
+
+    def fetch(self, credential, http, cache):
+        return self.result
+
+
+def finestra(pid, label, util, hours=5):
+    now = datetime.now(timezone.utc)
+    length = timedelta(hours=hours)
+    return Window(pid, f"{pid}:{label}", label, util, now + length / 2, length)
+
+
+def app_finta(tmp_path, monkeypatch, providers, creds):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(storage, "get_credential", lambda pid: creds.get(pid))
+    tray = TrayFinto()
+    a = app_mod.UsageApp(providers=providers, http=object(), tray=tray)
+    a.settings = Settings(thresholds_short=[90])
+    return a, tray
+
+
+# ---------- 2. Stato salvato e consegna; scritture sicure (W2, W5, D4) ----------
+
+def test_avvisi_partono_anche_se_lo_stato_non_si_salva(tmp_path, monkeypatch):
+    a, tray = app_finta(tmp_path, monkeypatch, [ServizioFinto("claude", "Claude", [finestra("claude", "Sessione 5 ore", 95)])],
+                        {"claude": "k"})
+
+    def save_rotto(*_a, **_k):
+        raise PermissionError("antivirus")
+    monkeypatch.setattr(storage, "save_state", save_rotto)
+    alerts = a.check_once()   # non lancia
+    assert alerts
+    assert any("Sessione 5 ore: 95%" in t for t, _ in tray.notes)
+
+
+def test_avvisi_di_consumo_partono_anche_se_saldi_o_piu_lanciano(tmp_path, monkeypatch):
+    from usageai import piu, saldi
+    a, tray = app_finta(tmp_path, monkeypatch, [ServizioFinto("claude", "Claude", [finestra("claude", "Sessione 5 ore", 95)])],
+                        {"claude": "k"})
+
+    def rotto(*_a, **_k):
+        raise RuntimeError("bug")
+    monkeypatch.setattr(saldi, "avvisi", rotto)
+    monkeypatch.setattr(piu, "avvisi", rotto)
+    a.check_once()
+    assert any("Sessione 5 ore: 95%" in t for t, _ in tray.notes)
+
+
+def test_dimentica_servizio_e_account_non_lanciano_se_lo_stato_non_si_salva(tmp_path, monkeypatch):
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+
+    def save_rotto(*_a, **_k):
+        raise PermissionError("antivirus")
+    monkeypatch.setattr(storage, "save_state", save_rotto)
+    a.forget_provider("claude")
+    a.forget_account("claude:@2")
+
+
+def test_scritture_da_tre_thread_su_config_json(tmp_path, monkeypatch):
+    import json
+    import threading
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    errori = []
+
+    def scrivi(n):
+        for i in range(50):
+            try:
+                storage.save_settings(Settings(interval_min=1 + (n * 50 + i) % 60))
+            except Exception as e:   # noqa: BLE001
+                errori.append(e)
+    ts = [threading.Thread(target=scrivi, args=(n,)) for n in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert errori == []
+    json.loads((storage.data_dir() / "config.json").read_text(encoding="utf-8"))
+    assert not list(storage.data_dir().glob("*.tmp"))
+
+
+def test_replace_ritentato_su_permission_error(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage.time, "sleep", lambda s: None)
+    vero = os.replace
+    volte = {"n": 0}
+
+    def replace_due_errori(a, b):
+        volte["n"] += 1
+        if volte["n"] <= 2:
+            raise PermissionError("file aperto dall'antivirus")
+        return vero(a, b)
+    monkeypatch.setattr(storage.os, "replace", replace_due_errori)
+    path = tmp_path / "config.json"
+    storage._write_json(path, {"a": 1})
+    assert path.read_text(encoding="utf-8").strip().startswith("{")
+    assert volte["n"] == 3
+
+    def replace_sempre(a, b):
+        raise PermissionError("bloccato")
+    monkeypatch.setattr(storage.os, "replace", replace_sempre)
+    with pytest.raises(PermissionError):
+        storage._write_json(tmp_path / "state.json", {"b": 2})
+    assert not list(tmp_path.glob("*.tmp"))

@@ -186,9 +186,18 @@ class UsageApp:
         self.last_check = now
         storico.registra(storage.data_dir(), fresh, now)   # mod. 21
         alerts, self.state = evaluate(fresh, self.settings, self.state, now)
-        alerts = alerts + saldi.avvisi(self, now)   # mod. 52
-        alerts = alerts + piu.avvisi(self, now)   # mod. 43, 44, 55, 58
-        storage.save_state(self.state, self.caches)
+        try:
+            alerts = alerts + saldi.avvisi(self, now)   # mod. 52
+        except Exception:
+            log.exception("avvisi dei saldi non calcolati")
+        try:
+            alerts = alerts + piu.avvisi(self, now)   # mod. 43, 44, 55, 58
+        except Exception:
+            log.exception("avvisi in più non calcolati")
+        try:
+            storage.save_state(self.state, self.caches)
+        except OSError:
+            log.exception("stato non salvato: gli avvisi partono lo stesso")
         self.deliver(alerts, now)   # mod. 5, 38
         return alerts
 
@@ -225,7 +234,10 @@ class UsageApp:
             self.windows.pop(pid, None)
             if pid == "claude":
                 statusline.forget_session(self)
-            storage.save_state(self.state, self.caches)
+            try:
+                storage.save_state(self.state, self.caches)
+            except OSError:
+                log.exception("stato non salvato")
 
     def forget_account(self, pid: str) -> None:
         """Account in più tolto o nuovo (mod. 20 e 60): dimentica stato, finestre, errore, storico e avvisi in coda
@@ -249,7 +261,10 @@ class UsageApp:
                     quiet.save_queue(storage.data_dir(), kept)
                 except OSError:
                     log.exception("coda del silenzio non salvata")
-            storage.save_state(self.state, self.caches)
+            try:
+                storage.save_state(self.state, self.caches)
+            except OSError:
+                log.exception("stato non salvato")
 
     def deliver(self, alerts: list, now: datetime) -> None:
         """Mostra gli avvisi di un controllo (mod. 38): nelle ore di silenzio solo quelli critici, gli altri

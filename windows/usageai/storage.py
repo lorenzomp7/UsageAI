@@ -9,6 +9,8 @@ import json
 import math
 import os
 import sys
+import threading
+import time
 from dataclasses import asdict
 from pathlib import Path
 
@@ -17,6 +19,7 @@ from .core import Settings, WindowState
 APP_NAME = "UsageAI"
 KEYRING_SERVICE = "UsageAI"
 _LEGACY_CLAUDE_USER = "claude.ai sessionKey"   # versione 1, solo Claude
+_scrittura = threading.Lock()   # rev. 6: tre thread scrivono config.json
 
 
 def data_dir() -> Path:
@@ -34,9 +37,27 @@ def _read_json(path: Path, default):
 
 
 def _write_json(path: Path, data) -> None:
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp.replace(path)
+    """Scrittura atomica (rev. 6, W2 W5): temporaneo con nome unico, flush e fsync, poi replace ritentato fino a 5
+    volte se il file è aperto da un altro programma (antivirus, OneDrive). Un lock per tutte le scritture."""
+    text = json.dumps(data, indent=2, ensure_ascii=False)
+    with _scrittura:
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+        try:
+            with open(tmp, "w", encoding="utf-8") as f:
+                f.write(text)
+                f.flush()
+                os.fsync(f.fileno())
+            for tentativo in range(5):
+                try:
+                    os.replace(tmp, path)
+                    return
+                except PermissionError:
+                    if tentativo == 4:
+                        raise
+                    time.sleep(0.05)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
 
 
 def _int_list(v):

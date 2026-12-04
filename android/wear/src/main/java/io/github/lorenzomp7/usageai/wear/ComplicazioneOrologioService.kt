@@ -1,0 +1,57 @@
+package io.github.lorenzomp7.usageai.wear
+
+import androidx.wear.watchface.complications.data.ComplicationData
+import androidx.wear.watchface.complications.data.ComplicationType
+import androidx.wear.watchface.complications.data.NoDataComplicationData
+import androidx.wear.watchface.complications.data.PlainComplicationText
+import androidx.wear.watchface.complications.data.RangedValueComplicationData
+import androidx.wear.watchface.complications.data.ShortTextComplicationData
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceService
+import androidx.wear.watchface.complications.datasource.ComplicationRequest
+
+/**
+ * Mod. 30, sesta tornata (D32): la complicazione «UsageAI» sul quadrante, con la percentuale del servizio più
+ * critico (la prima riga che il telefono manda al riquadro). Tipi: RANGED_VALUE (anello da 0 a 100 con «82%» e il
+ * nome breve) e SHORT_TEXT («82%» con il nome breve). Nessuna rete, nessun permesso: legge i dati salvati da
+ * DatiOrologioService, che chiede di aggiornarla quando arrivano dati nuovi (UPDATE_PERIOD_SECONDS = 0 nel manifest:
+ * nessun aggiornamento periodico, niente batteria in più). Invio spento o nessun dato: la complicazione è vuota.
+ */
+class ComplicazioneOrologioService : ComplicationDataSourceService() {
+
+    override fun onComplicationRequest(
+        request: ComplicationRequest,
+        listener: ComplicationDataSourceService.ComplicationRequestListener,
+    ) {
+        val spento: Boolean = DatiOrologioPrefs.spento(this)
+        val c: Complicazione? = runCatching {
+            datiComplicazione(leggiDatiTile(DatiOrologioPrefs.json(this)), spento)
+        }.getOrNull()
+        listener.onComplicationData(dato(request.complicationType, c))
+    }
+
+    /**
+     * Anteprima nella scelta delle complicazioni del quadrante: «Claude 42%». Tipo non nullo: va bene sia che la
+     * libreria lo dichiari nullo sia che no (un override può restituire un sottotipo).
+     */
+    override fun getPreviewData(type: ComplicationType): ComplicationData =
+        dato(type, datiComplicazione(DatiTile(java.time.Instant.EPOCH, listOf(RigaTile("Claude 5 h", 42, null))), false))
+
+    private fun dato(type: ComplicationType, c: Complicazione?): ComplicationData {
+        if (c == null) return NoDataComplicationData()
+        val testo = PlainComplicationText.Builder(c.testo).build()
+        val titolo = PlainComplicationText.Builder(c.titolo).build()
+        val descrizione = PlainComplicationText.Builder(c.descrizione).build()
+        return when (type) {
+            ComplicationType.RANGED_VALUE ->
+                RangedValueComplicationData.Builder(c.valoreAnello, 0f, 100f, descrizione)
+                    .setText(testo)
+                    .setTitle(titolo)
+                    .build()
+            ComplicationType.SHORT_TEXT ->
+                ShortTextComplicationData.Builder(testo, descrizione)
+                    .setTitle(titolo)
+                    .build()
+            else -> NoDataComplicationData()
+        }
+    }
+}

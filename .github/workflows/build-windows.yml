@@ -64,7 +64,9 @@ jobs:
             echo "::notice::«forza»: pubblico anche senza modifiche all'app"
           else
             if gh release download ultima-build --pattern update-windows.json --output pubblicato-prima.json 2>/dev/null; then
-              commit=$(python -c 'import json; v = json.load(open("pubblicato-prima.json", encoding="utf-8")).get("commit", ""); print(v if isinstance(v, str) else "")' || true)
+              # Senza a capo e senza «\r»: su windows-latest python.exe scrive «\r\n» e la bash di Git non toglie il «\r»
+              # (revisione B3): «abc1234\r» non sarebbe un commit e si pubblicherebbe sempre.
+              commit=$(python -c 'import json, sys; v = json.load(open("pubblicato-prima.json", encoding="utf-8")).get("commit", ""); sys.stdout.write(v if isinstance(v, str) else "")' | tr -d '\r' || true)
               rm -f pubblicato-prima.json
             fi
             if [ -z "$commit" ] || ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then

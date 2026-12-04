@@ -34,11 +34,11 @@ jobs:
             local workflow=$1 paths=$2
             # Se c'è già una build in coda o in corso, non faccio nulla.
             active=$(gh run list --workflow "$workflow" --branch main --limit 5 \
-              --json status --jq '[.[] | select(.status != "completed")] | length')
+              --json status --jq '[.[] | select(.status != "completed")] | length' | tr -d '\r')
             if [ "$active" != "0" ]; then echo "$workflow: build già in corso"; return; fi
             # Ultimo commit compilato con successo.
             last=$(gh run list --workflow "$workflow" --branch main --status success --limit 1 \
-              --json headSha --jq '.[0].headSha // ""')
+              --json headSha --jq '.[0].headSha // ""' | tr -d '\r')
             if [ "$last" = "$head" ]; then echo "$workflow: già compilato $head"; return; fi
             # $paths senza virgolette, apposta: un percorso per parola.
             # shellcheck disable=SC2086
@@ -51,7 +51,8 @@ jobs:
             # oppure «Run workflow» a mano.
             tried=$(gh run list --workflow "$workflow" --branch main --limit 20 \
               --json headSha,status,conclusion \
-              --jq "[.[] | select(.headSha == \"$head\" and .status == \"completed\" and .conclusion != \"success\")] | length")
+              --jq "[.[] | select(.headSha == \"$head\" and .status == \"completed\" and .conclusion != \"success\")] | length" \
+              | tr -d '\r')
             if [ "$tried" != "0" ]; then
               echo "::warning::$workflow: la build di $head è già fallita, non la rilancio"
               return

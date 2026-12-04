@@ -92,3 +92,29 @@ def test_gitignore_orologio_e_debug_keystore():
         pytest.skip("git non disponibile")
     r = subprocess.run(["git", "check-ignore", "-q", "android/app/debug.keystore"], cwd=ROOT)
     assert r.returncode == 1, "debug.keystore non deve essere ignorato (serve per le prove e per DEBUG_CERT_SHA256)"
+
+
+def comandi_sostituiti(nome: str) -> list[str]:
+    """Ogni «$(gh …)» e «$(python …)» di un workflow, con le righe di continuazione («\\» a fine riga)."""
+    righe = leggi(nome).splitlines()
+    out = []
+    for i, r in enumerate(righe):
+        if re.search(r"\$\((gh|python3?)\s", r):
+            cmd = [r]
+            while cmd[-1].rstrip().endswith("\\") and i + len(cmd) < len(righe):
+                cmd.append(righe[i + len(cmd)])
+            out.append("\n".join(cmd))
+    return out
+
+
+def test_sostituzioni_senza_ritorno_a_capo_di_windows():
+    # Revisione B3, punto 1: su windows-latest python.exe (e gh) scrivono "\r\n" e la bash di Git non toglie "\r":
+    # «abc1234\r» non è un commit e «Serve pubblicare?» pubblicava sempre. Ogni $(…) toglie il "\r".
+    trovati = 0
+    for nome in WORKFLOWS:
+        for cmd in comandi_sostituiti(nome):
+            trovati += 1
+            assert "tr -d '\\r'" in cmd, f"{nome}: {cmd}"
+            if "python" in cmd.split("$(", 1)[1][:10]:
+                assert "print(" not in cmd and "sys.stdout.write(" in cmd, f"{nome}: {cmd}"
+    assert trovati >= 5

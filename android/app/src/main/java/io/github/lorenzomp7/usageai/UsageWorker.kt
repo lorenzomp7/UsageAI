@@ -64,8 +64,9 @@ object UsageChecker {
         val warned = store.authWarned.toMutableSet()
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
-        val active = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
-            .mapNotNull { s -> store.credential(s.id)?.let { s to it } }
+        val all = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
+        val plan = credentialPlan(all.map { it.id }, store::hasCredential, store::credential)   // rev. 6
+        val active = plan.readable.mapNotNull { (id, cred) -> all.firstOrNull { it.id == id }?.let { it to cred } }
 
         for ((service, credential) in active) {
             try {
@@ -90,8 +91,18 @@ object UsageChecker {
                 kept += previous.filter { ownsWindow(service.id, it) }
             }
         }
+        // Rev. 6 (A1): salvata ma non decifrabile (telefono nuovo, dati ripristinati): resta configurata, con l'errore
+        // e una volta l'avviso di accesso, invece di sparire in silenzio dal controllo.
+        for (id in plan.unreadable) {
+            errors[id] = UNREADABLE_CREDENTIAL_TEXT
+            kept += previous.filter { ownsWindow(id, it) }
+            if (id !in warned) {
+                warned += id
+                if (store.authAlertsEnabled) Notifier.authExpired(context, all.first { it.id == id }.name, UNREADABLE_CREDENTIAL_TEXT)
+            }
+        }
 
-        val activeIds = active.map { it.first.id }.toSet()
+        val activeIds = active.map { it.first.id }.toSet() + plan.unreadable
         val base = changed.fold(store.state) { s, p -> forgetLastUtil(s, p) }
         val (alerts, newState) = evaluate(fresh, store.settings, base, now)
         store.state = newState

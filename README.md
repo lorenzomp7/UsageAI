@@ -36,7 +36,7 @@ Ci sono due app che fanno la stessa cosa:
 |---|---|---|
 | Dove la vedi | Notifiche + widget nella Home (la finestra più critica di ogni servizio, la più critica in alto) | Icona nella barra delle notifiche con la % della finestra più critica; menu con tutti i servizi |
 | Ogni quanto controlla | 15 minuti (il minimo concesso da Android) | Da 1 a 60 minuti (5 di default), oppure adattivo (2-30) |
-| Dove restano le credenziali | Cifrate con il Keystore di Android | Gestione credenziali di Windows |
+| Dove restano le credenziali | Cifrate con il Keystore di Android (non passano a un telefono nuovo: lì vanno reinserite) | Gestione credenziali di Windows |
 | Più account | Fino a 3 per servizio (pulsante «Aggiungi account») | Fino a 3 per servizio (scheda «Account») |
 | Costo | Gratis | Gratis |
 | Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
@@ -316,7 +316,7 @@ Ogni controllo aggiunge le percentuali lette a un file locale, così si vede com
 
 - **Cosa si salva**: per ogni finestra con una percentuale (non le righe informative) l'ora, la chiave della finestra,
   la % con un decimale e l'ora del reset. Niente credenziali, account o altro. Android: `storico.txt` nella memoria
-  privata dell'app (escluso dal backup); Windows: `%APPDATA%\UsageAI\storico.txt`.
+  privata dell'app (escluso dal backup e dal passaggio a un telefono nuovo); Windows: `%APPDATA%\UsageAI\storico.txt`.
 - **Ogni quanto**: a ogni controllo, ma una misura si scrive solo se la % è cambiata di almeno 0,1, se il periodo è
   ripartito (reset diverso) o se è passata almeno un'ora dall'ultima. Così il file resta piccolo.
 - **Quanto**: 30 giorni e al massimo circa 1 MB. Oltre 1 MB il file si riscrive tenendo le misure più nuove (fino a

@@ -80,6 +80,15 @@ def _default_http():
     return creq.Session(impersonate="chrome")
 
 
+def _auto_credential(p):
+    """auto_credential() che non ferma mai controlli, stato e Impostazioni (rev. 6)."""
+    try:
+        return p.auto_credential()
+    except Exception:
+        log.exception("%s: credenziale del PC non letta", getattr(p, "id", "?"))
+        return None
+
+
 class UsageApp:
     def __init__(self, providers=None, http=None, tray=None):
         self.providers = providers if providers is not None else PROVIDERS
@@ -137,7 +146,7 @@ class UsageApp:
         for p in self.providers:
             if p.id in self.settings.disabled_providers:
                 continue
-            cred = storage.get_credential(p.id) or p.auto_credential()
+            cred = storage.get_credential(p.id) or _auto_credential(p)
             if cred:
                 out.append((p, cred))
         return out
@@ -455,9 +464,12 @@ class UsageApp:
                 self.refresh_now()
 
             configured = {p.id: storage.get_credential(p.id) is not None for p in self.providers}
-            auto = {p.id: p.auto_credential() is not None for p in self.providers}
+            auto = {p.id: _auto_credential(p) is not None for p in self.providers}
             open_settings(self.settings, self.providers, configured, auto,
                           storage.autostart_enabled(), on_save)
+        except Exception:
+            log.exception("Impostazioni non aperte")
+            self.notify("UsageAI: Impostazioni non aperte", "Errore inatteso: i dettagli sono in usageai.log.")
         finally:
             gc.collect()   # Variable e cicli di Tk si cancellano in questo thread, non in quello del riquadro
             self._settings_open.release()

@@ -306,3 +306,82 @@ def test_ciclo_dei_controlli_sopravvive_a_icona_e_attesa_rotte(tmp_path, monkeyp
     a.loop()
     assert len(controlli) == 2
     assert attese[0] == 300.0
+
+
+# ---------- 4. Impostazioni e active_providers (W4, W6, D6) ----------
+
+def test_active_providers_salta_un_auto_credential_che_lancia(tmp_path, monkeypatch):
+    servizi = [ServizioFinto("codex", "Codex", auto_exc=OSError("auth.json illeggibile")),
+               ServizioFinto("claude", "Claude", auto="k")]
+    a, _ = app_finta(tmp_path, monkeypatch, servizi, {})
+    assert [p.id for p, _ in a.active_providers()] == ["claude"]
+
+
+def _settings_ui_finto(monkeypatch, open_settings):
+    """settings_ui finto (anche dove tkinter manca): _settings_thread lo importa al momento."""
+    import types
+    finto = types.ModuleType("usageai.settings_ui")
+    finto.open_settings = open_settings
+    monkeypatch.setitem(sys.modules, "usageai.settings_ui", finto)
+
+
+def test_impostazioni_che_non_si_aprono_danno_un_fumetto(tmp_path, monkeypatch):
+    servizi = [ServizioFinto("codex", "Codex", auto_exc=OSError("x"))]
+    a, tray = app_finta(tmp_path, monkeypatch, servizi, {})
+
+    def apri_rotta(*_a, **_k):
+        raise RuntimeError("Tk rotto")
+    _settings_ui_finto(monkeypatch, apri_rotta)
+    a._settings_thread()
+    assert ("UsageAI: Impostazioni non aperte", "Errore inatteso: i dettagli sono in usageai.log.") in tray.notes
+    assert a._settings_open.acquire(blocking=False)   # lock rilasciato
+    a._settings_open.release()
+
+
+def test_impostazioni_auto_credential_che_lancia_non_ferma_la_finestra(tmp_path, monkeypatch):
+    servizi = [ServizioFinto("codex", "Codex", auto_exc=OSError("x")), ServizioFinto("claude", "Claude", auto="k")]
+    a, tray = app_finta(tmp_path, monkeypatch, servizi, {})
+    visti = {}
+    _settings_ui_finto(monkeypatch, lambda s, p, configured, auto, *r: visti.update(auto))
+    a._settings_thread()
+    assert visti == {"codex": False, "claude": True}
+    assert tray.notes == []
+
+
+def test_salvataggio_che_fallisce_mostra_l_errore_e_lascia_la_finestra_aperta(monkeypatch):
+    tk = pytest.importorskip("tkinter")
+    import gc
+    from usageai import settings_ui
+    from usageai.providers import PROVIDERS
+    trovati: dict = {}
+    vero_bottone = settings_ui.ttk.Button
+
+    def spia(*a, **k):
+        if k.get("text") == "Salva":
+            trovati["salva"] = k["command"]
+        return vero_bottone(*a, **k)
+    monkeypatch.setattr(settings_ui.ttk, "Button", spia)
+    vero_tk = tk.Tk
+
+    class TkCheSalva(vero_tk):
+        def mainloop(self, n=0):
+            self.after(100, trovati["salva"])
+            self.after(400, lambda: trovati.__setitem__("aperta_dopo", bool(self.winfo_exists())))
+            super().mainloop(n)
+    monkeypatch.setattr(settings_ui.tk, "Tk", TkCheSalva)
+    monkeypatch.setattr(settings_ui.messagebox, "showerror",
+                        lambda title, msg, **k: trovati.setdefault("errori", []).append((title, msg)))
+
+    def on_save(*_a):
+        raise OSError("Gestione credenziali piena")
+    try:
+        settings_ui.open_settings(Settings(), PROVIDERS, {"claude": True}, {}, autostart=False,
+                                  on_save=on_save, _autoclose_ms=1500)
+    except tk.TclError as e:
+        pytest.skip(f"nessun display: {e}")
+    finally:
+        trovati.pop("salva", None)
+        gc.collect()
+    assert trovati.get("errori") and trovati["errori"][0][0] == "Salvataggio non riuscito"
+    assert "OSError: Gestione credenziali piena" in trovati["errori"][0][1]
+    assert trovati.get("aperta_dopo") is True

@@ -4,6 +4,7 @@ Ogni avviso e ogni servizio ha il suo interruttore.
 """
 from __future__ import annotations
 
+import logging
 import math
 from dataclasses import replace
 
@@ -526,7 +527,13 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
             elif pid in remove_vars and remove_vars[pid].get():
                 creds[pid] = None
         creds.update(account_creds)   # mod. 20 e 60: credenziali degli account aggiunti (None = account tolto)
-        on_save(new, creds, auto_var.get())
+        try:
+            on_save(new, creds, auto_var.get())
+        except Exception as e:
+            logging.getLogger("usageai").exception("salvataggio delle Impostazioni non riuscito")
+            messagebox.showerror("Salvataggio non riuscito",
+                                 f"{type(e).__name__}: {e}\nI dettagli sono in usageai.log.", parent=root)
+            return
         root.destroy()
 
     btns = ttk.Frame(outer)

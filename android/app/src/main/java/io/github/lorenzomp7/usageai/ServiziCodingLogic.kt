@@ -377,17 +377,37 @@ fun windsurfAuth(credential: String): WindsurfAuth? {
 fun windsurfBundleIsNew(saved: String?, found: WindsurfAuth): Boolean =
     saved == null || runCatching { windsurfAuth(saved) }.getOrNull()?.session != found.session
 
+/** Esito di un tentativo di «Accedi» di Windsurf: tentativi sulla stessa pagina, tentativi in tutto, se avvisare adesso. */
+data class WindsurfSameStep(val count: Int, val total: Int, val warn: Boolean)
+
+/** Tentativi con la sessione già salvata, su qualunque pagina, dopo i quali si avvisa comunque (terza revisione di B1). */
+const val WINDSURF_SAME_MAX_TOTAL = 6
+
+/**
+ * Vero se [a] e [b] sono la stessa pagina per «Accedi» di Windsurf: stesso host e stesso percorso; schema, query e
+ * frammento non contano (una pagina che cambia «?t=» o «#» a ogni lettura resta la stessa). Null solo con null.
+ */
+fun windsurfSamePage(a: String?, b: String?): Boolean {
+    if (a == null || b == null) return a == b
+    fun pagina(u: String): String = runCatching { java.net.URI(u) }.getOrNull()
+        ?.let { "${it.host?.lowercase()?.trimEnd('.') ?: ""}${(it.rawPath ?: "").trimEnd('/')}" }
+        ?: u.substringBefore('#').substringBefore('?').trimEnd('/')
+    return pagina(a) == pagina(b)
+}
+
 /**
  * «Accedi» di Windsurf (revisione di B1): conta i tentativi con la sessione già salvata ([same] vero) sulla stessa
- * pagina; una pagina nuova ([url] diverso da [lastUrl], come in una catena di redirect) azzera il contatore. Al terzo
- * tentativo sulla stessa pagina si avvisa, una volta sola ([warned] = già avvisato, tenuto a parte da chi chiama).
- * Un tentativo senza i 4 valori (pagina ancora vuota) non conta. Restituisce il nuovo contatore e se avvisare adesso.
+ * pagina ([windsurfSamePage]); una pagina nuova ([url] diversa da [lastUrl], come in una catena di redirect) azzera
+ * quel contatore. Si avvisa al terzo tentativo sulla stessa pagina oppure, comunque, al [WINDSURF_SAME_MAX_TOTAL]-esimo
+ * in tutto ([total], mai azzerato: copre una pagina che rimbalza fra /a e /b), una volta sola ([warned] = già
+ * avvisato, tenuto a parte da chi chiama). Un tentativo senza i 4 valori (pagina ancora vuota) non conta.
  */
-fun windsurfSameSessionStep(count: Int, lastUrl: String?, url: String?, same: Boolean, warned: Boolean): Pair<Int, Boolean> {
-    val base = if (url != lastUrl) 0 else count
-    if (!same) return base to false
+fun windsurfSameSessionStep(count: Int, total: Int, lastUrl: String?, url: String?, same: Boolean, warned: Boolean): WindsurfSameStep {
+    val base = if (!windsurfSamePage(url, lastUrl)) 0 else count
+    if (!same) return WindsurfSameStep(base, total, false)
     val next = base + 1
-    return next to (next >= 3 && !warned)
+    val tot = total + 1
+    return WindsurfSameStep(next, tot, (next >= 3 || tot >= WINDSURF_SAME_MAX_TOTAL) && !warned)
 }
 
 /**

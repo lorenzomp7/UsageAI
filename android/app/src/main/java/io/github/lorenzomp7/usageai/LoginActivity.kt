@@ -25,6 +25,7 @@ class LoginActivity : Activity() {
     private var windsurfPending = false   // mod. 18: lettura del localStorage in corso (una alla volta)
     private var windsurfSame = 0   // rev. 6: tentativi con la sessione già salvata sulla stessa pagina (avviso al terzo)
     private var windsurfUltimaPagina: String? = null   // pagina dell'ultimo tentativo: se cambia, il contatore riparte
+    private var windsurfTotale = 0   // tentativi con la sessione già salvata su qualunque pagina (avviso comunque al sesto)
     private var windsurfAvvisato = false   // il Toast della sessione già salvata esce una volta sola
     private val windsurfRetry = Runnable { if (!done && !isFinishing && ::web.isInitialized) readWindsurfBundle(web) }
 
@@ -117,11 +118,12 @@ class LoginActivity : Activity() {
             // Rev. 6: la sessione già salvata (scaduta) non si risalva; riprovo finché l'accesso non la cambia.
             val nuovo = auth != null && windsurfBundleIsNew(Store(this).credential(service.id), auth)
             if (auth == null || !nuovo) {
-                val (tentativi, avvisa) =
-                    windsurfSameSessionStep(windsurfSame, windsurfUltimaPagina, view.url, auth != null, windsurfAvvisato)
-                windsurfSame = tentativi
+                val passo = windsurfSameSessionStep(windsurfSame, windsurfTotale, windsurfUltimaPagina, view.url,
+                    auth != null, windsurfAvvisato)
+                windsurfSame = passo.count
+                windsurfTotale = passo.total
                 windsurfUltimaPagina = view.url
-                if (avvisa) {
+                if (passo.warn) {
                     windsurfAvvisato = true
                     Toast.makeText(this, "È la sessione già salvata: se è scaduta esci da Windsurf e rientra",
                         Toast.LENGTH_LONG).show()

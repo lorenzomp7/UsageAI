@@ -293,13 +293,14 @@ class RevisioneSestaServiziTest {
     /** Simula i tentativi di LoginActivity: (url, stessa sessione) → quali mostrano il Toast. */
     private fun tentativi(vararg t: Pair<String, Boolean>): List<Boolean> {
         var n = 0
+        var totale = 0
         var ultimo: String? = null
         var avvisato = false
         return t.map { (url, same) ->
-            val (dopo, avvisa) = windsurfSameSessionStep(n, ultimo, url, same, avvisato)
-            n = dopo; ultimo = url
-            if (avvisa) avvisato = true
-            avvisa
+            val passo = windsurfSameSessionStep(n, totale, ultimo, url, same, avvisato)
+            n = passo.count; totale = passo.total; ultimo = url
+            if (passo.warn) avvisato = true
+            passo.warn
         }
     }
 
@@ -314,15 +315,44 @@ class RevisioneSestaServiziTest {
         // pagina ancora vuota: non conta, ma non azzera sulla stessa pagina
         assertEquals(listOf(false, false, false, true), tentativi(a to true, a to false, a to true, a to true))
         // già avvisato: mai più, neanche su un'altra pagina
-        assertEquals(0 to false, windsurfSameSessionStep(5, a, b, false, true))
-        assertEquals(3 to false, windsurfSameSessionStep(2, a, a, true, true))
-        assertEquals(1 to false, windsurfSameSessionStep(7, a, b, true, false))
+        assertEquals(WindsurfSameStep(0, 4, false), windsurfSameSessionStep(5, 4, a, b, false, true))
+        assertEquals(WindsurfSameStep(3, 3, false), windsurfSameSessionStep(2, 2, a, a, true, true))
+        assertEquals(WindsurfSameStep(1, 2, false), windsurfSameSessionStep(7, 1, a, b, true, false))
+    }
+
+    @Test
+    fun windsurfSameSessionStep_urlCheCambiaSempreAvvisaUnaVoltaSola() {
+        // Terza revisione di B1: la query (o il frammento) cambia a ogni lettura → stessa pagina, avviso al terzo.
+        val query = tentativi(*Array(8) { "https://windsurf.com/profile?t=$it" to true })
+        assertEquals(listOf(false, false, true, false, false, false, false, false), query)
+        val frammento = tentativi(*Array(8) { "https://windsurf.com/profile#s$it" to true })
+        assertEquals(1, frammento.count { it })
+        // Rimbalzo /a ↔ /b: il contatore della pagina riparte sempre, ma al sesto tentativo in tutto si avvisa.
+        val rimbalzo = tentativi(*Array(8) { (if (it % 2 == 0) "https://windsurf.com/a" else "https://windsurf.com/b") to true })
+        assertEquals(listOf(false, false, false, false, false, true, false, false), rimbalzo)
+        // Le pagine vuote non contano neanche nel totale.
+        val conVuote = tentativi(*Array(12) { (if (it % 2 == 0) "https://windsurf.com/a" else "https://windsurf.com/b") to (it % 4 < 2) })
+        assertEquals(1, conVuote.count { it })
+        assertEquals(9, conVuote.indexOf(true))   // pieni agli indici 0, 1, 4, 5, 8, 9: il sesto è il 9
+    }
+
+    @Test
+    fun windsurfSamePage_soloHostEPercorso() {
+        assertTrue(windsurfSamePage("https://windsurf.com/profile?t=1", "https://windsurf.com/profile?t=2#x"))
+        assertTrue(windsurfSamePage("https://Windsurf.com./profile/", "http://windsurf.com/profile"))
+        assertFalse(windsurfSamePage("https://windsurf.com/a", "https://windsurf.com/b"))
+        assertFalse(windsurfSamePage("https://windsurf.com/a", "https://app.devin.ai/a"))
+        assertTrue(windsurfSamePage(null, null))
+        assertFalse(windsurfSamePage(null, "https://windsurf.com/a"))
+        assertTrue(windsurfSamePage("non un url ^", "non un url ^?x"))   // non analizzabile: senza query e frammento
+        assertEquals(6, WINDSURF_SAME_MAX_TOTAL)
     }
 
     @Test
     fun loginActivity_avvisaSeELaSessioneGiaSalvata() {
         val src = sorgente("LoginActivity.kt")
-        assertTrue(src.contains("windsurfSameSessionStep(windsurfSame, windsurfUltimaPagina, view.url, auth != null, windsurfAvvisato)"))
+        assertTrue(src.contains("windsurfSameSessionStep(windsurfSame, windsurfTotale, windsurfUltimaPagina, view.url,"))
+        assertTrue(src.contains("windsurfTotale = passo.total"))
         assertTrue(src.contains("È la sessione già salvata: se è scaduta esci da Windsurf e rientra"))
     }
 

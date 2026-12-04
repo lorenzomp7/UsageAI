@@ -545,3 +545,56 @@ def test_date_stessa_grammatica_di_android(testo, atteso):
         assert d is None
     else:
         assert d == datetime.fromisoformat(atteso.replace("Z", "+00:00"))
+
+
+# --- Seconda revisione di B1, punto 1: account tolto o Copilot spento escono dai già avvisati -------------------------
+
+def test_copilot_overage_account_tolto_e_riaggiunto_avvisa_di_nuovo():
+    from usageai import conti
+    from usageai.saldi import copilot_overage_alerts
+    principale = _copilot(300, 420)
+    account = conti.account_windows(_copilot(50, 80), {"service": "copilot", "n": 2, "name": "Lavoro"})
+    _, notificati = copilot_overage_alerts(principale + account, set(), {"copilot", "copilot:@2"})
+    assert notificati == {"copilot", "copilot:@2"}
+    # account tolto: niente righe e non più configurato → esce
+    _, dopo = copilot_overage_alerts(principale, notificati, {"copilot"})
+    assert dopo == {"copilot"}
+    # un altro account riprende il numero 2, già oltre i compresi → un avviso
+    nuovo = conti.account_windows(_copilot(40, 90), {"service": "copilot", "n": 2, "name": "Casa"})
+    avvisi, _ = copilot_overage_alerts(principale + nuovo, dopo, {"copilot", "copilot:@2"})
+    assert [(a.key, a.title) for a in avvisi] == [("copilot:@2:overage", "Copilot · Casa: oltre i crediti compresi")]
+
+
+def test_copilot_overage_servizio_spento_e_riacceso_avvisa_di_nuovo():
+    from usageai.saldi import copilot_overage_alerts
+    oltre = _copilot(300, 420)
+    _, notificati = copilot_overage_alerts(oltre, set(), {"copilot"})
+    assert copilot_overage_alerts([], notificati, set()) == ([], set())          # Copilot spento
+    (a,), _ = copilot_overage_alerts(oltre, set(), {"copilot"})                    # riacceso, già oltre
+    assert a.key == "copilot:overage"
+    # configurato ma lettura fallita: resta (prima correzione)
+    assert copilot_overage_alerts([], notificati, {"copilot"}) == ([], {"copilot"})
+
+
+def test_saldi_avvisi_copilot_usa_i_servizi_attivi():
+    from types import SimpleNamespace
+
+    from usageai import saldi
+    attivi = [(SimpleNamespace(id="copilot"), "token")]
+    app = SimpleNamespace(caches={}, windows={"copilot": _copilot(300, 420)},
+                          settings=SimpleNamespace(expiry_alerts_enabled=False), active_providers=lambda: list(attivi))
+    now = datetime(2026, 8, 20, 12, tzinfo=timezone.utc)
+    assert [a.key for a in saldi.avvisi(app, now)] == ["copilot:overage"]
+    attivi.clear()                       # Copilot spento: le sue finestre spariscono e lui esce dall'insieme
+    app.windows = {}
+    assert saldi.avvisi(app, now) == []
+    assert app.caches["saldi"]["copilot_overage_notified"] == []
+    attivi.append((SimpleNamespace(id="copilot"), "token"))   # riacceso, già oltre
+    app.windows = {"copilot": _copilot(300, 420)}
+    assert [a.key for a in saldi.avvisi(app, now)] == ["copilot:overage"]
+
+    def rotto():
+        raise RuntimeError("Gestione credenziali")
+    app.active_providers = rotto         # elenco non leggibile: si tengono tutti (nessun doppione)
+    app.windows = {}
+    assert saldi.avvisi(app, now) == [] and app.caches["saldi"]["copilot_overage_notified"] == ["copilot"]

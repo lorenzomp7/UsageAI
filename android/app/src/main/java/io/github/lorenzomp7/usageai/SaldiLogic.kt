@@ -74,11 +74,15 @@ fun expiryAlerts(windows: List<UsageWindow>, now: Instant, enabled: Boolean, not
  * Mod. 50: un avviso per proprietario («copilot», «copilot:@2») quando compare la riga «Uso aggiuntivo in corso»
  * (chiave «copilot:overage» o «copilot:@N:overage»); si riattiva quando la riga sparisce (mese nuovo). Nel nuovo
  * insieme restano i proprietari con la riga adesso e quelli già avvisati senza nessuna riga di Copilot in questa
- * lettura (lettura fallita, app appena avviata): esce solo chi ha righe di Copilot ma non la riga «overage».
- * Non critico: nelle ore di silenzio va in coda.
+ * lettura (lettura fallita, app appena avviata), ma solo se sono ancora in [configured] (Copilot e i suoi account
+ * configurati e accesi): un account tolto o Copilot spento escono, così un account che riprende lo stesso numero,
+ * o Copilot riacceso, avvisa di nuovo. [configured] null = elenco non noto, si tengono tutti. Esce anche chi ha
+ * righe di Copilot ma non la riga «overage». Non critico: nelle ore di silenzio va in coda.
  * Come copilot_overage_alerts in saldi.py.
  */
-fun copilotOverageAlerts(windows: List<UsageWindow>, notified: Set<String>): Pair<List<Alert>, Set<String>> {
+fun copilotOverageAlerts(
+    windows: List<UsageWindow>, notified: Set<String>, configured: Set<String>? = null,
+): Pair<List<Alert>, Set<String>> {
     val alerts = mutableListOf<Alert>()
     val adesso = linkedSetOf<String>()
     val letti = mutableSetOf<String>()   // proprietari con almeno una riga di Copilot in questa lettura
@@ -94,5 +98,5 @@ fun copilotOverageAlerts(windows: List<UsageWindow>, notified: Set<String>): Pai
         val nota = (w.note ?: "Crediti oltre i compresi").trim()
         alerts += Alert("$owner:overage", title, "$nota. Da qui l'uso in più si paga a parte, se hai un budget su GitHub.")
     }
-    return alerts to (adesso + notified.filter { it !in letti })
+    return alerts to (adesso + notified.filter { it !in letti && (configured == null || it in configured) })
 }

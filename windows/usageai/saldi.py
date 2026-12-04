@@ -78,12 +78,16 @@ def expiry_alerts(windows: list[Window], now: datetime, enabled: bool,
     return alerts, kept | {a.key for a in alerts}
 
 
-def copilot_overage_alerts(windows: list[Window], notified: set[str]) -> tuple[list[Alert], set[str]]:
+def copilot_overage_alerts(windows: list[Window], notified: set[str],
+                           configured: set[str] | None = None) -> tuple[list[Alert], set[str]]:
     """Mod. 50: un avviso per proprietario («copilot», «copilot:@2») quando compare la riga «Uso aggiuntivo in
     corso» (chiave «copilot:overage» o «copilot:@N:overage»); si riattiva quando la riga sparisce (mese nuovo).
     Nel nuovo insieme restano i proprietari con la riga adesso e quelli già avvisati senza nessuna riga di Copilot
-    in questa lettura (lettura fallita, app appena avviata): esce solo chi ha righe di Copilot ma non la riga
-    «overage». Non critico: nelle ore di silenzio va in coda. Come copilotOverageAlerts in SaldiLogic.kt."""
+    in questa lettura (lettura fallita, app appena avviata), ma solo se sono ancora in configured (Copilot e i suoi
+    account configurati e attivi): un account tolto o Copilot spento escono, così un account che riprende lo stesso
+    numero, o Copilot riacceso, avvisa di nuovo. configured None = elenco non noto, si tengono tutti. Esce anche
+    chi ha righe di Copilot ma non la riga «overage». Non critico: nelle ore di silenzio va in coda.
+    Come copilotOverageAlerts in SaldiLogic.kt."""
     from .conti import window_owner   # qui: conti → providers → amp → saldi darebbe un import circolare
     alerts: list[Alert] = []
     adesso: set[str] = set()
@@ -103,12 +107,25 @@ def copilot_overage_alerts(windows: list[Window], notified: set[str]) -> tuple[l
         title = f"{name} · {account}: oltre i crediti compresi" if account else f"{name}: oltre i crediti compresi"
         nota = (w.note or "Crediti oltre i compresi").strip()
         alerts.append(Alert(key=f"{owner}:overage", title=title, text=f"{nota}. Da qui l'uso in più si paga a parte, se hai un budget su GitHub."))
-    return alerts, adesso | {o for o in notified if o not in letti}
+    return alerts, adesso | {o for o in notified if o not in letti and (configured is None or o in configured)}
 
 
 # Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio): le chiavi già avvisate sopravvivono al
 # cambio della credenziale di Perplexity, che svuota solo caches["perplexity"] (come SaldiPrefs su Android).
 SALDI_CACHE = "saldi"
+
+
+def _copilot_attivi(app) -> set[str] | None:
+    """Proprietari Copilot configurati e attivi adesso («copilot», «copilot:@2»…), dall'elenco dei servizi attivi
+    dell'app; None se l'elenco non si legge (o l'app non lo ha, come nei test vecchi): allora non esce nessuno."""
+    from .conti import account_base   # qui: conti → providers → amp → saldi darebbe un import circolare
+    attivi = getattr(app, "active_providers", None)
+    if attivi is None:
+        return None
+    try:
+        return {p.id for p, _ in attivi() if account_base(p.id) == "copilot"}
+    except Exception:
+        return None
 
 
 def avvisi(app, now: datetime) -> list[Alert]:
@@ -129,7 +146,7 @@ def avvisi(app, now: datetime) -> list[Alert]:
     # Mod. 50: Copilot oltre i crediti compresi (sempre acceso: basta «Notifiche attive»)
     saved = cache.get("copilot_overage_notified")
     copilot_notified = {k for k in saved if isinstance(k, str)} if isinstance(saved, list) else set()
-    copilot, copilot_new = copilot_overage_alerts(windows, copilot_notified)
+    copilot, copilot_new = copilot_overage_alerts(windows, copilot_notified, _copilot_attivi(app))
     if copilot_new or "copilot_overage_notified" in cache:
         cache["copilot_overage_notified"] = sorted(copilot_new)
     return alerts + copilot

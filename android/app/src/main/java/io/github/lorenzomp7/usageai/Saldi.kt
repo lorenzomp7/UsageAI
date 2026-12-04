@@ -75,7 +75,13 @@ object SaldiAvvisi {
         if (next != notified) SaldiPrefs.setExpiryNotified(context, next)
         // Mod. 50: sempre acceso (basta «Notifiche attive»), un avviso per proprietario finché la riga resta
         val copilotNotified: Set<String> = SaldiPrefs.copilotNotified(context)
-        val (copilot, copilotNext) = copilotOverageAlerts(windows, copilotNotified)
+        // proprietari Copilot configurati e accesi: un account tolto o Copilot spento escono dai già avvisati
+        val store = Store(context)
+        val attivi: Set<String> = if (!store.isEnabled("copilot")) emptySet() else
+            (listOf("copilot").filter { store.hasCredential(it) } + ContiPrefs.list(context)
+                .filter { it.service == "copilot" && store.hasCredential(accountId(it.service, it.n)) }
+                .map { accountId(it.service, it.n) }).toSet()
+        val (copilot, copilotNext) = copilotOverageAlerts(windows, copilotNotified, attivi)
         if (copilotNext != copilotNotified) SaldiPrefs.setCopilotNotified(context, copilotNext)
         return alerts + copilot
     }

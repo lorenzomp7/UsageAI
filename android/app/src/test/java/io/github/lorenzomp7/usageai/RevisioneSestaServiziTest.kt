@@ -306,4 +306,35 @@ class RevisioneSestaServiziTest {
         assertTrue(src.contains("windsurfSameSessionStep(windsurfSame, auth != null)"))
         assertTrue(src.contains("È la sessione già salvata: se è scaduta esci da Windsurf e rientra"))
     }
+
+    // --- Seconda revisione di B1, punto 1: account tolto o Copilot spento escono dai già avvisati ---------------
+
+    @Test
+    fun copilotOverage_accountToltoERiaggiuntoAvvisaDiNuovo() {
+        val principale = copilot(300, 420)
+        val account = accountWindows(copilot(50, 80), ExtraAccount("copilot", 2, "Lavoro"))
+        val notificati = copilotOverageAlerts(principale + account, emptySet(), setOf("copilot", "copilot:@2")).second
+        assertEquals(setOf("copilot", "copilot:@2"), notificati)
+        val dopo = copilotOverageAlerts(principale, notificati, setOf("copilot")).second
+        assertEquals(setOf("copilot"), dopo)
+        val nuovo = accountWindows(copilot(40, 90), ExtraAccount("copilot", 2, "Casa"))
+        val avvisi = copilotOverageAlerts(principale + nuovo, dopo, setOf("copilot", "copilot:@2")).first
+        assertEquals(listOf("copilot:@2:overage" to "Copilot · Casa: oltre i crediti compresi"), avvisi.map { it.key to it.title })
+    }
+
+    @Test
+    fun copilotOverage_servizioSpentoERiaccesoAvvisaDiNuovo() {
+        val oltre = copilot(300, 420)
+        val notificati = copilotOverageAlerts(oltre, emptySet(), setOf("copilot")).second
+        assertEquals(emptyList<Alert>() to emptySet<String>(), copilotOverageAlerts(emptyList(), notificati, emptySet()))
+        assertEquals("copilot:overage", copilotOverageAlerts(oltre, emptySet(), setOf("copilot")).first.single().key)
+        assertEquals(emptyList<Alert>() to setOf("copilot"), copilotOverageAlerts(emptyList(), notificati, setOf("copilot")))
+    }
+
+    @Test
+    fun saldiAvvisi_passaIProprietariCopilotAttivi() {
+        val src = sorgente("Saldi.kt")
+        assertTrue(src.contains("copilotOverageAlerts(windows, copilotNotified, attivi)"))
+        assertTrue(src.contains("store.hasCredential(accountId(it.service, it.n))"))
+    }
 }

@@ -199,3 +199,48 @@ def test_codex_app_server_chiuso_con_kill_tree(monkeypatch):
     with pytest.raises(ApiError):
         codex.read_with_app_server("codex", timeout=2, popen=lambda *a, **k: proc)
     assert fermati == [proc] and attese == [3]
+
+
+# --- S5 S8: Amp, mesi nel fuso del dispositivo e «login» solo senza righe ----------------------------------------------
+
+def test_amp_parola_login_in_un_nome_non_e_accesso_scaduto():
+    from usageai.providers import amp
+    now = datetime(2026, 1, 10, 12, tzinfo=timezone.utc)
+    ws = amp.parse("Amp Free: $5/$10 remaining\nWorkspace Login Crew: $3 remaining", now, timezone.utc)
+    assert [w.key for w in ws] == ["amp:free", "amp:ws:Login Crew"]
+
+
+def test_amp_senza_righe_e_parola_di_login_e_accesso_scaduto():
+    from usageai.providers import ApiError, AuthError, amp
+    now = datetime(2026, 1, 10, 12, tzinfo=timezone.utc)
+    with pytest.raises(AuthError):
+        amp.parse("Not logged in. Run amp login.", now, timezone.utc)
+    with pytest.raises(ApiError):   # «Signed in as» senza righe: formato cambiato, non accesso scaduto
+        amp.parse("Signed in as utente\nlogin ok", now, timezone.utc)
+    with pytest.raises(ApiError):
+        amp.parse("qualcosa di nuovo", now, timezone.utc)
+
+
+def test_amp_mesi_sommati_nel_fuso_del_dispositivo(monkeypatch):
+    zoneinfo = pytest.importorskip("zoneinfo")
+    try:
+        roma = zoneinfo.ZoneInfo("Europe/Rome")
+    except Exception:
+        pytest.skip("tzdata assente")
+    from usageai.providers import amp
+    monkeypatch.setattr(amp, "_zona_locale", lambda: roma, raising=False)
+    now = datetime(2026, 1, 30, 23, 30, tzinfo=timezone.utc)   # 31 gennaio 00:30 a Roma
+    (w,) = amp.parse("Signed in as utente\nAmp Pro Tier: agent usage $5 of $10 remaining - resets upon renewal "
+                     "in 1 month", now)
+    assert w.resets_at == datetime(2026, 2, 27, 23, 30, tzinfo=timezone.utc)   # 28 febbraio 00:30 a Roma
+    (s,) = amp.parse("Signed in as utente\nSubscription Megawatt: 68% other usage and 97% orb usage remaining - "
+                     "resets upon renewal in 1 month", now)
+    assert s.resets_at == datetime(2026, 2, 27, 23, 30, tzinfo=timezone.utc)
+    (u,) = amp.parse("Signed in as utente\nAmp Pro Tier: agent usage $5 of $10 remaining - resets upon renewal "
+                     "in 1 month", now, timezone.utc)   # fuso esplicito: vale quello
+    assert u.resets_at == datetime(2026, 2, 28, 23, 30, tzinfo=timezone.utc)
+
+
+def test_amp_zona_locale_e_un_fuso():
+    from usageai.providers import amp
+    assert amp._zona_locale().utcoffset(datetime.now()) is not None

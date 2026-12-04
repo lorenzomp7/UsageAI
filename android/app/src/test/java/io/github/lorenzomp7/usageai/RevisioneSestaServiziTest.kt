@@ -6,6 +6,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZoneOffset
 
 /**
  * Sesta revisione, servizi (B1): ogni correzione ha qui il test che fallisce senza di essa. Gli stessi casi sono in
@@ -41,5 +44,32 @@ class RevisioneSestaServiziTest {
         val src = sorgente("LoginActivity.kt")
         assertTrue(src.contains("windsurfBundleIsNew(Store(this).credential(service.id), auth)"))
         assertTrue(src.contains("if (auth == null || !nuovo)"))
+    }
+
+    // --- S5 S8: Amp, mesi nel fuso del dispositivo e «login» solo senza righe --------------------------------------
+
+    @Test
+    fun amp_parolaLoginInUnNomeNonEAccessoScaduto() {
+        val now = Instant.parse("2026-01-10T12:00:00Z")
+        val ws = ampWindows("Amp Free: \$5/\$10 remaining\nWorkspace Login Crew: \$3 remaining", now, ZoneOffset.UTC)
+        assertEquals(listOf("amp:free", "amp:ws:Login Crew"), ws.map { it.key })
+    }
+
+    @Test
+    fun amp_senzaRigheEParolaDiLoginEAccessoScaduto() {
+        val now = Instant.parse("2026-01-10T12:00:00Z")
+        assertTrue(runCatching { ampWindows("Not logged in. Run amp login.", now, ZoneOffset.UTC) }
+            .exceptionOrNull() is AuthException)
+        val cambiata = runCatching { ampWindows("Signed in as utente\nlogin ok", now, ZoneOffset.UTC) }.exceptionOrNull()
+        assertTrue(cambiata is ApiException && cambiata.formatChanged)
+    }
+
+    @Test
+    fun amp_mesiSommatiNelFusoDelDispositivo() {
+        val now = Instant.parse("2026-01-30T23:30:00Z")   // 31 gennaio 00:30 a Roma
+        val roma = ZoneId.of("Europe/Rome")
+        val (w) = ampWindows("Signed in as utente\nAmp Pro Tier: agent usage \$5 of \$10 remaining - resets upon " +
+            "renewal in 1 month", now, roma)
+        assertEquals(Instant.parse("2026-02-27T23:30:00Z"), w.resetsAt)   // 28 febbraio 00:30 a Roma, come Windows
     }
 }

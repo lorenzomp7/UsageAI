@@ -133,12 +133,15 @@ def _add_months(dt: datetime, n: int) -> datetime:
     return dt.replace(year=year, month=month, day=min(dt.day, calendar.monthrange(year, month)[1]))
 
 
+def _zona_locale():
+    """Il fuso del dispositivo (rev. 6, S5): i mesi del rinnovo si sommano lì, come ampWindows su Android."""
+    return datetime.now().astimezone().tzinfo
+
+
 def parse(text: str, now: datetime, tz=None) -> list[Window]:
-    """Righe del testo di Amp (come ampWindows in ServiziCodingLogic.kt). tz serve solo per sommare i mesi."""
+    """Righe del testo di Amp (come ampWindows in ServiziCodingLogic.kt). tz serve solo per sommare i mesi
+    (assente = fuso del dispositivo)."""
     clean = _ANSI.sub("", text or "").replace("**", "")
-    low = clean.lower()
-    if not _SIGNED_IN.search(clean) and any(k in low for k in ("not logged in", "log in", "login", "sign in")):
-        raise AuthError(SCADUTO)
     out: list[Window] = []
 
     m = _FREE.search(clean)
@@ -178,7 +181,7 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
                 length = timedelta(days=(period[1] - period[0]).days)
             else:
                 if m.group(6).lower().startswith("month"):
-                    local = now.astimezone(tz) if tz else now
+                    local = now.astimezone(tz if tz is not None else _zona_locale())   # rev. 6, S5: come Android
                     reset = _add_months(local, int(count)).astimezone(timezone.utc)
                 else:
                     reset = now + timedelta(days=int(count))
@@ -191,7 +194,7 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
         count = m.group(4).replace(",", "") if m else ""
         if other is not None and m.group(1).strip() and count.isdigit() and int(count) <= 1200:
             if m.group(5).lower().startswith("month"):
-                local = now.astimezone(tz) if tz else now
+                local = now.astimezone(tz if tz is not None else _zona_locale())   # rev. 6, S5: come Android
                 reset = _add_months(local, int(count)).astimezone(timezone.utc)
             else:
                 reset = now + timedelta(days=int(count))
@@ -214,6 +217,10 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
             out.append(Window("amp", f"amp:ent:{name}", f"Workspace {name}", 0.0, None, None,
                               note="pagato dall'azienda"))
     if not out:
+        # Rev. 6, S8: «login» vale solo senza righe riconosciute («Workspace Login Crew» non è un accesso scaduto).
+        low = clean.lower()
+        if not _SIGNED_IN.search(clean) and any(k in low for k in ("not logged in", "log in", "login", "sign in")):
+            raise AuthError(SCADUTO)
         raise ApiError(CAMBIATA)
     seen: set[str] = set()
     return [w for w in out if not (w.key in seen or seen.add(w.key))]

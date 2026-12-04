@@ -535,3 +535,63 @@ def test_codice_mai_usato_tolto():
     # restano (D10): gemelle delle funzioni Kotlin, aiuto dei test del server, usata da stato.py
     for nome in ("def critical_reason", "def forecast_short", "def porta_attiva", "def account_base"):
         assert nome in testo, nome
+
+
+# ---------- 9. Credenziali lunghe (W11, D7) ----------
+
+class KeyringFinto:
+    """Gestione credenziali finta: come Windows, rifiuta un valore oltre 2560 byte (UTF-16)."""
+
+    def __init__(self):
+        self.voci: dict = {}
+
+    def get_password(self, servizio, utente):
+        return self.voci.get((servizio, utente))
+
+    def set_password(self, servizio, utente, valore):
+        if len(valore.encode("utf-16-le")) > 2560:
+            raise OSError("CredWrite: (1783, 'The stub received bad data.')")
+        self.voci[(servizio, utente)] = valore
+
+    def delete_password(self, servizio, utente):
+        if (servizio, utente) not in self.voci:
+            raise KeyError(utente)
+        del self.voci[(servizio, utente)]
+
+
+@pytest.fixture
+def keyring_finto(monkeypatch):
+    k = KeyringFinto()
+    monkeypatch.setitem(sys.modules, "keyring", k)
+    return k
+
+
+def test_credenziale_lunga_divisa_in_parti(keyring_finto):
+    cookie = "".join(chr(ord("a") + i % 26) for i in range(5000))
+    storage.set_credential("codex", cookie)
+    assert storage.get_credential("codex") == cookie
+    utenti = sorted(u for _, u in keyring_finto.voci)
+    assert utenti == ["cred:codex", "cred:codex#1", "cred:codex#2", "cred:codex#3", "cred:codex#4", "cred:codex#5"]
+    # riscritta corta: le parti vecchie spariscono
+    storage.set_credential("codex", "corta")
+    assert storage.get_credential("codex") == "corta"
+    assert [u for _, u in keyring_finto.voci] == ["cred:codex"]
+    # di nuovo lunga e poi più corta ma sempre divisa: le parti in più spariscono
+    storage.set_credential("codex", cookie)
+    storage.set_credential("codex", cookie[:2500])
+    assert storage.get_credential("codex") == cookie[:2500]
+    assert sorted(u for _, u in keyring_finto.voci) == ["cred:codex", "cred:codex#1", "cred:codex#2", "cred:codex#3"]
+    # cancellata: non resta niente
+    storage.set_credential("codex", None)
+    assert keyring_finto.voci == {} and storage.get_credential("codex") is None
+
+
+def test_credenziale_con_una_parte_mancante_non_si_legge(keyring_finto):
+    storage.set_credential("gemini", "x" * 2500)
+    del keyring_finto.voci[("UsageAI", "cred:gemini#2")]
+    assert storage.get_credential("gemini") is None
+
+
+def test_dividi_credenziale():
+    assert storage.dividi_credenziale("a" * 2001) == ["a" * 1000, "a" * 1000, "a"]
+    assert storage._utente("codex") == "cred:codex" and storage._utente("codex", 3) == "cred:codex#3"

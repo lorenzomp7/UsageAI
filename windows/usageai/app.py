@@ -247,12 +247,16 @@ class UsageApp:
         """Credenziale cambiata (forse un altro account): dimentica le finestre mostrate e l'ultimo consumo
         del servizio, così il calo dal vecchio account non sembra un reset (mod. 4). Il resto dello stato resta.
         Per Claude dimentica anche i dati del sessionKey vecchio (mod. 9), sotto lo stesso lock di apply_live:
-        un record della barra che arriva subito dopo non rimette le finestre del vecchio account."""
+        un record della barra che arriva subito dopo non rimette le finestre del vecchio account. Per Copilot (e i
+        suoi account) toglie pid dai già avvisati «oltre i crediti»: i proprietari configurati vengono dalle
+        impostazioni (saldi._copilot_attivi), quindi è questo il momento in cui una credenziale tolta esce."""
         with self._check_lock:
             self.state = forget_last_util(self.state, pid)
             self.windows.pop(pid, None)
             if pid == "claude":
                 statusline.forget_session(self)
+            if conti.account_base(pid) == "copilot":   # credenziale di Copilot tolta o cambiata: forse un altro account
+                saldi.dimentica_copilot(self.caches, {pid})
             try:
                 storage.save_state(self.state, self.caches)
             except OSError:

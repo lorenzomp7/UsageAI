@@ -581,21 +581,20 @@ def test_saldi_avvisi_copilot_usa_i_servizi_attivi():
     from types import SimpleNamespace
 
     from usageai import saldi
-    attivi = [(SimpleNamespace(id="copilot"), "token")]
-    app = SimpleNamespace(caches={}, windows={"copilot": _copilot(300, 420)},
-                          settings=SimpleNamespace(expiry_alerts_enabled=False), active_providers=lambda: list(attivi))
+    # Terza revisione di B1, problema 2: i proprietari configurati vengono dalle impostazioni (servizi e account
+    # dell'app, meno gli spenti), non dal Gestore credenziali.
+    settings = SimpleNamespace(expiry_alerts_enabled=False, disabled_providers=[])
+    app = SimpleNamespace(caches={}, windows={"copilot": _copilot(300, 420)}, settings=settings,
+                          providers=[SimpleNamespace(id="claude"), SimpleNamespace(id="copilot")])
     now = datetime(2026, 8, 20, 12, tzinfo=timezone.utc)
     assert [a.key for a in saldi.avvisi(app, now)] == ["copilot:overage"]
-    attivi.clear()                       # Copilot spento: le sue finestre spariscono e lui esce dall'insieme
+    settings.disabled_providers = ["copilot"]   # Copilot spento: le sue finestre spariscono e lui esce dall'insieme
     app.windows = {}
     assert saldi.avvisi(app, now) == []
     assert app.caches["saldi"]["copilot_overage_notified"] == []
-    attivi.append((SimpleNamespace(id="copilot"), "token"))   # riacceso, già oltre
+    settings.disabled_providers = []            # riacceso, già oltre
     app.windows = {"copilot": _copilot(300, 420)}
     assert [a.key for a in saldi.avvisi(app, now)] == ["copilot:overage"]
-
-    def rotto():
-        raise RuntimeError("Gestione credenziali")
-    app.active_providers = rotto         # elenco non leggibile: si tengono tutti (nessun doppione)
+    del app.providers                           # elenco sconosciuto: si tengono tutti (nessun doppione)
     app.windows = {}
     assert saldi.avvisi(app, now) == [] and app.caches["saldi"]["copilot_overage_notified"] == ["copilot"]

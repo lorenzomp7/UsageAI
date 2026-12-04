@@ -116,14 +116,20 @@ SALDI_CACHE = "saldi"
 
 
 def _copilot_attivi(app) -> set[str] | None:
-    """Proprietari Copilot configurati e attivi adesso («copilot», «copilot:@2»…), dall'elenco dei servizi attivi
-    dell'app; None se l'elenco non si legge (o l'app non lo ha, come nei test vecchi): allora non esce nessuno."""
+    """Proprietari Copilot configurati e accesi adesso («copilot», «copilot:@2»…), dalle impostazioni: i servizi
+    dell'app (con gli account in più di conti.con_account) meno quelli spenti, e un servizio spento ferma anche i suoi
+    account, come in con_account. Non dal Gestore credenziali: get_credential inghiotte ogni errore e dà None, e una
+    lettura fallita per un giro non deve valere come «tolto» (seconda revisione di B1, problema 2). None se l'app non
+    ha l'elenco (come nei test vecchi): allora non esce nessuno."""
     from .conti import account_base   # qui: conti → providers → amp → saldi darebbe un import circolare
-    attivi = getattr(app, "active_providers", None)
-    if attivi is None:
+    providers = getattr(app, "providers", None)
+    settings = getattr(app, "settings", None)
+    if providers is None or settings is None:
         return None
     try:
-        return {p.id for p, _ in attivi() if account_base(p.id) == "copilot"}
+        spenti = set(getattr(settings, "disabled_providers", None) or [])
+        return {p.id for p in providers
+                if account_base(p.id) == "copilot" and p.id not in spenti and account_base(p.id) not in spenti}
     except Exception:
         return None
 

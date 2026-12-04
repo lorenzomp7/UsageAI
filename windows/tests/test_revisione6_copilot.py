@@ -59,3 +59,61 @@ def test_forget_account_toglie_l_account_e_salva(tmp_path, monkeypatch):
     assert caches["saldi"]["copilot_overage_notified"] == ["copilot"]   # salvato subito in state.json
     a.forget_account("copilot")   # non è un account in più: niente
     assert _notif(a) == ["copilot"]
+
+
+# --- Problema 2: i proprietari configurati vengono dalle impostazioni, non dal Gestore credenziali ---------------------
+
+def test_copilot_attivi_dalle_impostazioni(tmp_path, monkeypatch):
+    cop = FakeProvider("copilot", "Copilot", _copilot(300, 420))
+    claude = FakeProvider("claude", "Claude", [])
+    # anche senza nessuna credenziale leggibile: conta la configurazione
+    a = _app(tmp_path, monkeypatch, [claude, cop], {}, [LAVORO])
+    assert saldi._copilot_attivi(a) == {"copilot", "copilot:@2"}
+    a.settings.disabled_providers = ["copilot:@2"]          # solo l'account spento
+    assert saldi._copilot_attivi(a) == {"copilot"}
+    a.settings.disabled_providers = ["copilot"]             # servizio spento: fermi anche gli account, come con_account
+    assert saldi._copilot_attivi(a) == set()
+
+
+def test_credenziale_account_non_leggibile_per_un_giro(tmp_path, monkeypatch):
+    """get_credential inghiotte gli errori del Gestore credenziali e dà None: un giro così non è «tolto»."""
+    cop = FakeProvider("copilot", "Copilot", _copilot(300, 420))
+    creds = {"copilot": "t", "copilot:@2": "t2"}
+    a = _app(tmp_path, monkeypatch, [cop], creds, [LAVORO])
+    assert _ov(a) == ["copilot:overage", "copilot:@2:overage"]
+    vera = dict(creds)
+    creds.pop("copilot:@2")                 # lettura del Gestore credenziali fallita per @2
+    assert _ov(a) == []
+    assert _notif(a) == ["copilot", "copilot:@2"]
+    creds.update(vera)                      # si legge di nuovo: stesso account, stesso mese
+    assert _ov(a) == []
+
+
+def test_gestore_credenziali_giu_con_barra_claude(tmp_path, monkeypatch):
+    """Il Gestore credenziali non risponde ma la barra di Claude Code ha dati: il controllo va avanti, Copilot resta."""
+    from usageai import statusline
+    cop = FakeProvider("copilot", "Copilot", _copilot(300, 420))
+    creds = {"copilot": "t"}
+    a = _app(tmp_path, monkeypatch, [cop], creds, [])
+    assert _ov(a) == ["copilot:overage"]
+    monkeypatch.setattr(statusline, "has_data", lambda app: True)
+    creds.clear()
+    assert _ov(a) == []
+    assert _notif(a) == ["copilot"]
+    creds["copilot"] = "t"
+    assert _ov(a) == []
+
+
+def test_credenziale_principale_cambiata_avvisa_di_nuovo(tmp_path, monkeypatch):
+    """forget_provider("copilot") (credenziale tolta o cambiata nelle Impostazioni): forse un altro account."""
+    cop = FakeProvider("copilot", "Copilot", _copilot(300, 420))
+    creds = {"copilot": "t"}
+    a = _app(tmp_path, monkeypatch, [cop], creds, [])
+    assert _ov(a) == ["copilot:overage"]
+    creds["copilot"] = "t-altro"
+    _save(a, monkeypatch, Settings(), {"copilot": "t-altro"})
+    assert _notif(a) == []
+    assert _ov(a) == ["copilot:overage"]
+    # Una credenziale di un altro servizio non tocca Copilot.
+    _save(a, monkeypatch, Settings(), {"claude": "k"})
+    assert _notif(a) == ["copilot"]

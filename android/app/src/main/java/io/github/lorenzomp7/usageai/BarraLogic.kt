@@ -120,9 +120,9 @@ fun decodePins(text: String?): List<String> =
     if (text.isNullOrBlank()) emptyList()
     else text.split(',').map { it.trim() }.filter { it in PROVIDER_NAMES.keys }.distinct().take(3)
 
-/** Per ogni servizio fissato, nell'ordine scelto, la sua finestra più critica (null se non ha dati). */
+/** Per ogni servizio fissato, nell'ordine scelto, la finestra più critica del principale (null se non ha dati; rev. 6 A5). */
 fun pinPicks(pins: List<String>, windows: List<UsageWindow>, now: Instant): List<Pair<String, UsageWindow?>> =
-    decodePins(pins.joinToString(",")).map { p -> p to mostCriticalOf(p, windows, now) }
+    decodePins(pins.joinToString(",")).map { p -> p to mostCriticalOfOwner(p, windows, now) }
 
 // ---------- mod. 28: Tasker e Automate ----------
 

@@ -129,7 +129,7 @@ class ListWidget : AppWidgetProvider() {
                 views.setTextViewText(R.id.small_sub, status ?: "${listHeader(store.lastCheck, store.errors.size)} · nessun dato")
                 views.setOnClickPendingIntent(R.id.small_root, openAppIntent(context, id))
             } else {
-                views.setTextViewText(R.id.small_label, (if (w.provider in store.errors) "⚠ " else "") + w.fullLabel)
+                views.setTextViewText(R.id.small_label, errorMark(w, store.errors.keys) + w.fullLabel)   // rev. 6 A5: chi possiede la riga
                 views.setTextViewText(R.id.small_value, pctLabel(w.utilization))
                 views.setProgressBar(R.id.small_bar, 100, w.utilization.roundToInt().coerceIn(0, 100), false)
                 views.setTextViewText(R.id.small_sub, status ?: listRowSub(w, now))

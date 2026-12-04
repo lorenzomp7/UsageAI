@@ -1,0 +1,122 @@
+package io.github.lorenzomp7.usageai
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.time.Duration
+import java.time.Instant
+
+/**
+ * Sesta tornata, superfici (rev. 6 A5, mod. 60, Q-CI11): «⚠» e finestra scelti per proprietario (windowOwner) in
+ * tutti i widget e superfici.
+ */
+class RevisioneSestaSuperficiTest {
+    private val now: Instant = Instant.parse("2026-12-04T12:00:00Z")
+    private val lavoro = ExtraAccount("claude", 2, "Lavoro")
+
+    private fun win(key: String, util: Double, label: String = "Settimana") = UsageWindow(
+        provider = "claude", key = key, label = label, utilization = util,
+        resetsAt = now.plus(Duration.ofDays(3)), length = Duration.ofDays(7),
+    )
+
+    /** Principale al 40%, account «Lavoro» (claude:@2) al 95%: l'account è il più critico di tutti. */
+    private val principale = win("claude:seven_day", 40.0)
+    private val account = win("claude:@2:seven_day", 95.0, "Lavoro · Settimana")
+    private val windows = listOf(principale, account)
+
+    // ---------- 1. ⚠ e scelta per proprietario (A5) ----------
+
+    @Test fun ringPickOfServiceShowsOnlyTheMainAccount() {
+        // Prima: «Claude» nel 2×2 mostrava l'account al 95% (stesso provider).
+        assertSame(principale, ringPick("claude", "", windows, now))
+        // Una chiave scelta dell'account non vale per il servizio: si ripiega sul principale.
+        assertSame(principale, ringPick("claude", "claude:@2:seven_day", windows, now))
+    }
+
+    @Test fun ringPickOfAccountShowsOnlyThatAccount() {
+        assertSame(account, ringPick("claude:@2", "", windows, now))
+        assertSame(account, ringPick("claude:@2", "claude:@2:seven_day", windows, now))
+        // La chiave del principale non vale per l'account.
+        assertSame(account, ringPick("claude:@2", "claude:seven_day", windows, now))
+        assertNull(ringPick("claude:@3", "", windows, now))
+    }
+
+    @Test fun pinPicksUseTheMainAccount() {
+        assertEquals(listOf("claude" to principale), pinPicks(listOf("claude"), windows, now))
+    }
+
+    @Test fun mostCriticalOfOwnerSeparatesMainAndAccounts() {
+        assertSame(principale, mostCriticalOfOwner("claude", windows, now))
+        assertSame(account, mostCriticalOfOwner("claude:@2", windows, now))
+        assertNull(mostCriticalOfOwner("codex", windows, now))
+        assertNull(mostCriticalOfOwner("claude", listOf(account), now))
+    }
+
+    @Test fun errorMarkFollowsTheOwnerOfTheWindow() {
+        val errors = setOf("claude:@2")
+        assertEquals("⚠ ", errorMark(account, errors))
+        assertEquals("", errorMark(principale, errors))
+        assertEquals("⚠ ", errorMark(principale, setOf("claude")))
+        assertEquals("", errorMark(account, setOf("claude")))
+    }
+
+    @Test fun slotHasErrorUsesTheOwnerOfTheWindowOrTheChosenService() {
+        val slotAccount = MultiSlot("claude:@2", account, null, "Claude · Lavoro")
+        assertTrue(slotHasError(slotAccount, setOf("claude:@2")))
+        assertFalse(slotHasError(slotAccount, setOf("claude")))
+        // Un posto con la finestra di un account è dell'account, qualunque sia il servizio scritto nel posto.
+        assertTrue(slotHasError(MultiSlot("claude", account, null), setOf("claude:@2")))
+        assertFalse(slotHasError(MultiSlot("claude", account, null), setOf("claude")))
+        // Senza finestra («nessun dato», «servizio spento»): conta il servizio o l'account scelto.
+        assertTrue(slotHasError(MultiSlot("claude:@2", null, "nessun dato"), setOf("claude:@2")))
+        assertFalse(slotHasError(MultiSlot("claude:@2", null, "nessun dato"), setOf("claude")))
+        assertFalse(slotHasError(MultiSlot("codex", null, "servizio spento"), emptySet()))
+    }
+
+    @Test fun ownerNameForServicesAccountsAndRemovedAccounts() {
+        assertEquals("Claude", ownerName("claude", listOf(lavoro)))
+        assertEquals("Claude · Lavoro", ownerName("claude:@2", listOf(lavoro)))
+        assertEquals("Claude (account tolto)", ownerName("claude:@3", listOf(lavoro)))
+        assertEquals("Claude (account tolto)", ownerName("claude:@2", emptyList()))
+        assertEquals("ChatGPT/Codex", ownerName("codex", emptyList()))
+        assertEquals("sconosciuto", ownerName("sconosciuto", emptyList()))
+    }
+
+    @Test fun ringServiceUsesTheGivenNameAndTheOwnerError() {
+        assertEquals("⚠ Claude · Lavoro", ringService("claude:@2", mapOf("claude:@2" to "401"), "Claude · Lavoro"))
+        assertEquals("Claude · Lavoro", ringService("claude:@2", mapOf("claude" to "401"), "Claude · Lavoro"))
+        assertEquals("⚠ Claude", ringService("claude", mapOf("claude" to "401")))
+        assertEquals("Claude", ringService("claude", mapOf("claude:@2" to "401")))
+    }
+
+    // ---------- agganci nei widget (non eseguibili sulla JVM: si legge il sorgente) ----------
+
+    private fun src(name: String): String {
+        val rel = "io/github/lorenzomp7/usageai/$name"
+        return listOf("src/main/java/$rel", "app/src/main/java/$rel", "android/app/src/main/java/$rel")
+            .map { File(it) }.first { it.exists() }.readText()
+    }
+
+    @Test fun widgetsUseTheOwnerForErrorsAndWindows() {
+        val list = src("ListWidget.kt")
+        assertFalse("w.provider in store.errors" in list)
+        assertTrue("errorMark(w, store.errors.keys)" in list)
+
+        val ring = src("RingWidget.kt")
+        assertFalse("w.provider in store.errors" in ring)
+        assertTrue("errorMark(w, store.errors.keys)" in ring)
+        assertTrue("ownerName(provider, " in ring)
+        assertTrue("store.isEnabled(accountBase(provider))" in ring)
+        assertTrue("windowOwner(it) in active" in ring)
+
+        for (name in listOf("WidgetDraw.kt", "MultiWidget.kt")) {
+            val s = src(name)
+            assertFalse(name, "slot.provider in errors" in s)
+            assertTrue(name, "slotHasError(slot, errors)" in s)
+        }
+    }
+}

@@ -5,6 +5,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -362,6 +363,8 @@ def test_install_bar_once_per_build(tmp_path):
     (data / ".barra-57.1234.tmp" / "x").mkdir(parents=True)
     os.utime(data / ".barra-57.1234.tmp", (0, 0))                     # vecchia: si toglie
     (data / ".barra-57.999.tmp").mkdir()                              # recente (copia in corso): resta
+    adesso = time.time()
+    os.utime(data / ".barra-57.999.tmp", (adesso, adesso))           # rev. 6: «recente» non dipende dal disco
     assert sl.install_bar(data, source, "57").read_bytes() == b"nuovo"
     assert not (data / ".barra-57.1234.tmp").exists()
     assert (data / ".barra-57.999.tmp").exists()

@@ -645,3 +645,12 @@ def test_testi_dell_icona_e_del_riepilogo_del_lunedi():
     assert "periodo lungo più consumato" not in src and "fra le 8 e le 10" not in src
     readme = (WINDOWS.parent / "README.md").read_text(encoding="utf-8")
     assert "Il numero è la % della **finestra più critica**" in readme
+
+
+# ---------- 11. Test più solidi (Q-T2, Q-T3, Q-T4) ----------
+
+def test_tkinter_presente_in_ci():
+    """Su GitHub Actions tkinter deve esserci: altrimenti i test delle finestre si saltano in silenzio."""
+    if os.environ.get("GITHUB_ACTIONS") != "true":
+        pytest.skip("solo su GitHub Actions")
+    import tkinter   # noqa: F401

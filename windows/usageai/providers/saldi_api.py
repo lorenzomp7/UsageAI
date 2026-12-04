@@ -104,10 +104,14 @@ def moonshot_balance(data, currency: str) -> Window:
 
 # ---------- xAI ----------
 
+_SEPARATORI_XAI = re.compile("[ \t\r\n\f\u000b\u00a0]+")   # spazio, a capo, tabulazioni, NBSP
+
+
 def xai_parts(credential: str) -> tuple[str, str] | None:
     """«<team ID> <chiave di gestione>» (spazio o a capo) → (team, chiave); None se la forma è sbagliata o se il
     team contiene «/» (o è «.» o «..»)."""
-    parti = credential.split()
+    # rev. 6, S10: gli stessi separatori di xaiParts su Android (split() di Python ne accetta molti di più)
+    parti = [x for x in _SEPARATORI_XAI.split(credential.strip()) if x]
     if len(parti) != 2:
         return None
     team, chiave = parti

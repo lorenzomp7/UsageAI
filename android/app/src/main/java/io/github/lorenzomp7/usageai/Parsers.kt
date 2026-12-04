@@ -768,7 +768,7 @@ object Parsers {
     fun zai(json: String, now: Instant = Instant.now()): List<UsageWindow> {
         val root = parseJson(json).obj() ?: throw ApiException("Risposta di z.ai cambiata.")
         val noPlan = "z.ai non riporta limiti per questa chiave (serve il GLM Coding Plan)."
-        if ((root["success"] as? JsonPrimitive)?.booleanOrNull == false) {
+        if ((root["success"] as? JsonPrimitive)?.takeIf { !it.isString }?.booleanOrNull == false) {   // rev. 6: non la stringa
             val msg = root["msg"].str()?.trim()?.takeIf { it.isNotEmpty() }
             throw ApiException(noPlan + (msg?.let { " Messaggio di z.ai: «$it»." } ?: ""))
         }

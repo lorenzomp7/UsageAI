@@ -29,8 +29,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from ..core import Window
 from ..saldi import money_text
-from .base import (ApiError, AuthError, Provider, after_seconds, bearer_token, parse_json, path_executable, post,
-                   safe_seconds)
+from .base import (ApiError, AuthError, Provider, after_seconds, bearer_token, kill_tree, parse_json, path_executable,
+                   post, safe_seconds)
 
 AUTO = "auto:amp-cli"
 URL = "https://ampcode.com/api/internal?userDisplayBalanceInfo"
@@ -133,12 +133,28 @@ def _add_months(dt: datetime, n: int) -> datetime:
     return dt.replace(year=year, month=month, day=min(dt.day, calendar.monthrange(year, month)[1]))
 
 
+def _zona_locale():
+    """Fuso in cui sommare i mesi quando parse() non ne riceve uno. None (sempre, tranne nei test che lo
+    sostituiscono con uno ZoneInfo) = il fuso del sistema con le sue regole dell'ora legale, vedi _mesi_dopo."""
+    return None
+
+
+def _mesi_dopo(now: datetime, n: int, tz=None) -> datetime:
+    """now + n mesi nel fuso tz, o nel fuso del dispositivo (rev. 6, S5), come ZonedDateTime.plusMonths di
+    ampWindows su Android. Non con lo scarto fisso di adesso (datetime.now().astimezone().tzinfo): a cavallo
+    dell'ora legale sbaglierebbe di un'ora. Senza fuso: ora locale senza fuso + n mesi, poi astimezone(), che
+    usa le regole del sistema per la data di arrivo."""
+    zona = tz if tz is not None else _zona_locale()
+    if zona is not None:
+        return _add_months(now.astimezone(zona), n).astimezone(timezone.utc)
+    naive = _add_months(now.astimezone().replace(tzinfo=None), n)
+    return naive.astimezone(timezone.utc)
+
+
 def parse(text: str, now: datetime, tz=None) -> list[Window]:
-    """Righe del testo di Amp (come ampWindows in ServiziCodingLogic.kt). tz serve solo per sommare i mesi."""
+    """Righe del testo di Amp (come ampWindows in ServiziCodingLogic.kt). tz serve solo per sommare i mesi
+    (assente = fuso del dispositivo)."""
     clean = _ANSI.sub("", text or "").replace("**", "")
-    low = clean.lower()
-    if not _SIGNED_IN.search(clean) and any(k in low for k in ("not logged in", "log in", "login", "sign in")):
-        raise AuthError(SCADUTO)
     out: list[Window] = []
 
     m = _FREE.search(clean)
@@ -178,8 +194,7 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
                 length = timedelta(days=(period[1] - period[0]).days)
             else:
                 if m.group(6).lower().startswith("month"):
-                    local = now.astimezone(tz) if tz else now
-                    reset = _add_months(local, int(count)).astimezone(timezone.utc)
+                    reset = _mesi_dopo(now, int(count), tz)   # rev. 6, S5: come Android, anche con l'ora legale
                 else:
                     reset = now + timedelta(days=int(count))
                 length = timedelta(days=30)
@@ -191,8 +206,7 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
         count = m.group(4).replace(",", "") if m else ""
         if other is not None and m.group(1).strip() and count.isdigit() and int(count) <= 1200:
             if m.group(5).lower().startswith("month"):
-                local = now.astimezone(tz) if tz else now
-                reset = _add_months(local, int(count)).astimezone(timezone.utc)
+                reset = _mesi_dopo(now, int(count), tz)   # rev. 6, S5: come Android, anche con l'ora legale
             else:
                 reset = now + timedelta(days=int(count))
             out.append(Window("amp", "amp:agent", f"Agent del piano {m.group(1).strip()}",
@@ -214,6 +228,10 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
             out.append(Window("amp", f"amp:ent:{name}", f"Workspace {name}", 0.0, None, None,
                               note="pagato dall'azienda"))
     if not out:
+        # Rev. 6, S8: «login» vale solo senza righe riconosciute («Workspace Login Crew» non è un accesso scaduto).
+        low = clean.lower()
+        if not _SIGNED_IN.search(clean) and any(k in low for k in ("not logged in", "log in", "login", "sign in")):
+            raise AuthError(SCADUTO)
         raise ApiError(CAMBIATA)
     seen: set[str] = set()
     return [w for w in out if not (w.key in seen or seen.add(w.key))]
@@ -226,20 +244,7 @@ def amp_executable() -> str | None:
     return path_executable("amp")
 
 
-def _kill_tree(proc) -> None:
-    """Ferma «amp usage» e i suoi figli. Su Windows amp.cmd è cmd.exe che lancia node.exe: proc.kill() ferma solo
-    cmd.exe e node.exe resta vivo con le pipe aperte, quindi taskkill /T sull'albero (al massimo 5 s)."""
-    if sys.platform == "win32":
-        try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-        except (OSError, subprocess.SubprocessError):
-            pass
-    try:
-        proc.kill()
-    except Exception:
-        pass
+_kill_tree = kill_tree   # rev. 6: comune con Codex, taskkill con il percorso completo (base.kill_tree)
 
 
 def _reader(stream, sink: list, done: threading.Event) -> None:

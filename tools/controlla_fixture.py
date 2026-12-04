@@ -4,6 +4,7 @@ Uso: python tools/controlla_fixture.py      (esce con 1 se trova qualcosa)
 
 Nei .json controlla anche il contenuto decodificato dei campi in base64 («base64», «richiesta_base64» e ogni
 altro campo che finisce in «base64», mod. 53): un segreto dentro un corpo binario non si vede nel testo del file.
+Per lo stesso motivo i .hex (protobuf scritto in esadecimale) si controllano anche decodificati in byte (rev. 6).
 
 Gira anche nei test di Windows (windows/tests/test_fixtures.py), quindi in GitHub Actions.
 """
@@ -13,6 +14,7 @@ import base64
 import binascii
 import json
 import re
+import string
 import sys
 from pathlib import Path
 
@@ -54,6 +56,16 @@ def campi_base64(dati, percorso: str = "") -> list[tuple[str, str]]:
     return out
 
 
+def decodifica_hex(testo: str) -> str:
+    """Testo di una fixture .hex decodificato: righe che cominciano con «#» saltate, cifre esadecimali unite (spazi e
+    a capo non contano; un'ultima cifra spaiata si scarta), byte in UTF-8 con quelli non validi sostituiti."""
+    cifre = "".join(c for riga in testo.splitlines() if not riga.lstrip().startswith("#")
+                    for c in riga if c in string.hexdigits)
+    if len(cifre) % 2:
+        cifre = cifre[:-1]
+    return bytes.fromhex(cifre).decode("utf-8", errors="replace")
+
+
 def controlla(cartella: Path) -> list[str]:
     problemi = []
     for f in sorted(cartella.rglob("*")):
@@ -66,6 +78,12 @@ def controlla(cartella: Path) -> list[str]:
             if m:
                 riga = testo.count("\n", 0, m.start()) + 1
                 problemi.append(f"{nome_file}:{riga}: sembra un {nome}")
+        if f.suffix.lower() == ".hex":
+            decodificato = decodifica_hex(testo)
+            for nome, rx in CONTROLLI:
+                if rx.search(decodificato):
+                    problemi.append(f"{nome_file} (decodificato): sembra un {nome}")
+            continue
         if f.suffix.lower() != ".json":
             continue
         try:

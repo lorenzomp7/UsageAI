@@ -5,6 +5,7 @@ Niente rete, niente interfaccia: tutto qui è testabile da solo.
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
@@ -170,16 +171,33 @@ class Alert:
     critical: bool = False   # mod. 38: passa anche nelle ore di silenzio
 
 
+# Rev. 6 (revisione di B1, punto 3): la stessa grammatica di parseInstant in UsageLogic.kt, per avere lo stesso
+# risultato sulle due app. fromisoformat di Python accettava molto di più (20261205, 2026-W49-1, «,5», più di 9
+# decimali…), Java molto di meno («+0000», «2026-12-05Z»). Data AAAA-MM-GG; poi, facoltative, l'ora («T» o spazio,
+# HH:MM, :SS, da 1 a 9 decimali, tenuti fino ai microsecondi) e il fuso («Z», ±HH, ±HHMM, ±HH:MM fino a ±18:00).
+_DATA_ORA = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\.([0-9]{1,9}))?)?)?"
+                       r"(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?")
+
+
 def parse_datetime(value) -> datetime | None:
+    """Data e ora ISO 8601 (grammatica sopra); senza fuso = UTC, solo il giorno = mezzanotte. None se non lo è."""
     if not value or not isinstance(value, str):
         return None
-    try:
-        dt = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
+    m = _DATA_ORA.fullmatch(value.strip())
+    if m is None:
         return None
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=timezone.utc)
-    return dt
+    y, mo, d, h, mi, se, frac, zona = m.groups()
+    tz = timezone.utc
+    if zona and zona != "Z":
+        minuti = int(zona[1:3]) * 60 + (int(zona[-2:]) if len(zona) > 3 else 0)
+        if (len(zona) > 3 and int(zona[-2:]) > 59) or minuti > 18 * 60:
+            return None
+        tz = timezone((-1 if zona[0] == "-" else 1) * timedelta(minutes=minuti))
+    try:
+        return datetime(int(y), int(mo), int(d), int(h or 0), int(mi or 0), int(se or 0),
+                        int(((frac or "") + "000000")[:6]), tzinfo=tz)
+    except ValueError:   # 30 febbraio, 24:00, anno 0…
+        return None
 
 
 # ---------- numeri e articoli (come Forecast.kt) ----------

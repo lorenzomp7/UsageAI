@@ -27,6 +27,7 @@ from . import diag, statusline, updater
 from .icon_bars import bar_values, render_bars
 from . import costi, storico   # mod. 12 e 21
 from . import adattivo, prezzi, riquadro, server_locale   # mod. 32, 33, 59 e 48
+from . import sessioni   # rev. 6: cookie separati per servizio e account
 
 USAGE_PAGES = {
     "claude": "https://claude.ai/settings/usage",
@@ -77,7 +78,7 @@ def _fit(s: str, limit: int) -> str:
 
 def _default_http():
     from curl_cffi import requests as creq   # impronta TLS di Chrome: passa i controlli anti-bot
-    return creq.Session(impersonate="chrome")
+    return sessioni.SessioniPerServizio(lambda: creq.Session(impersonate="chrome"))   # rev. 6, S1
 
 
 def _auto_credential(p):
@@ -174,7 +175,7 @@ class UsageApp:
 
         for p, cred in active:
             try:
-                ws = dato_fermo.timbra(p.fetch(cred, self.http, self.caches.setdefault(p.id, {})), now)   # mod. 7
+                ws = dato_fermo.timbra(p.fetch(cred, sessioni.per_servizio(self.http, p.id), self.caches.setdefault(p.id, {})), now)   # mod. 7
                 self.windows[p.id] = ws
                 fresh.extend(ws)
                 self.errors.pop(p.id, None)

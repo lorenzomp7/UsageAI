@@ -23,6 +23,9 @@ class LoginActivity : Activity() {
     private var done = false
     private var initialCookie: String? = null   // cookie già presente prima del login (forse scaduto)
     private var windsurfPending = false   // mod. 18: lettura del localStorage in corso (una alla volta)
+    private var windsurfSame = 0   // rev. 6: tentativi con la sessione già salvata sulla stessa pagina (avviso al terzo)
+    private var windsurfUltimaPagina: String? = null   // pagina dell'ultimo tentativo: se cambia, il contatore riparte
+    private var windsurfAvvisato = false   // il Toast della sessione già salvata esce una volta sola
     private val windsurfRetry = Runnable { if (!done && !isFinishing && ::web.isInitialized) readWindsurfBundle(web) }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -108,7 +111,18 @@ class LoginActivity : Activity() {
             }.getOrNull() ?: ""
             // La pagina può essere cambiata mentre lo script girava: il risultato vale solo se è ancora fidata.
             val auth = if (windsurfLoginHostOk(view.url)) runCatching { windsurfAuth(text) }.getOrNull() else null
-            if (auth == null) {
+            // Rev. 6: la sessione già salvata (scaduta) non si risalva; riprovo finché l'accesso non la cambia.
+            val nuovo = auth != null && windsurfBundleIsNew(Store(this).credential(service.id), auth)
+            if (auth == null || !nuovo) {
+                val (tentativi, avvisa) =
+                    windsurfSameSessionStep(windsurfSame, windsurfUltimaPagina, view.url, auth != null, windsurfAvvisato)
+                windsurfSame = tentativi
+                windsurfUltimaPagina = view.url
+                if (avvisa) {
+                    windsurfAvvisato = true
+                    Toast.makeText(this, "È la sessione già salvata: se è scaduta esci da Windsurf e rientra",
+                        Toast.LENGTH_LONG).show()
+                }
                 view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
                 view.postDelayed(windsurfRetry, 3_000)
                 return@evaluateJavascript

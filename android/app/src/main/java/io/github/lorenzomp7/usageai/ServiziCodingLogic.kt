@@ -230,16 +230,12 @@ fun ampDisplayText(json: String): String {
  *   (l'orb non conta), reset = now + N giorni/mesi, durata 30 giorni;
  * - «Individual credits: $20 remaining» → `amp:credits` (con [UsageWindow.amount]); «Workspace <nome>: $X
  *   remaining» → `amp:ws:<nome>`; «Workspace <nome>: usage paid by your enterprise» → `amp:ent:<nome>`.
- * Senza «Signed in as» e con «not logged in»/«log in»/«login»/«sign in» → accesso scaduto; nessuna riga
- * riconosciuta → formato cambiato. [zone] serve solo per sommare i mesi.
+ * Nessuna riga riconosciuta: senza «Signed in as» e con «not logged in»/«log in»/«login»/«sign in» → accesso
+ * scaduto, altrimenti formato cambiato (rev. 6: una parola di login in un nome non conta se ci sono righe). [zone]
+ * serve solo per sommare i mesi (il fuso del dispositivo, anche su Windows).
  */
 fun ampWindows(text: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()): List<UsageWindow> {
     val clean = text.replace(Regex("\u001B\\[[0-9;?]*[ -/]*[@-~]"), "").replace("**", "")
-    val lower = clean.lowercase()
-    if (!Regex("(?im)^\\s*Signed in as\\s+\\S").containsMatchIn(clean) &&
-        listOf("not logged in", "log in", "login", "sign in").any { it in lower }) {
-        throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
-    }
     val amt = "([0-9][0-9,]*(?:\\.[0-9]+)?)"
     fun n(s: String): Double? = s.replace(",", "").toDoubleOrNull()?.takeIf { it.isFinite() }
     val out = mutableListOf<UsageWindow>()
@@ -314,7 +310,15 @@ fun ampWindows(text: String, now: Instant, zone: ZoneId = ZoneId.systemDefault()
         val name = m.groupValues[1].trim().takeIf { it.isNotEmpty() } ?: return@forEach
         out += UsageWindow("amp", "amp:ent:$name", "Workspace $name", 0.0, null, null, note = "pagato dall'azienda")
     }
-    if (out.isEmpty()) throw ApiException("Risposta di Amp cambiata.", formatChanged = true)
+    if (out.isEmpty()) {
+        // Rev. 6, S8: «login» vale solo senza righe riconosciute («Workspace Login Crew» non è un accesso scaduto).
+        val lower = clean.lowercase()
+        if (!Regex("(?im)^\\s*Signed in as\\s+\\S").containsMatchIn(clean) &&
+            listOf("not logged in", "log in", "login", "sign in").any { it in lower }) {
+            throw AuthException("Accesso ad Amp scaduto: esegui «amp login» o crea un token nuovo.")
+        }
+        throw ApiException("Risposta di Amp cambiata.", formatChanged = true)
+    }
     return out.distinctBy { it.key }
 }
 
@@ -346,6 +350,7 @@ fun windsurfAuth(credential: String): WindsurfAuth? {
         for (k in keys) {
             val p = root[k] as? JsonPrimitive ?: continue
             if (p is JsonNull) continue
+            if (!p.isString && p.booleanOrNull != null) continue   // rev. 6: un booleano non è un token (come Windows)
             val v = p.contentOrNull?.trim() ?: continue
             if (v.isNotEmpty()) return v
         }
@@ -362,6 +367,27 @@ fun windsurfAuth(credential: String): WindsurfAuth? {
             "tabulazioni o simili). Copiala di nuovo.")
     }
     return auth
+}
+
+/**
+ * «Accedi» di Windsurf (rev. 6, S3): il pacchetto letto dal localStorage vale solo se il token di sessione è diverso
+ * da quello della credenziale già salvata. Al primo caricamento la pagina ha ancora la sessione scaduta: risalvarla
+ * dava di nuovo «accesso scaduto», in un giro senza fine. Niente di salvato, o salvato illeggibile → nuovo.
+ */
+fun windsurfBundleIsNew(saved: String?, found: WindsurfAuth): Boolean =
+    saved == null || runCatching { windsurfAuth(saved) }.getOrNull()?.session != found.session
+
+/**
+ * «Accedi» di Windsurf (revisione di B1): conta i tentativi con la sessione già salvata ([same] vero) sulla stessa
+ * pagina; una pagina nuova ([url] diverso da [lastUrl], come in una catena di redirect) azzera il contatore. Al terzo
+ * tentativo sulla stessa pagina si avvisa, una volta sola ([warned] = già avvisato, tenuto a parte da chi chiama).
+ * Un tentativo senza i 4 valori (pagina ancora vuota) non conta. Restituisce il nuovo contatore e se avvisare adesso.
+ */
+fun windsurfSameSessionStep(count: Int, lastUrl: String?, url: String?, same: Boolean, warned: Boolean): Pair<Int, Boolean> {
+    val base = if (url != lastUrl) 0 else count
+    if (!same) return base to false
+    val next = base + 1
+    return next to (next >= 3 && !warned)
 }
 
 /**

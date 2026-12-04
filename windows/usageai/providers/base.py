@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import json
 import math
+import ntpath
 import os
+import subprocess
 import sys
 from datetime import datetime, timedelta, timezone
 
@@ -33,6 +35,24 @@ class Provider:
 
     def fetch(self, credential: str, http, cache: dict) -> list:
         raise NotImplementedError
+
+
+def kill_tree(proc) -> None:
+    """Ferma una CLI e i suoi figli (Amp, Codex). Su Windows «amp.cmd»/«codex.cmd» è cmd.exe che lancia node.exe:
+    proc.kill() ferma solo cmd.exe e node.exe resta vivo con le pipe aperte, quindi taskkill /T sull'albero (al
+    massimo 5 s). taskkill.exe con il percorso completo (rev. 6): CreateProcess cerca prima nella cartella corrente."""
+    if sys.platform == "win32":
+        taskkill = ntpath.join(os.environ.get("SystemRoot") or r"C:\Windows", "System32", "taskkill.exe")
+        try:
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
+                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
+        except (OSError, subprocess.SubprocessError):
+            pass
+    try:
+        proc.kill()
+    except Exception:
+        pass
 
 
 # Funzioni chiamate con (url, testo) a ogni risposta 200 (es. il salvataggio delle risposte nuove).
@@ -124,7 +144,8 @@ def parse_json(text: str):
 
 
 def number(value) -> float | None:
-    """Unico punto di lettura dei numeri: booleani, NaN e ±Infinity (anche come stringhe) vengono scartati."""
+    """Unico punto di lettura dei numeri: booleani, NaN e ±Infinity (anche come stringhe) e le stringhe con «_»
+    vengono scartati."""
     if isinstance(value, bool):
         return None
     n = None
@@ -134,6 +155,8 @@ def number(value) -> float | None:
         except OverflowError:
             return None
     elif isinstance(value, str):
+        if "_" in value:   # rev. 6, S10: float("1_000") di Python vale 1000, toDoubleOrNull di Kotlin no
+            return None
         try:
             n = float(value)
         except (ValueError, OverflowError):

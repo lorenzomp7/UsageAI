@@ -134,8 +134,21 @@ def _add_months(dt: datetime, n: int) -> datetime:
 
 
 def _zona_locale():
-    """Il fuso del dispositivo (rev. 6, S5): i mesi del rinnovo si sommano lì, come ampWindows su Android."""
-    return datetime.now().astimezone().tzinfo
+    """Fuso in cui sommare i mesi quando parse() non ne riceve uno. None (sempre, tranne nei test che lo
+    sostituiscono con uno ZoneInfo) = il fuso del sistema con le sue regole dell'ora legale, vedi _mesi_dopo."""
+    return None
+
+
+def _mesi_dopo(now: datetime, n: int, tz=None) -> datetime:
+    """now + n mesi nel fuso tz, o nel fuso del dispositivo (rev. 6, S5), come ZonedDateTime.plusMonths di
+    ampWindows su Android. Non con lo scarto fisso di adesso (datetime.now().astimezone().tzinfo): a cavallo
+    dell'ora legale sbaglierebbe di un'ora. Senza fuso: ora locale senza fuso + n mesi, poi astimezone(), che
+    usa le regole del sistema per la data di arrivo."""
+    zona = tz if tz is not None else _zona_locale()
+    if zona is not None:
+        return _add_months(now.astimezone(zona), n).astimezone(timezone.utc)
+    naive = _add_months(now.astimezone().replace(tzinfo=None), n)
+    return naive.astimezone(timezone.utc)
 
 
 def parse(text: str, now: datetime, tz=None) -> list[Window]:
@@ -181,8 +194,7 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
                 length = timedelta(days=(period[1] - period[0]).days)
             else:
                 if m.group(6).lower().startswith("month"):
-                    local = now.astimezone(tz if tz is not None else _zona_locale())   # rev. 6, S5: come Android
-                    reset = _add_months(local, int(count)).astimezone(timezone.utc)
+                    reset = _mesi_dopo(now, int(count), tz)   # rev. 6, S5: come Android, anche con l'ora legale
                 else:
                     reset = now + timedelta(days=int(count))
                 length = timedelta(days=30)
@@ -194,8 +206,7 @@ def parse(text: str, now: datetime, tz=None) -> list[Window]:
         count = m.group(4).replace(",", "") if m else ""
         if other is not None and m.group(1).strip() and count.isdigit() and int(count) <= 1200:
             if m.group(5).lower().startswith("month"):
-                local = now.astimezone(tz if tz is not None else _zona_locale())   # rev. 6, S5: come Android
-                reset = _add_months(local, int(count)).astimezone(timezone.utc)
+                reset = _mesi_dopo(now, int(count), tz)   # rev. 6, S5: come Android, anche con l'ora legale
             else:
                 reset = now + timedelta(days=int(count))
             out.append(Window("amp", "amp:agent", f"Agent del piano {m.group(1).strip()}",

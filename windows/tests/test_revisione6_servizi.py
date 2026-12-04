@@ -241,9 +241,35 @@ def test_amp_mesi_sommati_nel_fuso_del_dispositivo(monkeypatch):
     assert u.resets_at == datetime(2026, 2, 28, 23, 30, tzinfo=timezone.utc)
 
 
-def test_amp_zona_locale_e_un_fuso():
+@pytest.fixture
+def _fuso_di_roma(monkeypatch):
+    """Fuso del processo = Europe/Rome (senza sostituire _zona_locale), ripristinato dopo. Non su Windows."""
+    import os
+    import time
+    if not hasattr(time, "tzset"):
+        pytest.skip("time.tzset non c'è (Windows)")
+    monkeypatch.setenv("TZ", "Europe/Rome")
+    time.tzset()
+    try:
+        yield
+    finally:
+        monkeypatch.undo()   # TZ com'era prima (o assente)
+        time.tzset()
+        assert os.environ.get("TZ") != "Europe/Rome"
+
+
+@pytest.mark.parametrize("adesso, atteso", [
+    (datetime(2026, 3, 20, 23, 30, tzinfo=timezone.utc), datetime(2026, 4, 20, 22, 30, tzinfo=timezone.utc)),
+    (datetime(2026, 10, 20, 23, 30, tzinfo=timezone.utc), datetime(2026, 11, 21, 0, 30, tzinfo=timezone.utc)),
+    (datetime(2026, 1, 30, 23, 30, tzinfo=timezone.utc), datetime(2026, 2, 27, 23, 30, tzinfo=timezone.utc)),
+])
+def test_amp_mesi_nel_fuso_del_sistema_con_l_ora_legale(_fuso_di_roma, adesso, atteso):
+    """Revisione di B1, punto 2: il fuso del sistema con l'ora legale, come ZonedDateTime.plusMonths su Android."""
     from usageai.providers import amp
-    assert amp._zona_locale().utcoffset(datetime.now()) is not None
+    for testo in ("Amp Pro Tier: agent usage $5 of $10 remaining - resets upon renewal in 1 month",
+                  "Subscription Megawatt: 68% other usage and 97% orb usage remaining - resets upon renewal in 1 month"):
+        (w,) = amp.parse("Signed in as utente\n" + testo, adesso)
+        assert w.resets_at == atteso, testo
 
 
 # --- S6 S7: importi arrotondati uguali sulle due app, date senza fuso in UTC ------------------------------------------

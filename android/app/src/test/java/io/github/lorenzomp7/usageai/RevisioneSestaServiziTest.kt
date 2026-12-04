@@ -229,4 +229,18 @@ class RevisioneSestaServiziTest {
         assertEquals(emptyList<Alert>() to emptySet<String>(), copilotOverageAlerts(sotto, setOf("copilot")))
         assertEquals("copilot:overage", copilotOverageAlerts(copilot(300, 420), emptySet()).first.single().key)
     }
+
+    /** Revisione di B1, punto 2: stessi casi di test_amp_mesi_nel_fuso_del_sistema_con_l_ora_legale su Windows. */
+    @Test
+    fun amp_mesiConLOraLegaleComeWindows() {
+        val roma = ZoneId.of("Europe/Rome")
+        val casi = listOf("2026-03-20T23:30:00Z" to "2026-04-20T22:30:00Z", "2026-10-20T23:30:00Z" to "2026-11-21T00:30:00Z",
+            "2026-01-30T23:30:00Z" to "2026-02-27T23:30:00Z")
+        for ((adesso, atteso) in casi) for (testo in listOf(
+            "Amp Pro Tier: agent usage \$5 of \$10 remaining - resets upon renewal in 1 month",
+            "Subscription Megawatt: 68% other usage and 97% orb usage remaining - resets upon renewal in 1 month")) {
+            val (w) = ampWindows("Signed in as utente\n$testo", Instant.parse(adesso), roma)
+            assertEquals(testo, Instant.parse(atteso), w.resetsAt)
+        }
+    }
 }

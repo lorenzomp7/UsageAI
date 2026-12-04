@@ -146,7 +146,7 @@ class Store(context: Context, private val accountTag: String? = null) {
 
     fun setCredential(provider: String, value: String?) {
         val e = prefs.edit()
-        if (value.isNullOrBlank()) e.remove("cred_$provider") else e.putString("cred_$provider", Crypto.encrypt(value.trim()))
+        if (value.isNullOrBlank()) e.remove("cred_$provider") else e.putString("cred_$provider", Crypto.encrypt(value.trim(), allowRegenerate = true))
         e.remove("cred_fail_$provider")   // rev. 6: credenziale nuova, serie degli errori azzerata
         // credenziale cambiata: dimentico cache, errori e finestre di quel servizio
         prefs.all.keys.filter { it.startsWith("cache_${provider}_") }.forEach { e.remove(it) }
@@ -193,7 +193,7 @@ class Store(context: Context, private val accountTag: String? = null) {
         val key = "cred_${scoped(provider)}"
         // Solo se c'è ancora: un controllo in corso non fa ricomparire una credenziale tolta (es. «Togli» un account).
         if (!prefs.contains(key)) return
-        prefs.edit().putString(key, Crypto.encrypt(value.trim())).apply()
+        prefs.edit().putString(key, Crypto.encrypt(value.trim(), allowRegenerate = false)).apply()   // revisione N2: mai una chiave nuova dal controllo
     }
 
     /**
@@ -249,10 +249,15 @@ private object Crypto {
         return gen.generateKey()
     }
 
-    /** Rev. 6: con una chiave rotta (non si carica o invalidata) si rigenera, così rifare l'accesso funziona. */
-    fun encrypt(plain: String): String = withKeyRecovery({ encryptOnce(plain) }) {
-        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
-    }
+    /**
+     * Rev. 6: con una chiave rotta (non si carica o invalidata) si riprova dopo una pausa breve e, solo se
+     * [allowRegenerate] (l'utente rifà l'accesso: setCredential), si rigenera, così rifare l'accesso funziona.
+     * Dal rinnovo di un token nel controllo (updateCredential) mai: l'errore risale (revisione N2).
+     */
+    fun encrypt(plain: String, allowRegenerate: Boolean): String =
+        withKeyRecovery(allowRegenerate, { encryptOnce(plain) }, { Thread.sleep(KEY_RETRY_PAUSE_MS) }) {
+            KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+        }
 
     private fun encryptOnce(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)

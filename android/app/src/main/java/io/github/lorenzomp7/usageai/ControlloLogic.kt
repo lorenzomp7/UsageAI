@@ -148,15 +148,23 @@ fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<Stri
  */
 fun shouldRegenerateKey(e: Throwable): Boolean = e is java.security.UnrecoverableKeyException || isKeyPermanentlyInvalidated(e)
 
+/** Pausa fra i tentativi di cifratura con la chiave che non si carica (revisione N2): ms. */
+const val KEY_RETRY_PAUSE_MS = 150L
+
 /**
- * Esegue [op] (cifratura); con una chiave rotta ([shouldRegenerateKey]) riprova una volta (l'errore può essere
- * passeggero), poi chiama [regenerate] (cancella la chiave: la prossima si crea nuova) e riprova un'ultima volta.
- * Le altre credenziali, cifrate con la chiave vecchia, diventano non leggibili con il loro avviso. Gli altri errori
- * risalgono subito.
+ * Esegue [op] (cifratura); con una chiave rotta ([shouldRegenerateKey]) aspetta un attimo ([pause]) e riprova una
+ * volta, perché l'errore può essere passeggero (keystore2 che si riavvia). Se fallisce ancora e [allowRegenerate] è
+ * vero chiama [regenerate] (cancella la chiave: la prossima si crea nuova) e riprova un'ultima volta; le altre
+ * credenziali, cifrate con la chiave vecchia, diventano non leggibili con il loro avviso. [allowRegenerate] è vero
+ * solo quando l'utente rifà l'accesso (Store.setCredential): il rinnovo di un token nel controllo
+ * (Store.updateCredential) ha appena caricato la chiave, quindi l'errore è quasi certamente passeggero e cancellarla
+ * farebbe perdere tutte le altre credenziali (revisione N2). Gli altri errori risalgono subito.
  */
-inline fun <T> withKeyRecovery(op: () -> T, regenerate: () -> Unit): T {
+inline fun <T> withKeyRecovery(allowRegenerate: Boolean, op: () -> T, pause: () -> Unit = {}, regenerate: () -> Unit): T {
     try { return op() } catch (e: Exception) { if (!shouldRegenerateKey(e)) throw e }
-    try { return op() } catch (e: Exception) { if (!shouldRegenerateKey(e)) throw e }
+    pause()
+    try { return op() } catch (e: Exception) { if (!allowRegenerate || !shouldRegenerateKey(e)) throw e }
+    pause()
     regenerate()
     return op()
 }

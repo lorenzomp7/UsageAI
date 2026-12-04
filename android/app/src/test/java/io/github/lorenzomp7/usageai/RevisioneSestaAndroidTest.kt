@@ -181,33 +181,63 @@ class RevisioneSestaAndroidTest {
     }
 
     @Test fun cifraturaConLaChiaveRigenerataUnaVolta() {
-        // Chiave che non si carica mai: un secondo tentativo (può essere passeggero), poi chiave nuova e un'ultima prova.
+        // Chiave che non si carica mai: pausa e secondo tentativo (può essere passeggero), poi chiave nuova e un'ultima prova.
         var tentativi = 0
         var rigenerata = 0
-        val r = withKeyRecovery({ tentativi++; if (rigenerata == 0) throw java.security.UnrecoverableKeyException("load"); "cifrato" }) { rigenerata++ }
+        var pause = 0
+        val r = withKeyRecovery(true, { tentativi++; if (rigenerata == 0) throw java.security.UnrecoverableKeyException("load"); "cifrato" },
+            { pause++ }) { rigenerata++ }
         assertEquals("cifrato", r)
         assertEquals(3, tentativi)
         assertEquals(1, rigenerata)
+        assertEquals(2, pause)   // una pausa prima di ogni nuovo tentativo
         // Errore passeggero che passa al secondo tentativo: nessuna chiave nuova (le altre credenziali restano leggibili).
-        tentativi = 0; rigenerata = 0
-        assertEquals("ok", withKeyRecovery({ tentativi++; if (tentativi == 1) throw java.security.UnrecoverableKeyException("load"); "ok" }) { rigenerata++ })
+        tentativi = 0; rigenerata = 0; pause = 0
+        assertEquals("ok", withKeyRecovery(true, { tentativi++; if (tentativi == 1) throw java.security.UnrecoverableKeyException("load"); "ok" },
+            { pause++ }) { rigenerata++ })
         assertEquals(0, rigenerata)
-        // Altri errori: risalgono subito, nessuna chiave nuova.
-        rigenerata = 0
-        val e = runCatching { withKeyRecovery<String>({ throw java.security.KeyStoreException("occupato") }) { rigenerata++ } }.exceptionOrNull()
+        assertEquals(1, pause)
+        // Altri errori: risalgono subito, nessuna pausa e nessuna chiave nuova.
+        rigenerata = 0; pause = 0
+        val e = runCatching { withKeyRecovery<String>(true, { throw java.security.KeyStoreException("occupato") }, { pause++ }) { rigenerata++ } }.exceptionOrNull()
         assertTrue(e is java.security.KeyStoreException)
         assertEquals(0, rigenerata)
+        assertEquals(0, pause)
         // Chiave nuova che non va neanche lei: l'errore risale, una rigenerazione sola.
         rigenerata = 0
-        val f = runCatching { withKeyRecovery<String>({ throw KeyPermanentlyInvalidatedException() }) { rigenerata++ } }.exceptionOrNull()
+        val f = runCatching { withKeyRecovery<String>(true, { throw KeyPermanentlyInvalidatedException() }) { rigenerata++ } }.exceptionOrNull()
         assertTrue(f is KeyPermanentlyInvalidatedException)
         assertEquals(1, rigenerata)
     }
 
+    @Test fun rinnovoDelTokenNonRigeneraMaiLaChiave() {
+        // Revisione N2: dal controllo (updateCredential) la chiave non si cancella mai; l'errore risale dopo due tentativi.
+        var tentativi = 0
+        var rigenerata = 0
+        var pause = 0
+        val e = runCatching {
+            withKeyRecovery<String>(false, { tentativi++; throw java.security.UnrecoverableKeyException("load") }, { pause++ }) { rigenerata++ }
+        }.exceptionOrNull()
+        assertTrue(e is java.security.UnrecoverableKeyException)
+        assertEquals(2, tentativi)
+        assertEquals(1, pause)
+        assertEquals(0, rigenerata)
+        // Errore passeggero: il secondo tentativo, dopo la pausa, va.
+        tentativi = 0
+        assertEquals("ok", withKeyRecovery(false, { tentativi++; if (tentativi == 1) throw java.security.UnrecoverableKeyException("load"); "ok" }) { rigenerata++ })
+        assertEquals(0, rigenerata)
+        assertTrue(KEY_RETRY_PAUSE_MS in 100L..250L)
+    }
+
     @Test fun cryptoCifraConLaChiaveRigenerata() {
-        val crypto = corpo(kotlin("Store.kt"), "private object Crypto")
-        assertTrue(crypto.contains("withKeyRecovery({ encryptOnce(plain) })"))
+        val st = kotlin("Store.kt")
+        val crypto = corpo(st, "private object Crypto")
+        assertTrue(crypto.contains("withKeyRecovery(allowRegenerate, { encryptOnce(plain) }, { Thread.sleep(KEY_RETRY_PAUSE_MS) })"))
         assertTrue(crypto.contains("deleteEntry(ALIAS)"))
+        // Solo l'azione dell'utente può rigenerare; il rinnovo del token nel controllo mai (revisione N2).
+        assertTrue(corpo(st, "fun setCredential(provider: String").contains("Crypto.encrypt(value.trim(), allowRegenerate = true)"))
+        assertTrue(corpo(st, "fun updateCredential(provider: String").contains("Crypto.encrypt(value.trim(), allowRegenerate = false)"))
+        assertEquals(2, Regex("""Crypto\.encrypt\(""").findAll(st).count())
     }
 
     @Test fun storeClassificaGliErroriDiDecifratura() {

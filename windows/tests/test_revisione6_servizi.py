@@ -493,3 +493,55 @@ def test_saldi_avvisi_copilot_dopo_avvio_con_lettura_fallita():
     assert app.caches["saldi"]["copilot_overage_notified"] == ["copilot"]
     app.windows = {"copilot": _copilot(300, 420)}      # giro buono
     assert saldi.avvisi(app, now) == []
+
+
+# --- Revisione di B1, punto 3: date con la stessa grammatica sulle due app ------------------------------------------
+# Stesso elenco in RevisioneSestaServiziTest.parseInstant_stessaGrammaticaDiWindows. Uscita in UTC; None = non è una data.
+_DATE_COMUNI = [
+    ('2026-12-05T10:00:00', '2026-12-05T10:00:00Z'),
+    ('2026-12-05 10:00:00', '2026-12-05T10:00:00Z'),
+    ('2026-12-05', '2026-12-05T00:00:00Z'),
+    ('2026-12-05T10:00:00+02:00', '2026-12-05T08:00:00Z'),
+    ('2026-12-05T10:00:00Z', '2026-12-05T10:00:00Z'),
+    ('2026-12-05 10:00:00+00:00', '2026-12-05T10:00:00Z'),
+    ('2026-12-05 10:00:00Z', '2026-12-05T10:00:00Z'),
+    ('2026-12-05T10:00:00+0000', '2026-12-05T10:00:00Z'),
+    ('2026-12-05T10:00:00+01', '2026-12-05T09:00:00Z'),
+    ('2026-12-05T10:00:00-00:00', '2026-12-05T10:00:00Z'),
+    ('2026-12-05T10:00:00+18:00', '2026-12-04T16:00:00Z'),
+    ('2026-12-05Z', '2026-12-05T00:00:00Z'),
+    ('2026-12-05+01:00', '2026-12-04T23:00:00Z'),
+    ('2026-12-05T10:00Z', '2026-12-05T10:00:00Z'),
+    ('2026-12-05T10:00:00.5', '2026-12-05T10:00:00.500Z'),
+    ('2026-12-05T10:00:00.123456789Z', '2026-12-05T10:00:00.123456Z'),
+    ('2026-12-05T10:00:00.123456+00:00', '2026-12-05T10:00:00.123456Z'),
+    (' 2026-12-05T10:00:00Z ', '2026-12-05T10:00:00Z'),
+    ('2026-12-05T10:00:00.1234567891Z', None),
+    ('2026-12-05T10:00:00z', None),
+    ('2026-12-05T10Z', None),
+    ('2026-12-05T10:00:00,5Z', None),
+    ('2026-12-05T10:00:00+01:00:30', None),
+    ('2026-12-05T10:00:00+18:30', None),
+    ('2026-12-05T10:00:00+19:00', None),
+    ('2026-12-05 10:00:00 +01:00', None),
+    ('2026-12-05T10:00:00+01:00[Europe/Rome]', None),
+    ('2026-12-05T24:00:00', None),
+    ('2026-12-05T10:00:60Z', None),
+    ('2026-02-30', None),
+    ('0000-01-01T00:00:00Z', None),
+    ('20261205', None),
+    ('20261205T100000Z', None),
+    ('2026-W49-1', None),
+    ('２０２６-12-05', None),
+    ('ieri', None),
+]
+
+
+@pytest.mark.parametrize("testo, atteso", _DATE_COMUNI)
+def test_date_stessa_grammatica_di_android(testo, atteso):
+    from usageai.core import parse_datetime
+    d = parse_datetime(testo)
+    if atteso is None:
+        assert d is None
+    else:
+        assert d == datetime.fromisoformat(atteso.replace("Z", "+00:00"))

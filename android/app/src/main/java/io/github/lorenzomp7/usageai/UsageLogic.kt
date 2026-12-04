@@ -14,12 +14,9 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.time.Duration
 import java.time.Instant
-import java.time.LocalDate
 import java.time.LocalDateTime
-import java.time.OffsetDateTime
 import java.time.ZoneId
 import java.time.ZoneOffset
-import java.time.format.DateTimeParseException
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -130,19 +127,33 @@ data class Alert(val key: String, val title: String, val text: String, val criti
 
 // ---------- utilità ----------
 
+/**
+ * Data e ora ISO 8601 → Instant; null se non lo è. Rev. 6 (revisione di B1, punto 3): la stessa grammatica di
+ * core.parse_datetime su Windows, per avere lo stesso risultato sulle due app: data AAAA-MM-GG; poi, facoltative,
+ * l'ora («T» o spazio, HH:MM, :SS, da 1 a 9 decimali, tenuti fino ai microsecondi) e il fuso («Z», ±HH, ±HHMM,
+ * ±HH:MM fino a ±18:00). Senza fuso = UTC, solo il giorno = mezzanotte UTC (expires_at dei reset di Codex,
+ * endsAt/renewAt di OpenCode, periodo di Grok). Niente «z» minuscola, virgola decimale, forme compatte o settimane.
+ */
 fun parseInstant(value: String?): Instant? {
     if (value.isNullOrBlank()) return null
-    val v = value.trim()
-    return try {
-        OffsetDateTime.parse(v).toInstant()
-    } catch (e: DateTimeParseException) {
-        try { Instant.parse(v) } catch (e2: DateTimeParseException) {
-            // Rev. 6, S7: senza fuso (anche con lo spazio al posto della «T») = UTC; solo il giorno = mezzanotte UTC.
-            // Come core.parse_datetime su Windows (expires_at dei reset di Codex, endsAt/renewAt di OpenCode, Grok).
-            runCatching { LocalDateTime.parse(v.replace(' ', 'T')).toInstant(ZoneOffset.UTC) }.getOrNull()
-                ?: runCatching { LocalDate.parse(v).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
-        }
+    val m = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?)?" +
+        "(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?").matchEntire(value.trim()) ?: return null
+    val g = m.groupValues
+    val zona = g[8]
+    var offset: ZoneOffset = ZoneOffset.UTC
+    if (zona.isNotEmpty() && zona != "Z") {
+        val mm = if (zona.length > 3) zona.takeLast(2).toInt() else 0
+        val minuti = zona.substring(1, 3).toInt() * 60 + mm
+        if (mm > 59 || minuti > 18 * 60) return null
+        offset = ZoneOffset.ofTotalSeconds((if (zona[0] == '-') -1 else 1) * minuti * 60)
     }
+    fun n(s: String) = if (s.isEmpty()) 0 else s.toInt()
+    val micro = (g[7] + "000000").take(6).toInt()
+    return runCatching {   // 30 febbraio, 24:00, anno 0…
+        if (g[1].toInt() < 1) null
+        else LocalDateTime.of(g[1].toInt(), g[2].toInt(), g[3].toInt(), n(g[4]), n(g[5]), n(g[6]), micro * 1000)
+            .toInstant(offset)
+    }.getOrNull()
 }
 
 fun windowLabel(length: Duration?): String {

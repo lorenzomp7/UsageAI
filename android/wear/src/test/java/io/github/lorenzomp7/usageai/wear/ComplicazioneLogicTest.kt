@@ -2,7 +2,9 @@ package io.github.lorenzomp7.usageai.wear
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 import java.time.Duration
 import java.time.Instant
 
@@ -27,12 +29,41 @@ class ComplicazioneLogicTest {
         assertNull(datiComplicazione(dati(), spento = false))
     }
 
-    @Test fun titoloAlMassimoSetteCaratteri() {
-        assertEquals("ChatGPT", titoloComplicazione("ChatGPT/Codex 5 h"))
+    @Test fun titoloAlMassimoSeiCaratteriConAbbreviazioniFisse() {
+        // Revisione B3, punto 6: il testo breve deve stare sotto i 7 caratteri; il nome intero resta nella descrizione.
+        assertEquals("GPT", titoloComplicazione("ChatGPT/Codex 5 h"))
         assertEquals("Claude", titoloComplicazione("Claude Lavoro · 5 h"))
-        assertEquals("Perplex", titoloComplicazione("Perplexity mese"))
+        assertEquals("Pplx", titoloComplicazione("Perplexity mese"))
+        assertEquals("Kimi", titoloComplicazione("Kimi Code 5 h"))
+        assertEquals("Moon", titoloComplicazione("Moonshot (API) saldo"))
         assertEquals("Amp", titoloComplicazione("Amp"))
-        assertEquals("Copilot", titoloComplicazione("  Copilot mese"))
+        assertEquals("Copilt", titoloComplicazione("  Copilot mese"))
+        // Un servizio sconosciuto: la prima parola, al massimo 6 caratteri.
+        assertEquals("Sconos", titoloComplicazione("Sconosciuto 5 h"))
+        assertEquals("GPT", datiComplicazione(dati(RigaTile("ChatGPT/Codex 5 h", 82, null)), spento = false)!!.titolo)
+        assertEquals("ChatGPT/Codex 5 h, 82%", datiComplicazione(dati(RigaTile("ChatGPT/Codex 5 h", 82, null)), spento = false)!!.descrizione)
+    }
+
+    /** I nomi dei servizi del telefono (PROVIDER_NAMES in UsageLogic.kt del modulo app). */
+    private fun nomiDeiServizi(): List<String> {
+        val rel = "src/main/java/io/github/lorenzomp7/usageai/UsageLogic.kt"
+        val f = listOf(File("../app/$rel"), File("app/$rel"), File("android/app/$rel")).first { it.exists() }
+        val blocco = f.readText().substringAfter("val PROVIDER_NAMES = linkedMapOf(").substringBefore("\n)")
+        return Regex("\"[a-z]+\" to \"([^\"]+)\"").findAll(blocco).map { it.groupValues[1] }.toList()
+    }
+
+    @Test fun ogniServizioNotoHaUnTitoloBreveFisso() {
+        val nomi = nomiDeiServizi()
+        assertTrue(nomi.toString(), nomi.size >= 19 && "ChatGPT/Codex" in nomi)
+        for (n in nomi) {
+            val atteso: String? = Complicazione.TITOLI[n]
+            assertTrue("$n senza abbreviazione fissa in Complicazione.TITOLI", atteso != null)
+            assertTrue("$n → $atteso", atteso!!.length in 1..6)
+            // Il telefono manda «<servizio> <finestra>»: il titolo è quello fisso, anche per un account in più.
+            assertEquals(n, atteso, titoloComplicazione("$n 5 h"))
+            assertEquals(n, atteso, titoloComplicazione("$n Lavoro · sett."))
+            assertEquals(n, atteso, titoloComplicazione(n))
+        }
     }
 
     @Test fun oltreCentoIlTestoRestaMaLAnelloSiFermaACento() {

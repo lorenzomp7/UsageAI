@@ -26,14 +26,33 @@ data class Complicazione(
          * giorni un valore vecchio; il riquadro invece resta e dice «dati di N h fa».
          */
         val VALIDITA: Duration = Duration.ofHours(3)
+
+        /**
+         * Revisione B3, punto 6: titolo breve fisso per ogni servizio del telefono (PROVIDER_NAMES nel modulo app),
+         * al massimo 6 caratteri, perché il testo breve di una complicazione deve stare sotto i 7. Il nome intero
+         * resta nella descrizione per i lettori di schermo. Un servizio nuovo va aggiunto qui (lo controlla il test).
+         */
+        val TITOLI: Map<String, String> = linkedMapOf(
+            "Claude" to "Claude", "ChatGPT/Codex" to "GPT", "Gemini" to "Gemini", "Cursor" to "Cursor",
+            "Copilot" to "Copilt", "OpenCode" to "OpCode", "Amp" to "Amp", "Windsurf" to "WSurf",
+            "Perplexity" to "Pplx", "Grok" to "Grok", "Mistral" to "Mistrl", "OpenRouter" to "OpRout",
+            "Kimi Code" to "Kimi", "z.ai" to "z.ai", "DeepSeek" to "DSeek", "Moonshot (API)" to "Moon",
+            "xAI (API)" to "xAI", "DeepInfra" to "DInfra", "fal" to "fal",
+        )
     }
 }
 
-/** Titolo breve per il quadrante: la parte del nome prima dello spazio, al massimo 7 caratteri («ChatGPT/Codex» → «ChatGPT»). */
+/**
+ * Titolo breve per il quadrante, al massimo 6 caratteri. Il telefono manda «<servizio> <finestra>» («ChatGPT/Codex
+ * 5 h», «Claude Lavoro · 5 h»): per i servizi noti l'abbreviazione fissa di [Complicazione.TITOLI] («GPT»), con il
+ * nome più lungo che combacia; per gli altri la prima parola, tagliata a 6.
+ */
 fun titoloComplicazione(nome: String): String {
     val t: String = nome.trim()
+    val noto: String? = Complicazione.TITOLI.keys.filter { t == it || t.startsWith("$it ") }.maxByOrNull { it.length }
+    if (noto != null) return Complicazione.TITOLI.getValue(noto)
     val primo: String = t.substringBefore(' ').ifEmpty { t }
-    return primo.take(7)
+    return primo.take(6)
 }
 
 /**

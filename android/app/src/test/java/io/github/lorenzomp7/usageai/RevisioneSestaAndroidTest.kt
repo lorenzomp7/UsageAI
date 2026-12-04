@@ -139,6 +139,45 @@ class RevisioneSestaAndroidTest {
         assertTrue(w.contains("store.credentialFailStreaks = plan.streaks"))
     }
 
+    @Test fun chiaveRottaSiRigeneraSoloPerGliErroriDellaChiave() {
+        assertTrue(shouldRegenerateKey(java.security.UnrecoverableKeyException("load")))
+        assertTrue(shouldRegenerateKey(KeyPermanentlyInvalidatedException()))
+        for (e in listOf(java.security.KeyStoreException("occupato"), java.security.ProviderException("keystore2"),
+                java.security.InvalidKeyException("x"), javax.crypto.AEADBadTagException("tag"), IllegalStateException("x"))) {
+            assertFalse(e.javaClass.simpleName, shouldRegenerateKey(e))
+        }
+    }
+
+    @Test fun cifraturaConLaChiaveRigenerataUnaVolta() {
+        // Chiave che non si carica mai: un secondo tentativo (può essere passeggero), poi chiave nuova e un'ultima prova.
+        var tentativi = 0
+        var rigenerata = 0
+        val r = withKeyRecovery({ tentativi++; if (rigenerata == 0) throw java.security.UnrecoverableKeyException("load"); "cifrato" }) { rigenerata++ }
+        assertEquals("cifrato", r)
+        assertEquals(3, tentativi)
+        assertEquals(1, rigenerata)
+        // Errore passeggero che passa al secondo tentativo: nessuna chiave nuova (le altre credenziali restano leggibili).
+        tentativi = 0; rigenerata = 0
+        assertEquals("ok", withKeyRecovery({ tentativi++; if (tentativi == 1) throw java.security.UnrecoverableKeyException("load"); "ok" }) { rigenerata++ })
+        assertEquals(0, rigenerata)
+        // Altri errori: risalgono subito, nessuna chiave nuova.
+        rigenerata = 0
+        val e = runCatching { withKeyRecovery<String>({ throw java.security.KeyStoreException("occupato") }) { rigenerata++ } }.exceptionOrNull()
+        assertTrue(e is java.security.KeyStoreException)
+        assertEquals(0, rigenerata)
+        // Chiave nuova che non va neanche lei: l'errore risale, una rigenerazione sola.
+        rigenerata = 0
+        val f = runCatching { withKeyRecovery<String>({ throw KeyPermanentlyInvalidatedException() }) { rigenerata++ } }.exceptionOrNull()
+        assertTrue(f is KeyPermanentlyInvalidatedException)
+        assertEquals(1, rigenerata)
+    }
+
+    @Test fun cryptoCifraConLaChiaveRigenerata() {
+        val crypto = corpo(kotlin("Store.kt"), "private object Crypto")
+        assertTrue(crypto.contains("withKeyRecovery({ encryptOnce(plain) })"))
+        assertTrue(crypto.contains("deleteEntry(ALIAS)"))
+    }
+
     @Test fun storeClassificaGliErroriDiDecifratura() {
         val st = kotlin("Store.kt")
         assertFalse(st.contains("runCatching { Crypto.decrypt(it) }.getOrNull()"))

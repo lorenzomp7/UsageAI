@@ -128,3 +128,24 @@ fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<Stri
     for ((id, errorClass) in plan.failed) e[id] = credentialReadFailedText(errorClass)
     return CredentialIssues(e, w, notify)
 }
+
+// ---------- rev. 6 (seconda revisione): chiave del Keystore rotta ----------
+
+/**
+ * Vero se la chiave delle credenziali è rotta e va rigenerata per poter cifrare di nuovo: non si carica
+ * (UnrecoverableKeyException) o è stata invalidata (KeyPermanentlyInvalidatedException, per nome).
+ */
+fun shouldRegenerateKey(e: Throwable): Boolean = e is java.security.UnrecoverableKeyException || isKeyPermanentlyInvalidated(e)
+
+/**
+ * Esegue [op] (cifratura); con una chiave rotta ([shouldRegenerateKey]) riprova una volta (l'errore può essere
+ * passeggero), poi chiama [regenerate] (cancella la chiave: la prossima si crea nuova) e riprova un'ultima volta.
+ * Le altre credenziali, cifrate con la chiave vecchia, diventano non leggibili con il loro avviso. Gli altri errori
+ * risalgono subito.
+ */
+inline fun <T> withKeyRecovery(op: () -> T, regenerate: () -> Unit): T {
+    try { return op() } catch (e: Exception) { if (!shouldRegenerateKey(e)) throw e }
+    try { return op() } catch (e: Exception) { if (!shouldRegenerateKey(e)) throw e }
+    regenerate()
+    return op()
+}

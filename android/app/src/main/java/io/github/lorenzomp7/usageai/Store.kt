@@ -246,7 +246,12 @@ private object Crypto {
         return gen.generateKey()
     }
 
-    fun encrypt(plain: String): String {
+    /** Rev. 6: con una chiave rotta (non si carica o invalidata) si rigenera, così rifare l'accesso funziona. */
+    fun encrypt(plain: String): String = withKeyRecovery({ encryptOnce(plain) }) {
+        KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
+    }
+
+    private fun encryptOnce(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.ENCRYPT_MODE, key())
         val out = cipher.iv + cipher.doFinal(plain.toByteArray(Charsets.UTF_8))

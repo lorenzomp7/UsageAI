@@ -40,9 +40,9 @@ Ci sono due app che fanno la stessa cosa:
 | Più account | Fino a 3 per servizio (pulsante «Aggiungi account») | Fino a 3 per servizio (scheda «Account») |
 | Costo | Gratis | Gratis |
 | Storico | 30 giorni con il grafico del periodo (pulsante «Storico» di ogni servizio) | 30 giorni con il grafico (menu «Storico…») |
-| Widget e riquadro | Widget 2×2 ad anello, widget con più servizi, elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
+| Widget e riquadro | Widget 2×2 ad anello (un servizio, un account o il più critico), widget con più servizi, widget «previsione», elenco di tutti i servizi, riquadro nelle Impostazioni rapide | – |
 | Barra di stato e automazioni | Notifica fissa con barra (Live Update su Android 16), % accanto all'orologio per 1-3 servizi, Tasker e Automate | – |
-| Orologio | Riquadro «UsageAI» per Wear OS con i 3 servizi più critici (dati dal telefono) | – |
+| Orologio | Riquadro e complicazione «UsageAI» per Wear OS con i servizi più critici (dati dal telefono) | – |
 
 ## Avvisi
 
@@ -123,7 +123,7 @@ dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salva
 ## Riquadro e widget (solo Android)
 
 - **Riquadro nelle Impostazioni rapide**: apri le Impostazioni rapide → matita (Modifica) → trascina «UsageAI» fra i riquadri attivi. Mostra la % della finestra più critica fra i servizi attivi e il nome del servizio, ad esempio «72% · Claude». Un tocco avvia un controllo e il valore si aggiorna in pochi secondi (senza connessione mostra «In attesa di rete»); la pressione lunga apre l'app. Il riquadro è acceso se una finestra ha raggiunto la sua soglia più bassa (sessioni brevi o periodi lunghi, se quelle soglie sono attive).
-- **Widget «UsageAI · servizio» (2×2)**: quando lo aggiungi nella Home scegli il servizio (fra quelli configurati e accesi) e la finestra, oppure «la più critica». Mostra il servizio, la finestra, un anello colorato con la % al centro (verde sotto il 60%, arancione fino all'85%, poi rosso) e il reset sotto; un tocco aggiorna. Per cambiare servizio o finestra: pressione lunga sul widget → Modifica. Puoi aggiungerne più di uno, ad esempio uno per Claude e uno per Codex. Se il servizio viene spento o la credenziale tolta, il widget lo dice e un tocco riapre la scelta.
+- **Widget «UsageAI · servizio» (2×2)**: quando lo aggiungi nella Home scegli il servizio **o un account in più** («Claude · Lavoro») fra quelli configurati e accesi, e la finestra, oppure «la più critica»; scegliendo il servizio si vede solo l'account principale. Mostra il servizio, la finestra, un anello colorato con la % al centro (verde sotto il 60%, arancione fino all'85%, poi rosso) e il reset sotto; un tocco aggiorna. Per cambiare servizio o finestra: pressione lunga sul widget → Modifica. Puoi aggiungerne più di uno, ad esempio uno per Claude e uno per Codex. Se il servizio viene spento o la credenziale tolta, il widget lo dice e un tocco riapre la scelta.
   - **«Il più critico fra tutti i servizi»** è la prima voce della scelta: il widget mostra sempre la finestra più critica, di qualunque servizio, e cambia servizio da solo quando un altro supera il primo. Sotto l'anello ci sono il servizio e il reset, ad esempio «Claude» e «reset tra 3h20».
 - **Widget «UsageAI · più servizi» (4×1, ridimensionabile)**: da 1 a 4 servizi, ognuno con il suo disegno. Quando lo aggiungi scegli:
   - l'**aspetto**: anello, barra, numero grande o semaforo (un cerchio del colore del livello con la % sotto), sempre verde, arancione o rosso come l'anello;
@@ -131,6 +131,7 @@ dal PC: la cartella si apre dal menu dell'icona («Cartella delle risposte salva
 
   Nel 4×1 i disegni stanno in fila; se lo allarghi in altezza (4×2) quattro servizi vanno su due righe. Accanto o sotto ogni disegno ci sono il servizio e quando arriva il reset («tra 3h20», «ven 09:00»). Un tocco sul widget o sul pulsante in alto a destra aggiorna, con una vibrazione breve che segue le impostazioni di vibrazione delle notifiche e «Non disturbare» (se lì è spenta, niente vibrazione: l'aggiornamento parte lo stesso). «⚠» davanti al nome indica un servizio il cui ultimo controllo non è andato a buon fine. Il testo non scende sotto circa 10 sp: se il widget è stretto sparisce prima la riga del reset, poi il nome si accorcia e, al limite, si vedono meno servizi. Ogni widget ha aspetto e servizi propri, quindi puoi metterne più di uno; per cambiarlo: pressione lunga → Modifica.
 - **Widget «UsageAI · elenco» (4×3, ridimensionabile)**: tutte le finestre di tutti i servizi, dalla più critica, con %, barra, motivo («esaurita») e reset; l'elenco scorre, quindi con molti servizi non si perde nulla. In alto l'ora dell'ultimo controllo (e quanti servizi sono in errore) e il pulsante aggiorna; prima del primo controllo un tocco sull'elenco vuoto apre l'app. Un tocco su una riga apre la pagina di consumo di quel servizio. Se lo riduci sotto i 115 dp di altezza (una riga di icone, o poco più) mostra solo la finestra più critica, sempre con il pulsante aggiorna.
+- **Widget «UsageAI · previsione» (3×3)**: la finestra più critica di ogni servizio con la previsione e il segno del ritmo.
 
 ## Barra di stato, notifica fissa e Tasker (solo Android)
 
@@ -202,8 +203,11 @@ si salvano con «Salva».
   - **Widget per account (solo Android)**: nel widget «UsageAI · più servizi», con «Servizi scelti da te», ogni
     account è una scelta a sé («Claude · Lavoro», subito dopo il suo servizio); scegliendo il servizio («Claude») si
     vede solo il principale. Con «I più critici» conta la finestra più critica di tutto il servizio, account
-    compresi. Il widget ad anello e quello 3×3 restano per servizio; non c'è un selettore dell'account in alto:
-    tutte le righe stanno nella sezione del servizio.
+    compresi. Nel widget ad anello (2×2) si sceglie anche un account. Il widget «previsione» resta per servizio
+    (la finestra più critica di tutto il servizio, account compresi, con il nome dell'account davanti); le %
+    accanto all'orologio nella barra di stato mostrano solo il principale. «⚠» segna solo chi ha l'errore: il
+    principale o quell'account. Non c'è un selettore dell'account in alto, per scelta: tutte le righe stanno nella
+    sezione del servizio, con il nome davanti, così nessun account resta nascosto.
   - **Niente «Accedi» per gli account in più**: il login nell'app usa i cookie del sito, che sono uno solo per sito,
     e un secondo accesso sostituirebbe il principale. Si usano «Incolla» o «Codice». Anche il login trovato sul PC
     (CLI di Codex, Grok, Kimi) vale solo per il principale.
@@ -217,6 +221,10 @@ si salvano con «Salva».
   e in fondo l'ora dei dati («agg. 14:32», «dati di 2 h fa»); è compatto per stare anche negli orologi piccoli.
   I dati li manda il telefono a ogni controllo con la Data Layer di Google: solo nome del servizio, percentuale e
   ora del reset; l'orologio non ha credenziali e non va in rete per i servizi.
+  - **Complicazione** «UsageAI» sul quadrante: la percentuale del servizio più critico (anello o testo breve,
+    secondo il quadrante, con il nome breve: «82%» e «Claude»), aggiornata quando il telefono manda dati nuovi
+    (niente aggiornamenti periodici). Con l'invio spento o senza dati è vuota. Si aggiunge dal quadrante: pressione
+    lunga → Modifica → tocca un posto delle complicazioni → «UsageAI».
   - Si accende in «Barra di stato e automazioni» → «Orologio Wear OS» (spento di default: finché non lo accendi,
     l'app non chiama mai Play Services). Spegnendolo il dato sull'orologio si cancella, anche se in quel momento
     un controllo stava inviando, e il riquadro dice «Invio spento sul telefono».
@@ -233,12 +241,12 @@ si salvano con «Salva».
     CI per le prove): con firme diverse i dati non arrivano.
   - L'APK dell'orologio non si aggiorna da solo come quello del telefono: per una versione nuova si reinstalla
     (`adb -s <orologio> install -r UsageAI-Wear.apk`, va bene anche con lo stesso numero di versione).
-  - La complicazione (il dato sul quadrante) non c'è ancora. Gli avvisi di UsageAI arrivano sull'orologio come le
-    altre notifiche del telefono; la notifica fissa di solito no, perché Android non inoltra le notifiche «in corso».
+  - Gli avvisi di UsageAI arrivano sull'orologio come le altre notifiche del telefono; la notifica fissa di solito
+    no, perché Android non inoltra le notifiche «in corso».
 
 ## Scaricare le app
 
-Ogni push su `main` che tocca `android/` o `windows/` compila l'app corrispondente con GitHub Actions e aggiorna la release **[Ultima build](../../releases/tag/ultima-build)**. Per l'orologio c'è anche `UsageAI-Wear.apk`, **solo per l'orologio: non aprirlo sul telefono** (vedi «Orologio Wear OS»). I push su `main_claude` compilano e provano le app allo stesso modo, ma non toccano la release. Se un push non fa partire la build (capita con alcuni push fatti da integrazioni), il workflow **Sentinella build** se ne accorge e la avvia da solo entro mezz'ora. Tutto gratis: le repo pubbliche non pagano i minuti di Actions.
+Ogni push su `main` che tocca `android/` o `windows/` compila l'app corrispondente con GitHub Actions e aggiorna la release **[Ultima build](../../releases/tag/ultima-build)**. Per l'orologio c'è anche `UsageAI-Wear.apk`, **solo per l'orologio: non aprirlo sul telefono** (vedi «Orologio Wear OS»). I push su `main_claude` compilano e provano le app allo stesso modo, ma non toccano la release. Se un push non fa partire la build (capita con alcuni push fatti da integrazioni), il workflow **Sentinella build** se ne accorge al suo giro (programmato ogni mezz'ora, ma GitHub lo ritarda: di solito poche volte al giorno) e la avvia **una volta sola**: se quella build fallisce non la rilancia. Le modifiche solo a test, fixture, strumenti o `pricing.json` compilano e provano, ma **non pubblicano** un APK o un exe nuovo (niente notifica d'aggiornamento); dal tab Actions, «Run workflow» con «forza» pubblica comunque. Tutto gratis: le repo pubbliche non pagano i minuti di Actions.
 
 Nota: GitHub sospende i workflow programmati (la Sentinella) dopo 60 giorni senza attività sulla repo; li riattivi dalla scheda Actions. Le build sui push restano sempre attive.
 
@@ -248,7 +256,7 @@ Nota: GitHub sospende i workflow programmati (la Sentinella) dopo 60 giorni senz
 L'APK pubblicato è una **build release** (non «debuggable»: con il debug USB non si possono leggere impostazioni e credenziali) firmata con una **chiave di firma segreta**, sempre la stessa, così ogni nuova versione si installa sopra la precedente senza disinstallare. Il workflow ha due job:
 
 - `build`, su ogni branch e PR, **senza secret**: test, build release senza firma, allineamento con `zipalign`. Fuori da `main` firma l'APK di prova con `android/app/debug.keystore` (installabile ma non pubblicato). Se la compilazione o il lint della release falliscono, il report è nell'artifact `UsageAI-android-lint`.
-- `firma-pubblica`, solo per i push e gli avvii manuali su `main` (anche quelli della Sentinella): scarica l'APK non firmato, lo firma con `apksigner` usando la chiave segreta, controlla che il certificato sia quello fissato nell'app, pubblica e cancella subito il file temporaneo della chiave. Non esegue Gradle né il codice dell'app. Se i secret mancano si ferma con «Mancano i secret della chiave di firma».
+- `firma-pubblica`, solo per i push e gli avvii manuali su `main` (anche quelli della Sentinella): scarica l'APK non firmato, lo firma con `apksigner` usando la chiave segreta, controlla che il certificato sia quello fissato nell'app, pubblica e cancella subito il file temporaneo della chiave. Non esegue Gradle né il codice dell'app. Se i secret mancano si ferma con «Mancano i secret della chiave di firma». Se la pubblicazione si ferma a metà, non rilanciare solo questo job: ha lo stesso `versionCode` e il controllo «più alto di quello pubblicato» lo ferma. Avvia di nuovo tutto il workflow («Run workflow»), che prende un numero nuovo.
 
 **Dove mettere i secret**: non tra i secret della repo (li potrebbe leggere un workflow modificato su un altro branch), ma in un **Environment chiamato `firma` limitato al branch `main`**: Settings → Environments → New environment → nome `firma` → Deployment branches and tags: «Selected branches and tags» → aggiungi `main`. Lì aggiungi `USAGEAI_KEYSTORE_BASE64` (il keystore in base64), `USAGEAI_KEYSTORE_PASSWORD`, `USAGEAI_KEY_ALIAS` e, se la password della chiave è diversa da quella del keystore, `USAGEAI_KEY_PASSWORD`. **Prima di unire su `main`** questa versione del workflow, crea l'Environment `firma` già limitato a `main`: se manca, al primo uso GitHub lo crea da solo **senza limiti di branch**. E se i quattro secret (`USAGEAI_KEYSTORE_BASE64`, `USAGEAI_KEYSTORE_PASSWORD`, `USAGEAI_KEY_ALIAS`, `USAGEAI_KEY_PASSWORD`) sono già tra i Secrets della repo (Settings → Secrets and variables → Actions → Repository secrets), **eliminali da lì**: devono stare solo nell'Environment. Conviene anche proteggere `main` (Settings → Rules o Branches: niente push forzati né cancellazione, e se vuoi modifiche solo tramite PR), perché chi può scrivere su `main` può usare la chiave.
 
@@ -256,7 +264,7 @@ Passando dalla versione 1 (solo Claude) le soglie, lo stato e il login di Claude
 
 **Custodisci la chiave**: tienine una copia (keystore e password) fuori da GitHub, in un posto sicuro. Se va persa, nessuna versione nuova si potrà più installare sopra quelle esistenti: servirebbe una chiave nuova e una reinstallazione su ogni telefono. Se finisce in mano ad altri, potrebbero firmare APK che l'app accetterebbe come aggiornamenti.
 
-**Passaggio alla chiave segreta (una volta sola)**: le installazioni fatte prima di questo cambio sono firmate con `debug.keystore` e Android non installa sopra un APK con una firma diversa. **Prima disinstalla UsageAI, poi installa** `UsageAI.apk` dalla release [Ultima build](../../releases/tag/ultima-build); installarlo sopra non funziona. Impostazioni e credenziali vanno reinserite; da lì in poi gli aggiornamenti arrivano dall'app. Le versioni 2.5 e precedenti non hanno ancora l'aggiornamento dall'app, quindi non avvisano: il passaggio va fatto a mano. Le versioni con l'aggiornamento dall'app ma firmate con la chiave vecchia se ne accorgono e, invece di provare l'aggiornamento, spiegano gli stessi passi.
+**Passaggio alla chiave segreta (una volta sola)**: le installazioni fatte prima di questo cambio sono firmate con `debug.keystore` e Android non installa sopra un APK con una firma diversa. **Prima disinstalla UsageAI, poi installa** `UsageAI.apk` dalla release [Ultima build](../../releases/tag/ultima-build); installarlo sopra non funziona. Impostazioni e credenziali vanno reinserite; da lì in poi gli aggiornamenti arrivano dall'app. Le versioni senza la sezione «Aggiornamenti» in fondo alla schermata principale non hanno l'aggiornamento dall'app (tutte si chiamano 2.5: conta il numero di build), quindi non avvisano: il passaggio va fatto a mano. Le versioni con l'aggiornamento dall'app ma firmate con la chiave vecchia se ne accorgono e, invece di provare l'aggiornamento, spiegano gli stessi passi.
 
 ## Aggiornare le app
 
@@ -476,12 +484,14 @@ Saldi di Moonshot, xAI, DeepInfra e fal e Gemini CLI: dai plugin e dalla documen
 **Windows** (Python 3.12)
 ```
 cd windows
-pip install -r requirements.txt pytest
+pip install -r requirements.txt pytest tzdata
 python -m pytest -q tests
 python main.py
 ```
 
-**Android** (JDK 17, Android SDK)
+`tzdata`: i fusi orari per i test su Windows.
+
+**Android** (JDK 17, Android SDK, Gradle 8.11.1 installato a mano: la repo non ha il wrapper; la stessa versione della CI)
 ```
 cd android
 gradle testDebugUnitTest assembleDebug

@@ -123,7 +123,6 @@ object Updater {
     suspend fun check(context: Context, notify: Boolean = true): UpdateInfo? {
         val info = fetchInfo(context)
         val p = prefs(context)
-        p.edit().putLong("last_check_ms", System.currentTimeMillis()).apply()
         if (!isNewer(info, installedVersionCode(context))) return null
         if (notify && shouldNotify(info, p.getLong("notified_version_code", 0L))) {
             Notifier.update(context, info)

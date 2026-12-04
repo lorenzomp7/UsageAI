@@ -215,4 +215,18 @@ class RevisioneSestaAndroidTest {
         assertFalse(active.contains("store.credential("))
         assertTrue(active.contains("statusActiveIds("))
     }
+
+    // ---------- A8, A9: righe del registro con ora e formato; resti morti ----------
+
+    @Test fun avvisiInPiuScrivonoNelRegistroConOraEFormato() {
+        val a = kotlin("AvvisiPiu.kt")
+        assertFalse(a.contains("DiagLog.internal(context, \""))
+        for (testo in listOf("Avvisi della riserva", "Avviso «molto spazio»", "Riepilogo del lunedì", "Intervallo della previsione")) {
+            assertTrue(testo, a.contains("DiagLog.internal(context, surfaceErrorLine(now, \"$testo\", it.javaClass.simpleName))"))
+        }
+    }
+
+    @Test fun updaterNonScriveLUltimoControlloMaiLetto() {
+        assertFalse(kotlin("Updater.kt").contains("last_check_ms"))
+    }
 }

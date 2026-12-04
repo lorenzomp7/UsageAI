@@ -4,14 +4,24 @@
 """
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
+from decimal import ROUND_HALF_UP, Context, Decimal
 
 from .core import PROVIDER_NAMES, Alert, Window
 
 
 def money_text(v: float, currency: str) -> str:
-    """«4,20 $» per USD, altrimenti la sigla della valuta: «30,00 CNY»."""
-    n = f"{v:.2f}".replace(".", ",")
+    """«4,20 $» per USD, altrimenti la sigla della valuta: «30,00 CNY».
+
+    Rev. 6, S6: centesimi arrotondati mezzo per eccesso sul numero decimale (la forma breve del float, come
+    BigDecimal in moneyText su Android): 0,125 → 0,13; 1,005 → 1,01; −0,125 → −0,13; mai «-0,00»."""
+    if math.isfinite(v):
+        # precisione per tutte le cifre di un double (fino a ~1,8e308): quella predefinita (28) lancia sui grandi
+        d = Decimal(repr(float(v))).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP, context=Context(prec=330))
+        n = f"{abs(d) if d == 0 else d:.2f}".replace(".", ",")
+    else:
+        n = f"{v:.2f}".replace(".", ",")
     c = (currency or "").strip().upper()
     return f"{n} $" if c in ("USD", "") else f"{n} {c}"
 

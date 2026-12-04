@@ -72,4 +72,44 @@ class RevisioneSestaServiziTest {
             "renewal in 1 month", now, roma)
         assertEquals(Instant.parse("2026-02-27T23:30:00Z"), w.resetsAt)   // 28 febbraio 00:30 a Roma, come Windows
     }
+
+    // --- S6 S7: importi arrotondati uguali sulle due app, date senza fuso in UTC ---------------------------------
+
+    @Test
+    fun moneyText_mezzoPerEccessoSulNumeroDecimale() {
+        val casi = listOf(0.125 to "0,13 \$", 1.005 to "1,01 \$", 2.675 to "2,68 \$", -0.125 to "-0,13 \$",
+            49.585 to "49,59 \$", 0.005 to "0,01 \$", -0.004 to "0,00 \$", 1e16 to "10000000000000000,00 \$",
+            1e30 to "1000000000000000000000000000000,00 \$", 1e308 to "1" + "0".repeat(308) + ",00 \$",
+            Double.MAX_VALUE to "17976931348623157" + "0".repeat(292) + ",00 \$", 4.2 to "4,20 \$", 0.0 to "0,00 \$")
+        for ((v, atteso) in casi) assertEquals("$v", atteso, moneyText(v, "USD"))
+    }
+
+    @Test
+    fun moneyText_valoriNonFinitiNonLanciano() {
+        assertEquals("NaN EUR", moneyText(Double.NaN, "EUR"))
+        assertEquals("Infinity \$", moneyText(Double.POSITIVE_INFINITY, "USD"))
+    }
+
+    @Test
+    fun parseInstant_dateSenzaFusoSonoUtcComeSuWindows() {
+        assertEquals(Instant.parse("2026-12-05T10:00:00Z"), parseInstant("2026-12-05T10:00:00"))
+        assertEquals(Instant.parse("2026-12-05T10:00:00Z"), parseInstant("2026-12-05 10:00:00"))
+        assertEquals(Instant.parse("2026-12-05T00:00:00Z"), parseInstant("2026-12-05"))
+        assertEquals(Instant.parse("2026-12-05T08:00:00Z"), parseInstant("2026-12-05T10:00:00+02:00"))
+        assertEquals(Instant.parse("2026-12-05T10:00:00Z"), parseInstant("2026-12-05T10:00:00Z"))
+        assertNull(parseInstant("ieri"))
+        assertNull(parseInstant(" "))
+    }
+
+    @Test
+    fun codex_scadenzaDeiResetSenzaFuso() {
+        val now = Instant.parse("2026-04-30T23:30:00Z")
+        val json = """{"available_count":1,"credits":[{"status":"available","expires_at":"2026-05-03T10:00:00"}]}"""
+        val expiry = codexResetFirstExpiry(json, now)
+        assertEquals(Instant.parse("2026-05-03T10:00:00Z"), expiry)
+        val riga = UsageWindow("codex", "codex:resets", "Reset dei limiti disponibili", 0.0, null, null, note = "1")
+        val (w) = withCodexResetExpiry(listOf(riga), expiry, ZoneOffset.UTC)
+        assertEquals("1 (il primo scade il 03/05)", w.note)
+        assertEquals(expiry, w.expiresAt)
+    }
 }

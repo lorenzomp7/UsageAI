@@ -14,8 +14,11 @@ import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import java.time.Duration
 import java.time.Instant
+import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.time.format.DateTimeParseException
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -133,7 +136,12 @@ fun parseInstant(value: String?): Instant? {
     return try {
         OffsetDateTime.parse(v).toInstant()
     } catch (e: DateTimeParseException) {
-        try { Instant.parse(v) } catch (e2: DateTimeParseException) { null }
+        try { Instant.parse(v) } catch (e2: DateTimeParseException) {
+            // Rev. 6, S7: senza fuso (anche con lo spazio al posto della «T») = UTC; solo il giorno = mezzanotte UTC.
+            // Come core.parse_datetime su Windows (expires_at dei reset di Codex, endsAt/renewAt di OpenCode, Grok).
+            runCatching { LocalDateTime.parse(v.replace(' ', 'T')).toInstant(ZoneOffset.UTC) }.getOrNull()
+                ?: runCatching { LocalDate.parse(v).atStartOfDay().toInstant(ZoneOffset.UTC) }.getOrNull()
+        }
     }
 }
 

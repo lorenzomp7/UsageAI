@@ -8,9 +8,15 @@ import java.time.Instant
  * È la stessa dell'app Windows: windows/usageai/saldi.py.
  */
 
-/** «4,20 $» per USD, altrimenti la sigla della valuta: «30,00 CNY». */
+/**
+ * «4,20 $» per USD, altrimenti la sigla della valuta: «30,00 CNY». Rev. 6, S6: centesimi arrotondati mezzo per
+ * eccesso sul numero decimale (la forma breve del Double, come Decimal in saldi.py): 0,125 → 0,13; 1,005 → 1,01;
+ * −0,125 → −0,13; mai «-0,00».
+ */
 fun moneyText(v: Double, currency: String): String {
-    val n = "%.2f".format(java.util.Locale.US, v).replace('.', ',')
+    val n = if (v.isFinite()) {
+        java.math.BigDecimal(v.toString()).setScale(2, java.math.RoundingMode.HALF_UP).toPlainString().replace('.', ',')
+    } else "%.2f".format(java.util.Locale.US, v).replace('.', ',')
     val c = currency.trim().uppercase()
     return if (c == "USD" || c.isEmpty()) "$n $" else "$n $c"
 }

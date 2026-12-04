@@ -244,3 +244,42 @@ def test_amp_mesi_sommati_nel_fuso_del_dispositivo(monkeypatch):
 def test_amp_zona_locale_e_un_fuso():
     from usageai.providers import amp
     assert amp._zona_locale().utcoffset(datetime.now()) is not None
+
+
+# --- S6 S7: importi arrotondati uguali sulle due app, date senza fuso in UTC ------------------------------------------
+
+@pytest.mark.parametrize("v, atteso", [
+    (0.125, "0,13 $"), (1.005, "1,01 $"), (2.675, "2,68 $"), (-0.125, "-0,13 $"), (49.585, "49,59 $"),
+    (0.005, "0,01 $"), (-0.004, "0,00 $"), (1e16, "10000000000000000,00 $"),
+    (1e30, "1000000000000000000000000000000,00 $"), (1e308, "1" + "0" * 308 + ",00 $"), (4.2, "4,20 $"),
+    (0, "0,00 $"), (1.7976931348623157e308, "17976931348623157" + "0" * 292 + ",00 $"),
+])
+def test_money_text_mezzo_per_eccesso_sul_numero_decimale(v, atteso):
+    from usageai.saldi import money_text
+    assert money_text(v, "USD") == atteso
+
+
+def test_money_text_valori_non_finiti_non_lanciano():
+    from usageai.saldi import money_text
+    assert money_text(float("nan"), "EUR") == "nan EUR"
+    assert money_text(float("inf"), "USD") == "inf $"
+
+
+@pytest.mark.parametrize("testo, atteso", [
+    ("2026-12-05T10:00:00", datetime(2026, 12, 5, 10, tzinfo=timezone.utc)),
+    ("2026-12-05 10:00:00", datetime(2026, 12, 5, 10, tzinfo=timezone.utc)),
+    ("2026-12-05", datetime(2026, 12, 5, tzinfo=timezone.utc)),
+    ("2026-12-05T10:00:00+02:00", datetime(2026, 12, 5, 8, tzinfo=timezone.utc)),
+    ("2026-12-05T10:00:00Z", datetime(2026, 12, 5, 10, tzinfo=timezone.utc)),
+    ("ieri", None),
+])
+def test_date_senza_fuso_sono_utc_come_su_android(testo, atteso):
+    from usageai.core import parse_datetime
+    assert parse_datetime(testo) == atteso
+
+
+def test_codex_scadenza_dei_reset_senza_fuso():
+    from usageai.providers import codex
+    now = datetime(2026, 4, 30, 23, 30, tzinfo=timezone.utc)
+    data = {"available_count": 1, "credits": [{"status": "available", "expires_at": "2026-05-03T10:00:00"}]}
+    assert codex.reset_first_expiry(data, now) == datetime(2026, 5, 3, 10, tzinfo=timezone.utc)

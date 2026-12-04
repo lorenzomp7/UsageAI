@@ -11,6 +11,7 @@ import json
 import logging
 import socket
 import threading
+import time
 from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
@@ -172,14 +173,15 @@ def _servi(s) -> None:
 
 
 def _ferma() -> None:
-    """Non si blocca mai (rev. 6, D8): shutdown() solo se serve_forever è partito, e al massimo 5 secondi."""
+    """Non si blocca mai (rev. 6, D8): shutdown() solo se serve_forever è partito, e al massimo 5 secondi in tutto."""
     s = _attivo.pop("server", None)
     if s is not None:
+        fine = time.monotonic() + 5
         try:
             if s.avviato.wait(2):
                 t = threading.Thread(target=s.shutdown, daemon=True)
                 t.start()
-                t.join(5)
+                t.join(max(0.0, fine - time.monotonic()))
         finally:
             s.server_close()
         log.info("server locale fermato")

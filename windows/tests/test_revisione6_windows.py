@@ -618,13 +618,8 @@ def test_finestre_impostazioni_storico_e_costi_hanno_l_icona(monkeypatch):
     from usageai.costi_ui import open_costi
     from usageai.providers import PROVIDERS
     from usageai.storico_ui import open_storico
-    viste = []
-    vera = tk.Tk.iconphoto
-
-    def spia(self, default, *imgs):
-        viste.append((self.title(), default))
-        return vera(self, default, *imgs)
-    monkeypatch.setattr(tk.Tk, "iconphoto", spia)
+    from spia_tk import spia_finestre
+    finestre = spia_finestre(monkeypatch, tk)
     now = datetime(2026, 12, 4, 12, 0, tzinfo=timezone.utc)
     try:
         settings_ui.open_settings(Settings(), PROVIDERS, {"claude": True}, {}, autostart=False,
@@ -635,7 +630,7 @@ def test_finestre_impostazioni_storico_e_costi_hanno_l_icona(monkeypatch):
         pytest.skip(f"nessun display: {e}")
     finally:
         gc.collect()
-    assert [d for _, d in viste] == [True, True, True]
+    assert finestre == [("UsageAI · Impostazioni", True), ("UsageAI · Storico", True), ("UsageAI · Costo stimato", True)]
 
 
 def test_testi_dell_icona_e_del_riepilogo_del_lunedi():
@@ -761,3 +756,14 @@ def test_credenziale_troppo_lunga_non_cambia_le_impostazioni(tmp_path, monkeypat
     a._settings_thread()
     assert esiti and "troppo lunga" in esiti[0]
     assert a.settings is prima and salvate == []
+
+
+def test_ferma_entro_5_secondi_anche_se_shutdown_si_blocca(tmp_path, monkeypatch):
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+    s = server_locale._Server(0, a)
+    monkeypatch.setattr(s, "shutdown", lambda: time.sleep(10))
+    threading.Timer(1.5, s.avviato.set).start()   # serve_forever parte tardi
+    server_locale._attivo["server"] = s
+    inizio = time.monotonic()
+    server_locale.ferma()
+    assert time.monotonic() - inizio < 5.4

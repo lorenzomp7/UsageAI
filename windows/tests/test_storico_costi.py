@@ -18,6 +18,7 @@ import pytest
 from usageai import costi, prezzi, storico, storage
 from usageai.core import Settings, Window
 from usageai.storico import Punto
+from spia_tk import spia_finestre
 
 UTC = timezone.utc
 NOW = datetime(2026, 11, 20, 12, 0, tzinfo=UTC)   # venerdì
@@ -624,19 +625,7 @@ def test_cambio_non_valido_torna_al_default(tmp_path, monkeypatch):
 
 def test_finestre_storico_e_costi_si_aprono_e_chiudono(tmp_path, monkeypatch):
     tk = pytest.importorskip("tkinter")
-    finestre = []   # rev. 6 (Q-T3): (titolo, icona di UsageAI già messa) per ogni finestra
-    vero_title, vera_icona = tk.Tk.title, tk.Tk.iconphoto
-
-    def spia_title(self, *a):
-        if a:
-            finestre.append((a[0], getattr(self, "_spia_icona", False)))
-        return vero_title(self, *a)
-
-    def spia_icona(self, *a):
-        self._spia_icona = True
-        return vera_icona(self, *a)
-    monkeypatch.setattr(tk.Tk, "title", spia_title)
-    monkeypatch.setattr(tk.Tk, "iconphoto", spia_icona)
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     from usageai.costi_ui import open_costi
     from usageai.storico_ui import open_storico
     c, x = copia_dati(tmp_path)

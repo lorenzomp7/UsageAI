@@ -7,6 +7,7 @@ import pytest
 
 from usageai import riquadro
 from usageai.core import Settings
+from spia_tk import spia_finestre
 
 
 # ---------- mod. 48: riquadro ----------
@@ -55,23 +56,11 @@ def test_riquadro_non_resta_radice_predefinita_e_le_impostazioni_salvano(monkeyp
     gc.collect()
     from usageai import settings_ui
     from usageai.providers import PROVIDERS
-    finestre = []   # rev. 6 (Q-T3): (titolo, icona di UsageAI già messa) per ogni finestra
-    vero_title, vera_icona = tk.Tk.title, tk.Tk.iconphoto
-
-    def spia_title(self, *a):
-        if a:
-            finestre.append((a[0], getattr(self, "_spia_icona", False)))
-        return vero_title(self, *a)
-
-    def spia_icona(self, *a):
-        self._spia_icona = True
-        return vera_icona(self, *a)
-    monkeypatch.setattr(tk.Tk, "title", spia_title)
-    monkeypatch.setattr(tk.Tk, "iconphoto", spia_icona)
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     app = SimpleNamespace(settings=Settings(hud_enabled=True), all_windows=lambda: [])
     _riquadro_acceso(app)
     try:
-        assert tk._default_root is None   # il Tk del riquadro non è la radice predefinita
+        assert getattr(tk, "_default_root", None) is None   # il Tk del riquadro non è la radice predefinita
         trovati: dict = {}
         vero_bottone = settings_ui.ttk.Button
 
@@ -256,19 +245,7 @@ def _impostazioni_gemini_cli(monkeypatch, configured, spunta):
     import gc as gcmod
     from usageai import settings_ui
     from usageai.providers import PROVIDERS
-    finestre = []   # rev. 6 (Q-T3): (titolo, icona di UsageAI già messa) per ogni finestra
-    vero_title, vera_icona = tk.Tk.title, tk.Tk.iconphoto
-
-    def spia_title(self, *a):
-        if a:
-            finestre.append((a[0], getattr(self, "_spia_icona", False)))
-        return vero_title(self, *a)
-
-    def spia_icona(self, *a):
-        self._spia_icona = True
-        return vera_icona(self, *a)
-    monkeypatch.setattr(tk.Tk, "title", spia_title)
-    monkeypatch.setattr(tk.Tk, "iconphoto", spia_icona)
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     trovati: dict = {}
     vero_bottone, vero_check = settings_ui.ttk.Button, settings_ui.ttk.Checkbutton
 

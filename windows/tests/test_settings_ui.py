@@ -2,22 +2,11 @@
 import pytest
 
 tk = pytest.importorskip("tkinter")
+from spia_tk import spia_finestre   # noqa: E402
 
 
 def test_settings_window_opens_and_closes(monkeypatch):
-    finestre = []   # rev. 6 (Q-T3): (titolo, icona di UsageAI già messa) per ogni finestra
-    vero_title, vera_icona = tk.Tk.title, tk.Tk.iconphoto
-
-    def spia_title(self, *a):
-        if a:
-            finestre.append((a[0], getattr(self, "_spia_icona", False)))
-        return vero_title(self, *a)
-
-    def spia_icona(self, *a):
-        self._spia_icona = True
-        return vera_icona(self, *a)
-    monkeypatch.setattr(tk.Tk, "title", spia_title)
-    monkeypatch.setattr(tk.Tk, "iconphoto", spia_icona)
+    finestre = spia_finestre(monkeypatch, tk)   # rev. 6 (Q-T3): titolo e icona di ogni finestra
     from usageai.core import Settings
     from usageai.providers import PROVIDERS
     from usageai.settings_ui import open_settings

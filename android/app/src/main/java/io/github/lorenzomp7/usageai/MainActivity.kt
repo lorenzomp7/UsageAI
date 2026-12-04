@@ -372,8 +372,9 @@ class MainActivity : Activity() {
     private fun refresh() {
         refreshButton.isEnabled = false
         refreshButton.text = "Controllo in corso…"
-        scope.launch {
-            UsageChecker.check(applicationContext)
+        // rev. 6: sull'I/O e nello scope dell'app, così il controllo finisce anche se la schermata si chiude
+        UsageChecker.checkFromUi(applicationContext) {
+            if (isFinishing || isDestroyed) return@checkFromUi
             refreshButton.isEnabled = true
             refreshButton.text = "Aggiorna ora"
             render()

@@ -305,8 +305,8 @@ object CodexService : Service(
     private suspend fun fetchWithToken(http: Http, store: Store, saved: Parsers.OAuthToken): List<UsageWindow> {
         var token = saved
         if (token.expiringSoon(Instant.now())) {
-            token = CodexDeviceLogin.refresh(http, token)
-            store.updateCredential(id, token.toCredential())
+            // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota)
+            token = rinnovaSenzaAnnullare({ CodexDeviceLogin.refresh(http, saved) }) { store.updateCredential(id, it.toCredential()) }
         }
         val headers = mutableMapOf("Accept" to "application/json", "Authorization" to "Bearer ${token.access}")
         token.accountId?.let { headers["ChatGPT-Account-Id"] = it }
@@ -518,8 +518,9 @@ object GrokService : Service(
     override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
         var oauth = Parsers.oauthCredential(credential)
         if (oauth != null && oauth.expiringSoon(Instant.now())) {
-            oauth = GrokDeviceLogin.refresh(http, oauth)
-            store.updateCredential(id, oauth.toCredential())
+            val vecchio = oauth
+            // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota)
+            oauth = rinnovaSenzaAnnullare({ GrokDeviceLogin.refresh(http, vecchio) }) { store.updateCredential(id, it.toCredential()) }
         }
         val headers = mutableMapOf(
             "Authorization" to "Bearer ${oauth?.access ?: credential.trim()}",

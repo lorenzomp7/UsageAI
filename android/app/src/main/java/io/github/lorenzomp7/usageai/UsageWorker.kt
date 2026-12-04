@@ -18,6 +18,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.util.concurrent.TimeUnit
 
@@ -34,6 +35,17 @@ object UsageChecker {
 
     /** Lavori che devono finire anche se la schermata si chiude (es. «Togli» un account). */
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    /** «Aggiorna ora» della schermata: gira sull'I/O, nello scope dell'app; [done] torna sul thread principale (rev. 6). */
+    fun checkFromUi(context: Context, done: () -> Unit) {
+        val app = context.applicationContext
+        appScope.launch {
+            try { check(app) } catch (e: CancellationException) { throw e } catch (e: Exception) {
+                DiagLog.internal(app, surfaceErrorLine(Instant.now(), "Aggiorna ora", e.javaClass.simpleName))
+            }
+            withContext(Dispatchers.Main) { done() }
+        }
+    }
 
     /**
      * Account in più tolto (mod. 20 e 60): dentro il Mutex, così un controllo in corso non rimette niente, dimentica
@@ -158,7 +170,8 @@ class UsageWorker(context: Context, params: WorkerParameters) : CoroutineWorker(
 
         fun runNow(context: Context) {
             val req = OneTimeWorkRequestBuilder<UsageWorker>().setConstraints(network).build()
-            WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.REPLACE, req)
+            // Un tocco sul widget non annulla il controllo in corso (rev. 6): quello aggiorna lo stesso widget.
+            WorkManager.getInstance(context).enqueueUniqueWork(NOW, ExistingWorkPolicy.KEEP, req)
         }
     }
 }

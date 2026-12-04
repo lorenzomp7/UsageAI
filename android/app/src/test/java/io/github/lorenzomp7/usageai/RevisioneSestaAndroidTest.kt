@@ -66,4 +66,43 @@ class RevisioneSestaAndroidTest {
         assertTrue(w.contains("errors[id] = UNREADABLE_CREDENTIAL_TEXT"))
         assertTrue(w.contains("+ plan.unreadable"))
     }
+
+    // ---------- A2, A3: rinnovo non annullabile, KEEP, «Aggiorna ora» fuori dal thread principale ----------
+
+    /** Il corpo di una funzione: dalla riga con [firma] alla prima riga che chiude allo stesso rientro. */
+    private fun corpo(testo: String, firma: String): String {
+        val righe = testo.lines()
+        val i = righe.indexOfFirst { it.contains(firma) }
+        if (i < 0) throw AssertionError("funzione non trovata: $firma")
+        val rientro = righe[i].takeWhile { it == ' ' }
+        val fine = (i + 1 until righe.size).firstOrNull { righe[it] == "$rientro}" } ?: righe.lastIndex
+        return righe.subList(i, fine + 1).joinToString("\n")
+    }
+
+    @Test fun unToccoSulWidgetNonAnnullaIlControlloInCorso() {
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("ExistingWorkPolicy.KEEP"))
+        assertFalse(w.contains("ExistingWorkPolicy.REPLACE"))
+    }
+
+    @Test fun aggiornaOraGiraNelloScopeDellAppSullIO() {
+        val w = kotlin("UsageWorker.kt")
+        val f = corpo(w, "fun checkFromUi(context: Context, done: () -> Unit)")
+        assertTrue(f.contains("appScope.launch"))
+        assertTrue(f.contains("withContext(Dispatchers.Main) { done() }"))
+        assertTrue(w.contains("private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)"))
+        val refresh = corpo(kotlin("MainActivity.kt"), "private fun refresh()")
+        assertTrue(refresh.contains("UsageChecker.checkFromUi("))
+        assertFalse(refresh.contains("UsageChecker.check("))
+        assertFalse(refresh.contains("scope.launch"))
+    }
+
+    @Test fun rinnoviDiCodexEGrokNonAnnullabili() {
+        val s = kotlin("Services.kt")
+        assertEquals(2, Regex("""rinnovaSenzaAnnullare\(""").findAll(s).count())
+        // Il salvataggio del token rinnovato sta solo dentro la lambda del rinnovo.
+        assertFalse(s.contains("store.updateCredential(id, token.toCredential())"))
+        assertFalse(s.contains("store.updateCredential(id, oauth.toCredential())"))
+        assertEquals(2, Regex("""\{ store\.updateCredential\(id, it\.toCredential\(\)\) \}""").findAll(s).count())
+    }
 }

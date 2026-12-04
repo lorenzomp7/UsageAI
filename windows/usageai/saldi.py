@@ -81,15 +81,18 @@ def expiry_alerts(windows: list[Window], now: datetime, enabled: bool,
 def copilot_overage_alerts(windows: list[Window], notified: set[str]) -> tuple[list[Alert], set[str]]:
     """Mod. 50: un avviso per proprietario («copilot», «copilot:@2») quando compare la riga «Uso aggiuntivo in
     corso» (chiave «copilot:overage» o «copilot:@N:overage»); si riattiva quando la riga sparisce (mese nuovo).
-    Il nuovo insieme è dei proprietari che hanno la riga adesso. Non critico: nelle ore di silenzio va in coda.
-    Come copilotOverageAlerts in SaldiLogic.kt."""
+    Nel nuovo insieme restano i proprietari con la riga adesso e quelli già avvisati senza nessuna riga di Copilot
+    in questa lettura (lettura fallita, app appena avviata): esce solo chi ha righe di Copilot ma non la riga
+    «overage». Non critico: nelle ore di silenzio va in coda. Come copilotOverageAlerts in SaldiLogic.kt."""
     from .conti import window_owner   # qui: conti → providers → amp → saldi darebbe un import circolare
     alerts: list[Alert] = []
     adesso: set[str] = set()
+    letti: set[str] = set()   # proprietari con almeno una riga di Copilot in questa lettura
     for w in windows:
         if w.provider != "copilot":
             continue
         owner = window_owner(w)
+        letti.add(owner)
         if w.key != f"{owner}:overage" or owner in adesso:
             continue
         adesso.add(owner)
@@ -100,7 +103,7 @@ def copilot_overage_alerts(windows: list[Window], notified: set[str]) -> tuple[l
         title = f"{name} · {account}: oltre i crediti compresi" if account else f"{name}: oltre i crediti compresi"
         nota = (w.note or "Crediti oltre i compresi").strip()
         alerts.append(Alert(key=f"{owner}:overage", title=title, text=f"{nota}. Da qui l'uso in più si paga a parte, se hai un budget su GitHub."))
-    return alerts, adesso
+    return alerts, adesso | {o for o in notified if o not in letti}
 
 
 # Voce a sé in state.json (dentro «caches», ma non è l'id di un servizio): le chiavi già avvisate sopravvivono al

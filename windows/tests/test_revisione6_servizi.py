@@ -426,3 +426,44 @@ def test_saldi_avvisi_comprende_copilot_e_ricorda_gli_avvisati():
     assert saldi.avvisi(app, now) == []
     app.caches["saldi"]["copilot_overage_notified"] = "rotto"   # valore strano in state.json: si riparte
     assert [x.key for x in saldi.avvisi(app, now)] == ["copilot:overage"]
+
+
+# --- Revisione di B1, punto 1: l'avviso Copilot non torna dopo una lettura fallita -------------------------------------
+
+def test_copilot_overage_lettura_fallita_non_dimentica_gli_avvisati():
+    from usageai import conti
+    from usageai.saldi import copilot_overage_alerts
+    oltre = _copilot(300, 420)
+    _, notificati = copilot_overage_alerts(oltre, set())
+    # avvio con la prima lettura fallita: nessuna finestra di Copilot (app.windows vuoto)
+    avvisi, dopo = copilot_overage_alerts([], notificati)
+    assert avvisi == [] and dopo == {"copilot"}
+    assert copilot_overage_alerts(oltre, dopo) == ([], {"copilot"})   # il giro buono dopo: niente doppione
+    # account: lettura dell'account fallita, principale letto senza riga → esce solo il principale
+    account = conti.account_windows(_copilot(50, 80), {"service": "copilot", "n": 2, "name": "Lavoro"})
+    _, entrambi = copilot_overage_alerts(oltre + account, set())
+    assert copilot_overage_alerts(_copilot(300, 100), entrambi) == ([], {"copilot:@2"})
+
+
+def test_copilot_overage_riga_sparita_con_altre_righe_si_riattiva():
+    from usageai.saldi import copilot_overage_alerts
+    oltre, sotto = _copilot(300, 420), _copilot(300, 100)
+    assert any(w.provider == "copilot" for w in sotto)
+    assert copilot_overage_alerts(sotto, {"copilot"}) == ([], set())
+    (a,), _ = copilot_overage_alerts(oltre, set())
+    assert a.key == "copilot:overage"
+
+
+def test_saldi_avvisi_copilot_dopo_avvio_con_lettura_fallita():
+    from types import SimpleNamespace
+
+    from usageai import saldi
+    app = SimpleNamespace(caches={}, windows={"copilot": _copilot(300, 420)},
+                          settings=SimpleNamespace(expiry_alerts_enabled=False))
+    now = datetime(2026, 8, 20, 12, tzinfo=timezone.utc)
+    assert [a.key for a in saldi.avvisi(app, now)] == ["copilot:overage"]
+    app.windows = {}                                   # riavvio, prima lettura fallita
+    assert saldi.avvisi(app, now) == []
+    assert app.caches["saldi"]["copilot_overage_notified"] == ["copilot"]
+    app.windows = {"copilot": _copilot(300, 420)}      # giro buono
+    assert saldi.avvisi(app, now) == []

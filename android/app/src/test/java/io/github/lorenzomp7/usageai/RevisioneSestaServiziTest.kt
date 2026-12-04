@@ -206,4 +206,27 @@ class RevisioneSestaServiziTest {
         assertTrue(src.contains("copilotOverageAlerts(windows, "))
         assertTrue(src.contains("\"copilot_overage_notified\""))
     }
+
+    // --- Revisione di B1, punto 1: l'avviso Copilot non torna dopo una lettura fallita -----------------------------
+
+    @Test
+    fun copilotOverage_letturaFallitaNonDimenticaGliAvvisati() {
+        val oltre = copilot(300, 420)
+        val notificati = copilotOverageAlerts(oltre, emptySet()).second
+        val (avvisi, dopo) = copilotOverageAlerts(emptyList(), notificati)   // prima lettura fallita
+        assertTrue(avvisi.isEmpty())
+        assertEquals(setOf("copilot"), dopo)
+        assertEquals(emptyList<Alert>() to setOf("copilot"), copilotOverageAlerts(oltre, dopo))
+        val account = accountWindows(copilot(50, 80), ExtraAccount("copilot", 2, "Lavoro"))
+        val entrambi = copilotOverageAlerts(oltre + account, emptySet()).second
+        assertEquals(emptyList<Alert>() to setOf("copilot:@2"), copilotOverageAlerts(copilot(300, 100), entrambi))
+    }
+
+    @Test
+    fun copilotOverage_rigaSparitaConAltreRigheSiRiattiva() {
+        val sotto = copilot(300, 100)
+        assertTrue(sotto.any { it.provider == "copilot" })
+        assertEquals(emptyList<Alert>() to emptySet<String>(), copilotOverageAlerts(sotto, setOf("copilot")))
+        assertEquals("copilot:overage", copilotOverageAlerts(copilot(300, 420), emptySet()).first.single().key)
+    }
 }

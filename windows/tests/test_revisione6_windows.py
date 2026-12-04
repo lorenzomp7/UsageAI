@@ -458,17 +458,18 @@ def test_server_locale_porta_esclusiva_su_windows(tmp_path, monkeypatch):
 from usageai import updater   # noqa: E402
 
 SHA = "0123456789abcdef" * 4
-EXE = "https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/UsageAI.exe"
+EXE = "https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/UsageAI-{build}.exe"   # come il workflow
 
 
 def _info(build=456):
-    return updater.parse_update({"build": build, "sha256": SHA, "exe": EXE, "notes": ""})
+    return updater.parse_update({"build": build, "sha256": SHA, "exe": EXE.format(build=build), "notes": ""})
 
 
 def test_testo_impronta_ha_le_64_cifre_e_il_comando():
     titolo, testo = updater.testo_impronta(_info())
     assert titolo == "UsageAI: controlla il file scaricato"
-    assert SHA in testo and "certutil -hashfile UsageAI.exe SHA256" in testo and "456" in testo
+    assert SHA in testo and "certutil -hashfile UsageAI-456.exe SHA256" in testo   # il nome del file scaricato
+    assert "UsageAI-456.exe" in testo.split(":")[0]
     assert app_mod._utf16_len(testo) <= app_mod.TRAY_TEXT_MAX
 
 
@@ -478,7 +479,7 @@ def test_scarica_mostra_l_impronta(tmp_path, monkeypatch):
     aperti = []
     monkeypatch.setattr(app_mod.webbrowser, "open", aperti.append)
     a.open_update()
-    assert aperti == [EXE]
+    assert aperti == [EXE.format(build=456)]
     assert [t for t, _ in tray.notes] == ["UsageAI: controlla il file scaricato"]
     assert SHA in tray.notes[0][1]
 
@@ -658,7 +659,44 @@ def test_tkinter_presente_in_ci():
 
 def test_readme_dice_le_novita_di_windows():
     readme = (WINDOWS.parent / "README.md").read_text(encoding="utf-8")
-    for frase in ("certutil -hashfile UsageAI.exe SHA256", "Nelle ore di silenzio l'avviso aspetta la fine.",
+    for frase in ("certutil -hashfile UsageAI-<N>.exe SHA256", "Nelle ore di silenzio l'avviso aspetta la fine.",
                   "`cred:<servizio>#1`", "la barra usa la prima e il costo stimato le legge tutte",
                   "Al massimo 8 connessioni insieme: le altre si chiudono subito."):
         assert frase in readme, frase
+
+
+# ---------- revisione di B4: correzioni chieste dal revisore ----------
+
+def test_avviso_di_nuova_versione_aspetta_il_controllo_in_corso(tmp_path, monkeypatch):
+    """La coda delle ore di silenzio (_quiet_queue, silenzio.json) la cambia solo chi ha _check_lock: l'updater gira
+    in un altro thread e deve aspettare il controllo in corso, o un avviso in coda si perde."""
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+    consegne = []
+    monkeypatch.setattr(a, "deliver", lambda alerts, now: consegne.append(threading.current_thread()))
+    with a._check_lock:
+        t = threading.Thread(target=updater.check, args=(a, tmp_path, lambda: _info(), 400), daemon=True)
+        t.start()
+        t.join(0.5)
+        assert consegne == []   # aspetta il lock
+    t.join(5)
+    assert not t.is_alive() and len(consegne) == 1
+
+
+def test_coda_del_silenzio_scritta_da_piu_thread(tmp_path):
+    from usageai import quiet
+    errori = []
+
+    def scrivi(n):
+        for i in range(50):
+            try:
+                quiet.save_queue(tmp_path, [{"key": f"k{n}:{i}", "title": "t", "text": "", "at": 1.0}])
+            except Exception as e:   # noqa: BLE001
+                errori.append(e)
+    ts = [threading.Thread(target=scrivi, args=(n,)) for n in range(3)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join(30)
+    assert errori == []
+    assert len(quiet.load_queue(tmp_path)) == 1
+    assert not list(tmp_path.glob("*.tmp"))

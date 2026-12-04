@@ -6,6 +6,7 @@ L'app lo legge all'avvio e ogni 24 ore: se la build è più nuova mette una voce
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import re
@@ -68,9 +69,9 @@ def menu_text(info: dict | None) -> str | None:
 
 def testo_impronta(info: dict) -> tuple[str, str]:
     """Fumetto dopo «scarica» (rev. 6, D9): l'impronta SHA-256 dell'exe pubblicato e come controllarla."""
+    nome = info["exe"].rsplit("/", 1)[-1]   # il file che il browser scarica, es. UsageAI-76.exe
     return ("UsageAI: controlla il file scaricato",
-            f"Impronta SHA-256 di UsageAI.exe (build {info['build']}): {info['sha256']}. "
-            "Per controllarla: certutil -hashfile UsageAI.exe SHA256")
+            f"Impronta SHA-256 di {nome}: {info['sha256']}. Per controllarla: certutil -hashfile {nome} SHA256")
 
 
 def _notified(folder: Path) -> int:
@@ -92,9 +93,11 @@ def check(app, folder: Path | None = None, fetch_fn=fetch, current: int | None =
     app.update_info = info
     app.refresh_tray()
     if _notified(folder) < info["build"]:
-        app.deliver([Alert(f"aggiornamento:{info['build']}", "UsageAI: nuova versione",
-                           f"Build {info['build']} pronta: dal menu dell'icona scegli «Nuova versione disponibile» "
-                           "per scaricarla.")], now or datetime.now(timezone.utc))
+        # La coda delle ore di silenzio la cambia solo chi ha il lock dei controlli (questo è un altro thread).
+        with getattr(app, "_check_lock", contextlib.nullcontext()):
+            app.deliver([Alert(f"aggiornamento:{info['build']}", "UsageAI: nuova versione",
+                               f"Build {info['build']} pronta: dal menu dell'icona scegli «Nuova versione "
+                               "disponibile» per scaricarla.")], now or datetime.now(timezone.utc))
         try:
             (folder / NOTIFIED_FILE).write_text(json.dumps({"notified_build": info["build"]}), encoding="utf-8")
         except OSError:

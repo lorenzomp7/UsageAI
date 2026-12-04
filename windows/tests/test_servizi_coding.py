@@ -489,7 +489,7 @@ def test_amp_kill_tree_uses_taskkill_on_windows(monkeypatch):
     proc = _Proc(pid=777)
     amp._kill_tree(proc)
     (args, kw), = runs
-    assert args == ["taskkill", "/T", "/F", "/PID", "777"]
+    assert args[0].endswith("System32\\taskkill.exe") and args[1:] == ["/T", "/F", "/PID", "777"]   # rev. 6, S2
     assert kw["timeout"] == 5 and kw["creationflags"] == 0x08000000 and kw["stdin"] == subprocess.DEVNULL
     assert proc.killed
 

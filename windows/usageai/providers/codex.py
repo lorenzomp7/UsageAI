@@ -27,8 +27,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from ..core import Window, parse_datetime, window_label
-from .base import (ApiError, AuthError, Provider, cookie_header, from_epoch, number, parse_json, path_executable, request,
-                   safe_duration)
+from .base import (ApiError, AuthError, Provider, cookie_header, from_epoch, kill_tree, number, parse_json,
+                   path_executable, request, safe_duration)
 
 USAGE_URL = "https://chatgpt.com/backend-api/wham/usage"
 # Mod. 46: scadenza dei reset dei limiti (forma da CodexBar, MIT: CodexOAuthUsageFetcher.swift). Solo lettura:
@@ -325,14 +325,11 @@ def read_with_app_server(exe: str, timeout: float = APP_SERVER_TIMEOUT, popen=su
             proc.stdin.close()
         except Exception:
             pass
+        kill_tree(proc)   # rev. 6: codex.cmd lancia node.exe, terminate() fermava solo il primo
         try:
-            proc.terminate()
             proc.wait(timeout=3)
         except Exception:
-            try:
-                proc.kill()
-            except Exception:
-                pass
+            pass
 
 
 def codex_auth_file() -> Path:

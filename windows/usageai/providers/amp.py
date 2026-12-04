@@ -29,8 +29,8 @@ from datetime import date, datetime, timedelta, timezone
 
 from ..core import Window
 from ..saldi import money_text
-from .base import (ApiError, AuthError, Provider, after_seconds, bearer_token, parse_json, path_executable, post,
-                   safe_seconds)
+from .base import (ApiError, AuthError, Provider, after_seconds, bearer_token, kill_tree, parse_json, path_executable,
+                   post, safe_seconds)
 
 AUTO = "auto:amp-cli"
 URL = "https://ampcode.com/api/internal?userDisplayBalanceInfo"
@@ -226,20 +226,7 @@ def amp_executable() -> str | None:
     return path_executable("amp")
 
 
-def _kill_tree(proc) -> None:
-    """Ferma «amp usage» e i suoi figli. Su Windows amp.cmd è cmd.exe che lancia node.exe: proc.kill() ferma solo
-    cmd.exe e node.exe resta vivo con le pipe aperte, quindi taskkill /T sull'albero (al massimo 5 s)."""
-    if sys.platform == "win32":
-        try:
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], stdin=subprocess.DEVNULL,
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5,
-                           creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000))
-        except (OSError, subprocess.SubprocessError):
-            pass
-    try:
-        proc.kill()
-    except Exception:
-        pass
+_kill_tree = kill_tree   # rev. 6: comune con Codex, taskkill con il percorso completo (base.kill_tree)
 
 
 def _reader(stream, sink: list, done: threading.Event) -> None:

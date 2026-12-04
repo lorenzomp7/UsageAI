@@ -197,6 +197,9 @@ class FakeProc:
     def terminate(self):
         self.terminated = True
 
+    def kill(self):   # rev. 6, S4: l'app-server si ferma con kill_tree (taskkill /T + kill)
+        self.terminated = True
+
     def wait(self, timeout=None):
         return 0
 

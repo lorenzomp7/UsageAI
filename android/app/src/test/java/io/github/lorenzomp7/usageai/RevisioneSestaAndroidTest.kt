@@ -159,8 +159,12 @@ class RevisioneSestaAndroidTest {
                 assertTrue(g.errors.getValue("codex").contains("se continua, rifai l'accesso"))
             } else {
                 assertEquals(listOf("codex"), plan.unreadable)   // dal terzo di fila e dopo 30 minuti: non leggibile
+                assertEquals(mapOf("codex" to "IllegalBlockSizeException"), plan.stuck)
+                // Revisione N5: testo apposito, non «telefono nuovo o dati ripristinati».
+                assertEquals(credentialStuckText("IllegalBlockSizeException"), g.errors["codex"])
             }
             assertEquals(0L, g.since["codex"])   // l'istante resta quello del primo errore
+            assertEquals(minOf(giro, CREDENTIAL_FAIL_LIMIT), g.streaks["codex"])   // la serie non supera il limite
         }
         assertEquals(listOf(0, 0, 1, 0), notifiche)   // una notifica sola, al terzo controllo
         // Una lettura riuscita azzera serie e istante: poi si ricomincia da uno, adesso.
@@ -189,6 +193,7 @@ class RevisioneSestaAndroidTest {
         val dopo = listOf(29 * minuto, 31 * minuto, 46 * minuto, 61 * minuto).map { g.giro(it, rotta).second }
         assertEquals(listOf(0, 1, 0, 0), dopo)
         assertEquals(0L, g.since["codex"])
+        assertEquals(CREDENTIAL_FAIL_LIMIT, g.streaks["codex"])
         // Orologio tornato indietro: l'istante nel futuro riparte da adesso, nessun avviso.
         val indietro = credentialPlan(listOf("codex"), rotta, mapOf("codex" to 2), mapOf("codex" to 90 * minuto), 10 * minuto)
         assertEquals(mapOf("codex" to 10 * minuto), indietro.failSince)
@@ -334,6 +339,25 @@ class RevisioneSestaAndroidTest {
     @Test fun testoDellaCredenzialeNonLeggibile() {
         assertTrue(UNREADABLE_CREDENTIAL_TEXT.contains("non si può più leggere"))
         assertTrue(UNREADABLE_CREDENTIAL_TEXT.contains("rifai l'accesso"))
+        // Revisione N5: dopo errori ripetuti del Keystore un testo diverso, con la classe dell'errore.
+        val t = credentialStuckText("UnrecoverableKeyException")
+        assertTrue(t.contains("non si legge da un po'"))
+        assertTrue(t.contains("UnrecoverableKeyException"))
+        assertTrue(t.contains("rifai l'accesso"))
+        assertFalse(t.contains("telefono nuovo"))
+        // Una non leggibile subito (chiave diversa) tiene il suo testo anche accanto a una arrivata al limite.
+        val plan = CredentialPlan(emptyList(), listOf("codex", "claude"), stuck = mapOf("claude" to "UnrecoverableKeyException"))
+        val r = credentialIssues(plan, emptySet(), emptyMap())
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, r.errors["codex"])
+        assertEquals(t, r.errors["claude"])
+        assertEquals(listOf("codex", "claude"), r.notify)
+    }
+
+    @Test fun commentoSullaChiaveInvalidata() {
+        // Revisione N5: in getEntry AOSP la trasforma in UnrecoverableKeyException senza causa: passa per il limite.
+        val c = kotlin("ControlloLogic.kt")
+        assertFalse(c.contains("«false» rende\n * permanente subito"))
+        assertTrue(c.contains("in getEntry AOSP la trasforma in UnrecoverableKeyException senza"))
     }
 
     @Test fun backupEPassaggioEscludonoTuttiIDatiDellApp() {

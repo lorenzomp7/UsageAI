@@ -13,6 +13,13 @@ fun credentialReadFailedText(errorClass: String): String =
     "Credenziale non letta adesso (errore del Keystore: $errorClass): riprovo al prossimo controllo; " +
         "se continua, rifai l'accesso."
 
+/**
+ * Revisione N5: errore e avviso di una credenziale che non si legge da un po' (errori passeggeri del Keystore arrivati
+ * al limite di controlli e tempo): non è «telefono nuovo o dati ripristinati».
+ */
+fun credentialStuckText(errorClass: String): String =
+    "La credenziale salvata non si legge da un po' (errore del Keystore: $errorClass): rifai l'accesso o incollala di nuovo."
+
 /** Esito della lettura di una credenziale salvata (Store.readCredential). */
 sealed class CredentialRead {
     /** Niente di salvato. */
@@ -73,7 +80,8 @@ inline fun readSavedCredential(saved: String?, keyCorrupted: (Throwable) -> Bool
 /**
  * Credenziali di un controllo: le leggibili (id, valore), le non decifrabili, quelle con un errore passeggero
  * (id, classe dell'errore) e le serie di errori passeggeri di fila da salvare ([streaks], solo gli id con una serie,
- * e [failSince], l'istante in ms del primo errore della serie).
+ * al massimo il limite, e [failSince], l'istante in ms del primo errore della serie). [stuck]: fra le non
+ * decifrabili, quelle arrivate al limite di errori passeggeri, con la classe dell'ultimo errore (testo apposito).
  */
 data class CredentialPlan(
     val readable: List<Pair<String, String>>,
@@ -81,6 +89,7 @@ data class CredentialPlan(
     val failed: List<Pair<String, String>> = emptyList(),
     val streaks: Map<String, Int> = emptyMap(),
     val failSince: Map<String, Long> = emptyMap(),
+    val stuck: Map<String, String> = emptyMap(),
 )
 
 /** Controlli di fila con un errore passeggero dopo i quali la credenziale può valere come non leggibile. */
@@ -106,6 +115,7 @@ fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStre
     val failed = mutableListOf<Pair<String, String>>()
     val streaks = mutableMapOf<String, Int>()
     val since = mutableMapOf<String, Long>()
+    val stuck = mutableMapOf<String, String>()
     for (id in ids) {
         when (val r = read(id)) {
             CredentialRead.Missing -> {}
@@ -113,17 +123,22 @@ fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStre
             CredentialRead.Unreadable -> unreadable += id
             is CredentialRead.Failed -> {
                 val prima = failStreak[id] ?: 0
-                val n = prima + 1
+                val n = minOf(prima + 1, limit)   // revisione N5: la serie non supera il limite
                 // Primo errore della serie: adesso. Istante mancante (versione di prima) o nel futuro (orologio
                 // tornato indietro): si riparte da adesso.
                 val first = (if (prima == 0) null else failSince[id])?.takeIf { it <= nowMs } ?: nowMs
                 streaks[id] = n
                 since[id] = first
-                if (n >= limit && nowMs - first >= minMs) unreadable += id else failed += id to r.errorClass
+                if (n >= limit && nowMs - first >= minMs) {
+                    unreadable += id
+                    stuck[id] = r.errorClass
+                } else {
+                    failed += id to r.errorClass
+                }
             }
         }
     }
-    return CredentialPlan(readable, unreadable, failed, streaks, since)
+    return CredentialPlan(readable, unreadable, failed, streaks, since, stuck)
 }
 
 /**
@@ -137,7 +152,8 @@ inline fun <T> passoProtetto(nome: String, onError: (String, Throwable) -> Unit,
 data class CredentialIssues(val errors: Map<String, String>, val warned: Set<String>, val notify: List<String>)
 
 /**
- * Credenziali salvate ma non decifrabili (rev. 6, A1): l'errore resta finché non si rifà l'accesso, l'avviso arriva
+ * Credenziali salvate ma non decifrabili (rev. 6, A1) o che non si leggono da un po' ([CredentialPlan.stuck], con il
+ * loro testo): l'errore resta finché non si rifà l'accesso, l'avviso arriva
  * una volta sola ([warned], come per l'accesso scaduto; Store.setCredential e forgetAccount lo riattivano). Quelle
  * con un errore passeggero del Keystore hanno solo l'errore.
  */
@@ -146,7 +162,7 @@ fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<Stri
     val w = warned.toMutableSet()
     val notify = mutableListOf<String>()
     for (id in plan.unreadable) {
-        e[id] = UNREADABLE_CREDENTIAL_TEXT
+        e[id] = plan.stuck[id]?.let(::credentialStuckText) ?: UNREADABLE_CREDENTIAL_TEXT   // revisione N5
         if (w.add(id)) notify += id
     }
     // Errore passeggero: un errore normale del controllo, senza avviso e senza toccare [warned].

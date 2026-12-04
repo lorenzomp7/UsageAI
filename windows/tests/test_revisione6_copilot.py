@@ -117,3 +117,32 @@ def test_credenziale_principale_cambiata_avvisa_di_nuovo(tmp_path, monkeypatch):
     # Una credenziale di un altro servizio non tocca Copilot.
     _save(a, monkeypatch, Settings(), {"claude": "k"})
     assert _notif(a) == ["copilot"]
+
+
+# --- Problema 3: Copilot unico servizio, spento e riacceso già oltre i crediti ------------------------------------------
+
+def test_unico_servizio_spento_e_riacceso(tmp_path, monkeypatch):
+    from usageai import app as app_mod
+    cop = FakeProvider("copilot", "Copilot", _copilot(300, 420))
+    a = _app(tmp_path, monkeypatch, [cop], {"copilot": "t"}, [])
+    assert _ov(a) == ["copilot:overage"]
+    _save(a, monkeypatch, Settings(disabled_providers=["copilot"]), {})
+    assert a.check_once() == [] and a.general_error   # «Nessun servizio attivo»: esce prima degli avvisi
+    assert _notif(a) == []
+    # anche dopo un riavvio con Copilot ancora spento: l'insieme vuoto è su disco
+    b = app_mod.UsageApp(http=object())
+    assert _notif(b) == []
+    _save(b, monkeypatch, Settings(), {})   # riacceso, già oltre i compresi
+    assert _ov(b) == ["copilot:overage"]
+    assert _ov(b) == []
+
+
+def test_pota_copilot_tiene_i_configurati(tmp_path, monkeypatch):
+    cop = FakeProvider("copilot", "Copilot", _copilot(300, 420))
+    a = _app(tmp_path, monkeypatch, [cop], {"copilot": "t", "copilot:@2": "t2"}, [LAVORO])
+    _ov(a)
+    assert saldi.pota_copilot(a) is False and _notif(a) == ["copilot", "copilot:@2"]
+    a.settings.disabled_providers = ["copilot:@2"]
+    assert saldi.pota_copilot(a) is True and _notif(a) == ["copilot"]
+    del a.settings   # elenco sconosciuto: non si toglie niente
+    assert saldi.pota_copilot(a) is False

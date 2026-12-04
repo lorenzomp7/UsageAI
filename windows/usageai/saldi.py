@@ -148,6 +148,18 @@ def dimentica_copilot(caches: dict, ids) -> bool:
     return True
 
 
+def pota_copilot(app) -> bool:
+    """Toglie dai già avvisati i proprietari Copilot non più configurati o spenti (on_save, sotto _check_lock); vero
+    se è cambiato. Serve quando Copilot era l'unico servizio e viene spento: _check_once esce prima di avvisi
+    («Nessun servizio attivo») e l'insieme non si aggiornerebbe, così alla riaccensione già oltre i crediti non
+    arrivava l'avviso (seconda revisione di B1, problema 3)."""
+    attivi = _copilot_attivi(app)
+    s = app.caches.get(SALDI_CACHE)
+    if attivi is None or not isinstance(s, dict) or not isinstance(s.get("copilot_overage_notified"), list):
+        return False
+    return dimentica_copilot(app.caches, {k for k in s["copilot_overage_notified"] if k not in attivi})
+
+
 def avvisi(app, now: datetime) -> list[Alert]:
     """Avvisi dei crediti in scadenza e di Copilot oltre i compresi (mod. 50) per l'app Windows. Le chiavi già
     avvisate stanno in caches["saldi"] (state.json), che l'app salva subito dopo; quelle salvate da versioni

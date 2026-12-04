@@ -466,6 +466,13 @@ class UsageApp:
                         self.auth_warned.discard(pid)
                     for pid in cambiati:   # un numero riusato non eredita stato, storico e avvisi in coda
                         self.forget_account(pid)
+                    # Copilot spento (anche se era l'unico servizio: il controllo esce prima degli avvisi) o account
+                    # tolto: esce subito dai già avvisati, e lo stato si salva anche se il controllo non lo fa.
+                    if saldi.pota_copilot(self):
+                        try:
+                            storage.save_state(self.state, self.caches)
+                        except OSError:
+                            log.exception("stato non salvato")
                 try:
                     storage.set_autostart(autostart)
                 except OSError:

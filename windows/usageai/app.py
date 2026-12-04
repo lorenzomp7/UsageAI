@@ -542,6 +542,8 @@ class UsageApp:
 
 def run():
     import pystray
+    import tkinter
+    tkinter.NoDefaultRoot()   # rev. 6: ogni Var e immagine ha il suo master (finestre in thread diversi)
 
     logging.basicConfig(
         filename=storage.data_dir() / "usageai.log", level=logging.INFO,

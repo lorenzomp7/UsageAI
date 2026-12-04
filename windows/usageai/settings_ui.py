@@ -270,7 +270,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     # mod. 43: riserva dei periodi lunghi, una per tutti i servizi
     ttk.Label(alerts, text="Riserva settimanale (periodi lunghi)").grid(row=r, column=0, sticky="w", pady=(8, 0))
     reserve_labels = {0: "Nessuna", 10: "10%", 20: "20%", 30: "30%"}
-    reserve_var = tk.StringVar(value=reserve_labels.get(settings.reserve_pct, "Nessuna"))
+    reserve_var = tk.StringVar(master=root, value=reserve_labels.get(settings.reserve_pct, "Nessuna"))
     ttk.Combobox(alerts, textvariable=reserve_var, values=list(reserve_labels.values()), state="readonly",
                  width=18).grid(row=r, column=1, sticky="w", pady=(8, 0), padx=(8, 0))
     r += 1
@@ -408,7 +408,7 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     acc_row = 1
     for acc in conti.parse_accounts(settings.accounts):
         pid = conti.account_id(acc["service"], acc["n"])
-        tv = tk.BooleanVar(value=False)
+        tv = tk.BooleanVar(master=root, value=False)
         ttk.Checkbutton(acc_tab, text=f"Togli «{nomi.get(acc['service'], acc['service'])} · {acc['name']}»",
                         variable=tv).grid(row=acc_row, column=0, columnspan=2, sticky="w", pady=(6, 0))
         togli_vars[pid] = tv
@@ -423,8 +423,8 @@ def open_settings(settings: Settings, providers, configured: dict, auto: dict, a
     servizi_acc = [(p.name, p.id) for p in providers
                    if not conti.is_account_id(p.id) and p.id not in conti.SENZA_ACCOUNT
                    and (configured.get(p.id) or auto.get(p.id))]
-    acc_service_var = tk.StringVar(value=servizi_acc[0][0] if servizi_acc else "")
-    acc_name_var, acc_cred_var = tk.StringVar(), tk.StringVar()
+    acc_service_var = tk.StringVar(master=root, value=servizi_acc[0][0] if servizi_acc else "")
+    acc_name_var, acc_cred_var = tk.StringVar(master=root), tk.StringVar(master=root)
     for i, (label, widget) in enumerate((
             ("Servizio", ttk.Combobox(acc_tab, textvariable=acc_service_var, values=[n for n, _ in servizi_acc],
                                       state="readonly", width=30)),

@@ -23,6 +23,7 @@ class LoginActivity : Activity() {
     private var done = false
     private var initialCookie: String? = null   // cookie già presente prima del login (forse scaduto)
     private var windsurfPending = false   // mod. 18: lettura del localStorage in corso (una alla volta)
+    private var windsurfSame = 0   // rev. 6: tentativi con la sessione già salvata (avviso al terzo)
     private val windsurfRetry = Runnable { if (!done && !isFinishing && ::web.isInitialized) readWindsurfBundle(web) }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -111,6 +112,10 @@ class LoginActivity : Activity() {
             // Rev. 6: la sessione già salvata (scaduta) non si risalva; riprovo finché l'accesso non la cambia.
             val nuovo = auth != null && windsurfBundleIsNew(Store(this).credential(service.id), auth)
             if (auth == null || !nuovo) {
+                val (tentativi, avvisa) = windsurfSameSessionStep(windsurfSame, auth != null)
+                windsurfSame = tentativi
+                if (avvisa) Toast.makeText(this, "È la sessione già salvata: se è scaduta esci da Windsurf e rientra",
+                    Toast.LENGTH_LONG).show()
                 view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
                 view.postDelayed(windsurfRetry, 3_000)
                 return@evaluateJavascript

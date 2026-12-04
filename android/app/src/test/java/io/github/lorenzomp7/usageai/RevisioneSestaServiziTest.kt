@@ -287,4 +287,23 @@ class RevisioneSestaServiziTest {
         )
         for ((testo, atteso) in casi) assertEquals(testo, atteso?.let { Instant.parse(it) }, parseInstant(testo))
     }
+
+    // --- Revisione di B1, punto 4: Windsurf «Accedi» con la sessione già salvata avvisa una volta -----------------
+
+    @Test
+    fun windsurfSameSessionStep_avvisaUnaVoltaAlTerzoTentativo() {
+        var n = 0
+        val avvisi = mutableListOf<Boolean>()
+        repeat(6) { val (dopo, avvisa) = windsurfSameSessionStep(n, true); n = dopo; avvisi += avvisa }
+        assertEquals(listOf(false, false, true, false, false, false), avvisi)
+        assertEquals(2 to false, windsurfSameSessionStep(2, false))   // localStorage vuoto: non conta
+        assertEquals(3 to true, windsurfSameSessionStep(2, true))
+    }
+
+    @Test
+    fun loginActivity_avvisaSeELaSessioneGiaSalvata() {
+        val src = sorgente("LoginActivity.kt")
+        assertTrue(src.contains("windsurfSameSessionStep(windsurfSame, auth != null)"))
+        assertTrue(src.contains("È la sessione già salvata: se è scaduta esci da Windsurf e rientra"))
+    }
 }

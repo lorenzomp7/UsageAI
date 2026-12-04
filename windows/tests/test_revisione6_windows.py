@@ -654,3 +654,11 @@ def test_tkinter_presente_in_ci():
     if os.environ.get("GITHUB_ACTIONS") != "true":
         pytest.skip("solo su GitHub Actions")
     import tkinter   # noqa: F401
+
+
+def test_readme_dice_le_novita_di_windows():
+    readme = (WINDOWS.parent / "README.md").read_text(encoding="utf-8")
+    for frase in ("certutil -hashfile UsageAI.exe SHA256", "Nelle ore di silenzio l'avviso aspetta la fine.",
+                  "`cred:<servizio>#1`", "la barra usa la prima e il costo stimato le legge tutte",
+                  "Al massimo 8 connessioni insieme: le altre si chiudono subito."):
+        assert frase in readme, frase

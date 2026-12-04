@@ -240,6 +240,42 @@ class RevisioneSestaAndroidTest {
         assertEquals(2, Regex("""Crypto\.encrypt\(""").findAll(st).count())
     }
 
+    @Test fun cryptoUnSoloLockPerChiaveCifraturaEDecifratura() {
+        // Revisione N3: encrypt (con la rigenerazione) e decrypt (con la creazione «se manca» di key()) sotto lo stesso lock.
+        val crypto = corpo(kotlin("Store.kt"), "private object Crypto")
+        assertTrue(crypto.contains("private val lock = Any()"))
+        assertTrue(crypto.contains("fun encrypt(plain: String, allowRegenerate: Boolean): String = synchronized(lock) {"))
+        assertTrue(crypto.contains("fun decrypt(encoded: String): String = synchronized(lock) {"))
+        // key() solo in encryptOnce (chiamata solo da encrypt) e in decrypt; deleteEntry solo in encrypt.
+        assertEquals(2, Regex("""synchronized\(""").findAll(crypto).count())
+        assertEquals(3, Regex("""\bkey\(\)""").findAll(crypto).count())   // definizione + encryptOnce + decrypt
+        assertEquals(2, Regex("""encryptOnce\(""").findAll(crypto).count())   // definizione + encrypt
+        assertTrue(corpo(crypto, "private fun encryptOnce(").contains("key()"))
+        assertTrue(corpo(crypto, "fun decrypt(encoded: String)").contains("key()"))
+    }
+
+    @Test fun dueCifratureInParalleloConLaChiaveRottaSottoLoStessoLock() {
+        // Lo scenario della revisione (Demo.kt, caso 2) con il lock: la seconda cifratura trova la chiave già nuova e
+        // non la rigenera di nuovo, quindi le due credenziali restano leggibili con la stessa chiave.
+        val ks = object {
+            var key: Int? = 1; var broken = true; var next = 2
+            @Synchronized fun getOrCreate(): Int {
+                val k = key
+                if (k != null) { if (broken) throw java.security.UnrecoverableKeyException("load"); return k }
+                return next++.also { key = it }
+            }
+            @Synchronized fun delete() { key = null; broken = false }
+        }
+        val lock = Any()
+        val barrier = java.util.concurrent.CountDownLatch(1)
+        var a = 0; var b = 0
+        val t1 = Thread { barrier.await(); a = synchronized(lock) { withKeyRecovery(true, { ks.getOrCreate() }) { ks.delete() } } }
+        val t2 = Thread { barrier.await(); b = synchronized(lock) { withKeyRecovery(true, { ks.getOrCreate() }) { ks.delete() } } }
+        t1.start(); t2.start(); barrier.countDown(); t1.join(); t2.join()
+        assertEquals(a, b)
+        assertEquals(ks.key, a)
+    }
+
     @Test fun storeClassificaGliErroriDiDecifratura() {
         val st = kotlin("Store.kt")
         assertFalse(st.contains("runCatching { Crypto.decrypt(it) }.getOrNull()"))

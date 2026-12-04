@@ -235,6 +235,14 @@ private object Crypto {
     private const val ALIAS = "usageai_session_key"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
 
+    /**
+     * Revisione N3: un solo lock per cifrare, decifrare, caricare o creare la chiave e rigenerarla. setCredential
+     * gira sul thread principale, updateCredential e decrypt nel controllo: senza lock due rigenerazioni (o una
+     * creazione «se manca») in parallelo lasciavano una credenziale cifrata con una chiave già sostituita.
+     * Le operazioni del Keystore durano millisecondi.
+     */
+    private val lock = Any()
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getEntry(ALIAS, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
@@ -254,10 +262,11 @@ private object Crypto {
      * [allowRegenerate] (l'utente rifà l'accesso: setCredential), si rigenera, così rifare l'accesso funziona.
      * Dal rinnovo di un token nel controllo (updateCredential) mai: l'errore risale (revisione N2).
      */
-    fun encrypt(plain: String, allowRegenerate: Boolean): String =
+    fun encrypt(plain: String, allowRegenerate: Boolean): String = synchronized(lock) {
         withKeyRecovery(allowRegenerate, { encryptOnce(plain) }, { Thread.sleep(KEY_RETRY_PAUSE_MS) }) {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
         }
+    }
 
     private fun encryptOnce(plain: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -266,10 +275,10 @@ private object Crypto {
         return Base64.encodeToString(out, Base64.NO_WRAP)
     }
 
-    fun decrypt(encoded: String): String {
+    fun decrypt(encoded: String): String = synchronized(lock) {
         val data = Base64.decode(encoded, Base64.NO_WRAP)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))
-        return String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
+        String(cipher.doFinal(data, 12, data.size - 12), Charsets.UTF_8)
     }
 }

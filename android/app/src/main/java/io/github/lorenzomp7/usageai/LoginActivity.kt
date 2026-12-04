@@ -108,7 +108,9 @@ class LoginActivity : Activity() {
             }.getOrNull() ?: ""
             // La pagina può essere cambiata mentre lo script girava: il risultato vale solo se è ancora fidata.
             val auth = if (windsurfLoginHostOk(view.url)) runCatching { windsurfAuth(text) }.getOrNull() else null
-            if (auth == null) {
+            // Rev. 6: la sessione già salvata (scaduta) non si risalva; riprovo finché l'accesso non la cambia.
+            val nuovo = auth != null && windsurfBundleIsNew(Store(this).credential(service.id), auth)
+            if (auth == null || !nuovo) {
                 view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
                 view.postDelayed(windsurfRetry, 3_000)
                 return@evaluateJavascript

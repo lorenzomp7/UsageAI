@@ -365,6 +365,14 @@ fun windsurfAuth(credential: String): WindsurfAuth? {
 }
 
 /**
+ * «Accedi» di Windsurf (rev. 6, S3): il pacchetto letto dal localStorage vale solo se il token di sessione è diverso
+ * da quello della credenziale già salvata. Al primo caricamento la pagina ha ancora la sessione scaduta: risalvarla
+ * dava di nuovo «accesso scaduto», in un giro senza fine. Niente di salvato, o salvato illeggibile → nuovo.
+ */
+fun windsurfBundleIsNew(saved: String?, found: WindsurfAuth): Boolean =
+    saved == null || runCatching { windsurfAuth(saved) }.getOrNull()?.session != found.session
+
+/**
  * «Accedi» di Windsurf (LoginActivity): i 4 valori del localStorage si leggono solo da una pagina https di
  * windsurf.com (o di un suo sottodominio) o di app.devin.ai, mai da un'altra origine aperta nella WebView (per
  * esempio la pagina di accesso di un altro sito).

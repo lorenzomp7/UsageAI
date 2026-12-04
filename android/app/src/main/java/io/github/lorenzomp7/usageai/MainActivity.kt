@@ -372,13 +372,18 @@ class MainActivity : Activity() {
     private fun refresh() {
         refreshButton.isEnabled = false
         refreshButton.text = "Controllo in corso…"
-        // rev. 6: sull'I/O e nello scope dell'app, così il controllo finisce anche se la schermata si chiude
-        UsageChecker.checkFromUi(applicationContext) {
-            if (isFinishing || isDestroyed) return@checkFromUi
-            refreshButton.isEnabled = true
-            refreshButton.text = "Aggiorna ora"
-            render()
-        }
+        // rev. 6: sull'I/O e nello scope dell'app, così il controllo finisce anche se la schermata si chiude;
+        // la lambda tiene solo un riferimento debole, così una schermata chiusa non resta in memoria fino alla fine.
+        val ref = java.lang.ref.WeakReference(this)
+        UsageChecker.checkFromUi(applicationContext) { ref.get()?.afterRefresh() }
+    }
+
+    /** Fine di «Aggiorna ora» sul thread principale (rev. 6). */
+    private fun afterRefresh() {
+        if (isFinishing || isDestroyed) return
+        refreshButton.isEnabled = true
+        refreshButton.text = "Aggiorna ora"
+        render()
     }
 
     private fun loadSettingsIntoFields() {

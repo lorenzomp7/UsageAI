@@ -178,6 +178,15 @@ class RevisioneSestaAndroidTest {
         assertFalse(refresh.contains("scope.launch"))
     }
 
+    @Test fun aggiornaOraNonTieneVivaLaSchermata() {
+        val refresh = corpo(kotlin("MainActivity.kt"), "private fun refresh()")
+        assertTrue(refresh.contains("java.lang.ref.WeakReference(this)"))
+        val lambda = refresh.substringAfter("UsageChecker.checkFromUi(")
+        assertTrue(lambda.contains("ref.get()?.afterRefresh()"))
+        // Nella lambda niente campi o metodi della schermata: solo il riferimento debole.
+        for (nome in listOf("refreshButton", "render()", "isFinishing", "this@")) assertFalse(nome, lambda.contains(nome))
+    }
+
     @Test fun rinnoviDiCodexEGrokNonAnnullabili() {
         val s = kotlin("Services.kt")
         assertEquals(2, Regex("""rinnovaSenzaAnnullare\(""").findAll(s).count())

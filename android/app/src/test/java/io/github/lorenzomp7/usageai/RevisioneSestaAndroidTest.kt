@@ -5,6 +5,9 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
+import java.time.Instant
+import java.time.ZoneId
+import java.time.ZonedDateTime
 
 /**
  * Revisione sesta, Android core (B2). Dove l'aggancio non si può eseguire sulla JVM (WorkManager, Activity, manifest e
@@ -139,5 +142,56 @@ class RevisioneSestaAndroidTest {
             assertTrue("$chiamata non trovata dopo store.state = newState", righe.isNotEmpty())
             for (r in righe) assertTrue("$chiamata non protetta: $r", r.contains("passoProtetto("))
         }
+    }
+
+    // ---------- A6: ore di silenzio per il disservizio e il riepilogo del lunedì (stessi casi di Windows) ----------
+
+    private val rome: ZoneId = ZoneId.of("Europe/Rome")
+    private fun romeAt(y: Int, mo: Int, d: Int, hh: Int, mm: Int = 0): Instant =
+        ZonedDateTime.of(y, mo, d, hh, mm, 0, 0, rome).toInstant()
+
+    @Test fun disservizioNelSilenzioAspettaEArrivaSeAncoraGrave() {
+        var r = statusAlertAfterQuiet("claude", true, StatusLevel.MAJOR, true, emptySet())
+        assertEquals(StatusAlertRoute(false, setOf("claude")), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, true, r.pending)   // ancora grave nel silenzio
+        assertEquals(StatusAlertRoute(false, setOf("claude")), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, false, r.pending)  // fine del silenzio
+        assertEquals(StatusAlertRoute(true, emptySet()), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, false, r.pending)  // controllo dopo
+        assertEquals(StatusAlertRoute(false, emptySet()), r)
+    }
+
+    @Test fun disservizioFinitoNelSilenzioNonArriva() {
+        var r = statusAlertAfterQuiet("claude", true, StatusLevel.MAJOR, true, setOf("codex"))
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MINOR, true, r.pending)
+        assertEquals(StatusAlertRoute(false, setOf("codex")), r)
+        r = statusAlertAfterQuiet("claude", false, StatusLevel.MINOR, false, r.pending)
+        assertFalse(r.post)
+        assertFalse("claude" in r.pending)
+    }
+
+    @Test fun fuoriDalSilenzioComePrima() {
+        assertEquals(StatusAlertRoute(true, emptySet()), statusAlertAfterQuiet("claude", true, StatusLevel.MAJOR, false, emptySet()))
+        assertEquals(StatusAlertRoute(false, emptySet()), statusAlertAfterQuiet("claude", false, StatusLevel.MAJOR, false, emptySet()))
+        assertEquals(StatusAlertRoute(false, emptySet()), statusAlertAfterQuiet("claude", false, StatusLevel.NONE, false, emptySet()))
+    }
+
+    @Test fun riepilogoDelLunediDopoLeOreDiSilenzio() {
+        val lungo = QuietHours(true, 22, 10)
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 10, 30), null, lungo, rome))   // prima si perdeva
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 11, 30, 9, 30), null, lungo, rome))           // ancora silenzio
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 11, 30, 7, 59), null, QuietHours(), rome))
+        assertEquals("2026-W49", weeklySummaryDue(romeAt(2026, 11, 30, 15, 0), null, QuietHours(), rome))
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 12, 1, 10, 30), null, lungo, rome))           // martedì
+        assertEquals(null, weeklySummaryDue(romeAt(2026, 11, 30, 10, 30), "2026-W49", lungo, rome))
+    }
+
+    @Test fun statoDeiServiziUsaLAttesaDelleOreDiSilenzio() {
+        val s = kotlin("ServiceStatus.kt")
+        assertTrue(s.contains("statusAlertAfterQuiet(src.provider, notify, next.level, quiet, pending)"))
+        assertTrue(s.contains("StatusPrefs.setPending(context, pending.filter { it in activeIds }.toSet())"))
+        val alert = corpo(s, "private fun alert(context: Context")
+        assertFalse(alert.contains("isQuiet("))
+        assertTrue(kotlin("MainActivity.kt").contains("Riepilogo del lunedì (dalle 8, senza suono)"))
     }
 }

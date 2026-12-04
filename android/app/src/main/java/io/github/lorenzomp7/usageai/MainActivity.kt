@@ -241,7 +241,7 @@ class MainActivity : Activity() {
         col.addView(text("Avviso quando mancano 5 punti alla riserva e quando ci entri; la barra mostra la parte tenuta da parte.",
             12f, dim = 0.6f))
         roomyBox = check("Molto spazio nella sessione: avviso senza suono a metà sessione se sei sotto il 15%")   // mod. 58
-        mondayBox = check("Riepilogo del lunedì (fra le 8 e le 10, senza suono)")   // mod. 44
+        mondayBox = check("Riepilogo del lunedì (dalle 8, senza suono)")   // mod. 44
         col.addView(button("Salva impostazioni") { saveSettings() })
 
         col.addView(text(

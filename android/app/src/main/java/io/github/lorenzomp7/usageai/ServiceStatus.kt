@@ -48,6 +48,10 @@ object StatusPrefs {
     /** Ultima lettura del feed di Google (ms). */
     fun googleAt(context: Context): Long = prefs(context).getLong("status_google_at", 0L)
     fun setGoogleAt(context: Context, ms: Long) = prefs(context).edit().putLong("status_google_at", ms).apply()
+
+    /** Rev. 6: disservizi gravi iniziati nelle ore di silenzio, in attesa della fine (statusAlertAfterQuiet). */
+    fun pending(context: Context): Set<String> = prefs(context).getStringSet("status_pending", emptySet())?.toSet() ?: emptySet()
+    fun setPending(context: Context, set: Set<String>) = prefs(context).edit().putStringSet("status_pending", set).apply()
 }
 
 /**
@@ -105,23 +109,28 @@ object ServiceStatusCheck {
             }
         }
         val updated = old.filterKeys { it in activeIds }.toMutableMap()
+        // rev. 6 (A6): nelle ore di silenzio il disservizio aspetta la fine, e arriva solo se è ancora grave
+        val quiet = isQuiet(now, Store(context).quietHours)
+        var pending = StatusPrefs.pending(context)
         for (src in sources) {
             val (level, text) = read[src.provider] ?: continue   // errore: resta lo stato di prima (vecchio dopo 60 min)
             // Confronto con il livello salvato senza scadenza: dopo Doze lo stesso disservizio non si ripete.
             val (next, notify) = applyStatusRead(old[src.provider], level, text, src.pageUrl, now)
             updated[src.provider] = next
-            if (notify) alert(context, src.provider, next, now)
+            val r = statusAlertAfterQuiet(src.provider, notify, next.level, quiet, pending)
+            pending = r.pending
+            if (r.post) alert(context, src.provider, next, now)
         }
+        StatusPrefs.setPending(context, pending.filter { it in activeIds }.toSet())
         StatusPrefs.setStatuses(context, updated)
         return statusesVisiblyChanged(old, updated, now)
     }
 
-    /** Disservizio grave appena iniziato: mai nelle ore di silenzio e senza coda. */
+    /** Disservizio grave appena iniziato o ancora in corso alla fine delle ore di silenzio (statusAlertAfterQuiet). */
     private fun alert(context: Context, provider: String, s: ServiceStatus, now: Instant) {
         if (!StatusPrefs.alertEnabled(context)) return
         val store = Store(context)
         if (!Notifier.canNotify(context) || !store.notificationsEnabled) return
-        if (isQuiet(now, store.quietHours)) return
         val nm = context.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(
             NotificationChannel(CHANNEL, "Stato dei servizi", NotificationManager.IMPORTANCE_DEFAULT)

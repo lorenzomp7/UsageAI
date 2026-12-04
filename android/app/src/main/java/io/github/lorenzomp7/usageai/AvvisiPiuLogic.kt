@@ -157,12 +157,13 @@ fun roomyAlerts(
 // ---------- mod. 44: riepilogo del lunedì ----------
 
 /**
- * La settimana del riepilogo («2026-W49») se è lunedì fra le 8:00 e le 9:59 (ora locale), fuori dalle ore di silenzio
- * e il riepilogo di questa settimana non è già partito ([lastWeek]); altrimenti null.
+ * La settimana del riepilogo («2026-W49») se è lunedì dalle 8:00 (ora locale), al primo controllo fuori dalle ore di
+ * silenzio, e il riepilogo di questa settimana non è già partito ([lastWeek]); altrimenti null. Rev. 6: fino a fine
+ * giornata, così un silenzio che copre le 8 non lo fa perdere.
  */
 fun weeklySummaryDue(now: Instant, lastWeek: String?, quiet: QuietHours, zone: ZoneId = ZoneId.systemDefault()): String? {
     val t = now.atZone(zone)
-    if (t.dayOfWeek != DayOfWeek.MONDAY || t.hour !in 8..9) return null
+    if (t.dayOfWeek != DayOfWeek.MONDAY || t.hour < 8) return null
     if (isQuiet(now, quiet, zone)) return null
     val d: LocalDate = t.toLocalDate()   // settimana ISO (da lunedì) nell'ora locale: «2026-W49»
     val week: String = "%d-W%02d".format(d.get(IsoFields.WEEK_BASED_YEAR), d.get(IsoFields.WEEK_OF_WEEK_BASED_YEAR))

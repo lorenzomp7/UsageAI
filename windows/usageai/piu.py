@@ -165,10 +165,11 @@ def _iso_week(now: datetime, tz=None) -> str:
 
 
 def weekly_summary_due(now: datetime, last_week: str | None, settings, tz=None) -> str | None:
-    """La settimana del riepilogo («2026-W49») se è lunedì fra le 8:00 e le 9:59 (ora locale), fuori dalle ore di
-    silenzio e il riepilogo di questa settimana non è già partito; altrimenti None (come weeklySummaryDue)."""
+    """La settimana del riepilogo («2026-W49») se è lunedì dalle 8:00 (ora locale), al primo controllo fuori dalle
+    ore di silenzio, e il riepilogo di questa settimana non è già partito; altrimenti None (come weeklySummaryDue).
+    Rev. 6: fino a fine giornata, così un silenzio che copre le 8 non lo fa perdere."""
     t = now.astimezone(tz)
-    if t.weekday() != 0 or not 8 <= t.hour <= 9:
+    if t.weekday() != 0 or t.hour < 8:
         return None
     if settings.quiet_enabled and is_quiet(now, settings.quiet_start, settings.quiet_end, tz):
         return None

@@ -74,11 +74,35 @@ class RevisioneSestaAndroidTest {
         assertEquals(emptyList<File>(), usi)
     }
 
+    @Test fun credenzialeNonLeggibileNotificataUnaVoltaSola() {
+        val plan = CredentialPlan(readable = listOf("claude" to "sk"), unreadable = listOf("codex", "claude:@2"))
+        // Prima volta: errore e una notifica per ognuna.
+        val primo = credentialIssues(plan, warned = setOf("cursor"), errors = mapOf("cursor" to "Accesso scaduto"))
+        assertEquals(listOf("codex", "claude:@2"), primo.notify)
+        assertEquals(setOf("cursor", "codex", "claude:@2"), primo.warned)
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, primo.errors["codex"])
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, primo.errors["claude:@2"])
+        assertEquals("Accesso scaduto", primo.errors["cursor"])   // gli altri errori restano
+        // Secondo controllo: l'errore resta, nessuna notifica nuova.
+        val secondo = credentialIssues(plan, primo.warned, primo.errors)
+        assertEquals(emptyList<String>(), secondo.notify)
+        assertEquals(UNREADABLE_CREDENTIAL_TEXT, secondo.errors["codex"])
+        // setCredential("codex") e forgetAccount("claude:@2") tolgono l'id da authWarned (Store.kt): di nuovo una.
+        val terzo = credentialIssues(plan, secondo.warned - "codex" - "claude:@2", secondo.errors)
+        assertEquals(listOf("codex", "claude:@2"), terzo.notify)
+    }
+
+    @Test fun cambiareOTogliereLaCredenzialeRiattivaLAvviso() {
+        val st = kotlin("Store.kt")
+        assertTrue(corpo(st, "fun setCredential(provider: String").contains("authWarned = authWarned - provider"))
+        assertTrue(corpo(st, "fun forgetAccount(id: String)").contains("authWarned = authWarned - id"))
+    }
+
     @Test fun controlloSegnalaLeCredenzialiNonLeggibili() {
         val w = kotlin("UsageWorker.kt")
         assertTrue(w.contains("credentialPlan(all.map { it.id }, store::hasCredential, store::credential)"))
         assertFalse(w.contains(".mapNotNull { s -> store.credential("))
-        assertTrue(w.contains("errors[id] = UNREADABLE_CREDENTIAL_TEXT"))
+        assertTrue(w.contains("credentialIssues(plan, warned, errors)"))
         assertTrue(w.contains("+ plan.unreadable"))
     }
 

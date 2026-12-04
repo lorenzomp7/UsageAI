@@ -32,3 +32,21 @@ fun credentialPlan(ids: List<String>, has: (String) -> Boolean, read: (String) -
  */
 inline fun <T> passoProtetto(nome: String, onError: (String, Throwable) -> Unit, blocco: () -> T): T? =
     try { blocco() } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { onError(nome, e); null }
+
+/** Errori, servizi già avvisati e avvisi di accesso da mandare dopo le credenziali di un controllo. */
+data class CredentialIssues(val errors: Map<String, String>, val warned: Set<String>, val notify: List<String>)
+
+/**
+ * Credenziali salvate ma non decifrabili (rev. 6, A1): l'errore resta finché non si rifà l'accesso, l'avviso arriva
+ * una volta sola ([warned], come per l'accesso scaduto; Store.setCredential e forgetAccount lo riattivano).
+ */
+fun credentialIssues(plan: CredentialPlan, warned: Set<String>, errors: Map<String, String>): CredentialIssues {
+    val e = errors.toMutableMap()
+    val w = warned.toMutableSet()
+    val notify = mutableListOf<String>()
+    for (id in plan.unreadable) {
+        e[id] = UNREADABLE_CREDENTIAL_TEXT
+        if (w.add(id)) notify += id
+    }
+    return CredentialIssues(e, w, notify)
+}

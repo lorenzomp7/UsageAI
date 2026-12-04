@@ -105,13 +105,12 @@ object UsageChecker {
         }
         // Rev. 6 (A1): salvata ma non decifrabile (telefono nuovo, dati ripristinati): resta configurata, con l'errore
         // e una volta l'avviso di accesso, invece di sparire in silenzio dal controllo.
-        for (id in plan.unreadable) {
-            errors[id] = UNREADABLE_CREDENTIAL_TEXT
-            kept += previous.filter { ownsWindow(id, it) }
-            if (id !in warned) {
-                warned += id
-                if (store.authAlertsEnabled) Notifier.authExpired(context, all.first { it.id == id }.name, UNREADABLE_CREDENTIAL_TEXT)
-            }
+        val issues = credentialIssues(plan, warned, errors)
+        errors.clear(); errors.putAll(issues.errors)
+        warned.clear(); warned.addAll(issues.warned)
+        for (id in plan.unreadable) kept += previous.filter { ownsWindow(id, it) }
+        if (store.authAlertsEnabled) for (id in issues.notify) {
+            Notifier.authExpired(context, all.first { it.id == id }.name, issues.errors[id] ?: UNREADABLE_CREDENTIAL_TEXT)
         }
 
         val activeIds = active.map { it.first.id }.toSet() + plan.unreadable

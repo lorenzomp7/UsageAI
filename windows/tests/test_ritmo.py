@@ -12,7 +12,7 @@ import pytest
 
 from usageai.core import Alert, Settings, Window, WindowState, daily_quota, evaluate, expected_utilization, pace_text
 from usageai.forecast import AVERAGE, RECENT, forecast, forecast_alert, forecast_text
-from usageai.history import add_sample, enrich, enrich_all, recent_per_hour, to_ms
+from usageai.history import add_sample, enrich, recent_per_hour, to_ms
 from usageai.ritmo import budget_text, pace_line, pct_articolo1
 from usageai.storage import data_dir, load_settings, load_state, save_settings, save_state
 from usageai.workdays import WORK_DAY_OPTIONS, is_work_day, plus_work_millis, work_millis
@@ -440,9 +440,9 @@ def test_samples_saved_and_bad_values_dropped(tmp_path, monkeypatch):
     assert load_state()[0]["claude:seven_day"].samples[0] == [50, 1.0]
 
 
-def test_enrich_all_and_info_rows():
+def test_enrich_and_info_rows():   # rev. 6: enrich_all (mai usata) tolta, gli stessi casi con enrich
     info = Window("cursor", "cursor:credits", "Crediti", 0.0, None, None, note="10 $")
-    ws = enrich_all([week(40.0), session(10.0, HALF + timedelta(hours=2)), info], {}, 5, HALF, UTC)
+    ws = [enrich(w, None, 5, HALF, UTC) for w in (week(40.0), session(10.0, HALF + timedelta(hours=2)), info)]
     assert [w.work_days for w in ws] == [5, 7, 7]
     assert ws[2] is info
     assert enrich(week(40.0), None, 9, HALF, UTC).work_days == 7

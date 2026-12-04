@@ -561,12 +561,6 @@ class UsageApp:
         """Scarica pricing.json dalla repo (al massimo ogni 6 ore); lo chiama costi.loop prima della scansione."""
         return prezzi.aggiorna(storage.data_dir())
 
-    def open_prezzi_personali(self, *_):
-        try:
-            prezzi.apri_personali(storage.data_dir())
-        except OSError:
-            log.exception("prezzi personali non aperti")
-
     # ---------- riquadro sempre in primo piano (mod. 48) ----------
 
     def toggle_riquadro(self, *_):

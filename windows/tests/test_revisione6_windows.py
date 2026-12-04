@@ -516,3 +516,22 @@ def test_pulisci_toglie_numeri_identificativi_e_telefoni():
     # stesso numero in un'altra risposta (stessa tabella): stesso finto
     assert sanifica.pulisci({"customer_id": 123456}, ids)["customer_id"] == out["user_id"]
     assert isinstance(sanifica.pulisci({"account_id": 7.0}, ids)["account_id"], float)
+
+
+# ---------- 8. CLAUDE_CONFIG_DIR e codice mai usato (W10, D10, D11) ----------
+
+def test_claude_dir_con_piu_cartelle_usa_la_prima():
+    from usageai import statusline
+    assert statusline.claude_dir({"CLAUDE_CONFIG_DIR": "C:/a,C:/b"}, Path("H")) == Path("C:/a")
+    assert statusline.claude_dir({"CLAUDE_CONFIG_DIR": " , C:/b"}, Path("H")) == Path("C:/b")
+    assert statusline.claude_dir({"CLAUDE_CONFIG_DIR": ""}, Path("H")) == Path("H") / ".claude"
+    assert statusline.claude_dir({}, Path("H")) == Path("H") / ".claude"
+
+
+def test_codice_mai_usato_tolto():
+    testo = "\n".join(p.read_text(encoding="utf-8") for p in USAGEAI.rglob("*.py"))
+    for nome in ("open_prezzi_personali", "enrich_all", "owns_window"):
+        assert nome not in testo, nome
+    # restano (D10): gemelle delle funzioni Kotlin, aiuto dei test del server, usata da stato.py
+    for nome in ("def critical_reason", "def forecast_short", "def porta_attiva", "def account_base"):
+        assert nome in testo, nome

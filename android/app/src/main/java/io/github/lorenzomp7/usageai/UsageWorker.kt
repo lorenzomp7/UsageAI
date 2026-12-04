@@ -77,7 +77,8 @@ object UsageChecker {
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
         val all = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
-        val plan = credentialPlan(all.map { it.id }, store::readCredential)   // rev. 6
+        val plan = credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)   // rev. 6
+        store.credentialFailStreaks = plan.streaks
         val active = plan.readable.mapNotNull { (id, cred) -> all.firstOrNull { it.id == id }?.let { it to cred } }
 
         for ((service, credential) in active) {

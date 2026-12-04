@@ -121,6 +121,18 @@ class Store(context: Context, private val accountTag: String? = null) {
 
     fun credential(provider: String): String? = (readCredential(provider) as? CredentialRead.Readable)?.value
 
+    /** Rev. 6: errori passeggeri di fila nella lettura delle credenziali, per servizio o account («cred_fail_<id>»). */
+    var credentialFailStreaks: Map<String, Int>
+        get() = prefs.all.mapNotNull { (k, v) ->
+            if (k.startsWith("cred_fail_") && v is Int) k.removePrefix("cred_fail_") to v else null
+        }.toMap()
+        set(v) {
+            val e = prefs.edit()
+            prefs.all.keys.filter { it.startsWith("cred_fail_") && it.removePrefix("cred_fail_") !in v }.forEach { e.remove(it) }
+            for ((id, n) in v) e.putInt("cred_fail_$id", n)
+            e.apply()
+        }
+
     /**
      * Mod. 42: ultimo tentativo fallito di leggere Gemini dalla pagina (ms, 0 = nessuno). Chiave «cache_gemini_…»:
      * con una credenziale nuova si cancella da sola (setCredential).
@@ -135,6 +147,7 @@ class Store(context: Context, private val accountTag: String? = null) {
     fun setCredential(provider: String, value: String?) {
         val e = prefs.edit()
         if (value.isNullOrBlank()) e.remove("cred_$provider") else e.putString("cred_$provider", Crypto.encrypt(value.trim()))
+        e.remove("cred_fail_$provider")   // rev. 6: credenziale nuova, serie degli errori azzerata
         // credenziale cambiata: dimentico cache, errori e finestre di quel servizio
         prefs.all.keys.filter { it.startsWith("cache_${provider}_") }.forEach { e.remove(it) }
         e.apply()
@@ -193,6 +206,7 @@ class Store(context: Context, private val accountTag: String? = null) {
         state = withoutAccount(state, id)
         errors = withoutAccount(errors, id)
         authWarned = authWarned - id
+        credentialFailStreaks = credentialFailStreaks - id   // rev. 6
         lastWindows = lastWindows.filter { windowOwner(it) != id }
         quietQueue = quietQueue.filter { !isAccountKey(it.key, id) }
     }

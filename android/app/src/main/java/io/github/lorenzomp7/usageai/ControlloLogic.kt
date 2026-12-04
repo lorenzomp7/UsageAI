@@ -10,7 +10,8 @@ const val UNREADABLE_CREDENTIAL_TEXT = "La credenziale salvata non si può più 
 
 /** Testo dell'errore di una credenziale non letta per un errore passeggero del Keystore (rev. 6, revisione). */
 fun credentialReadFailedText(errorClass: String): String =
-    "Credenziale non letta adesso (errore del Keystore: $errorClass): riprovo al prossimo controllo."
+    "Credenziale non letta adesso (errore del Keystore: $errorClass): riprovo al prossimo controllo; " +
+        "se continua, rifai l'accesso."
 
 /** Esito della lettura di una credenziale salvata (Store.readCredential). */
 sealed class CredentialRead {
@@ -58,27 +59,46 @@ inline fun readSavedCredential(saved: String?, transientHint: (Throwable) -> Boo
     }
 }
 
-/** Credenziali di un controllo: le leggibili (id, valore), le non decifrabili e quelle con un errore passeggero. */
+/**
+ * Credenziali di un controllo: le leggibili (id, valore), le non decifrabili, quelle con un errore passeggero
+ * (id, classe dell'errore) e le serie di errori passeggeri di fila da salvare ([streaks], solo gli id con una serie).
+ */
 data class CredentialPlan(
     val readable: List<Pair<String, String>>,
     val unreadable: List<String>,
     val failed: List<Pair<String, String>> = emptyList(),
+    val streaks: Map<String, Int> = emptyMap(),
 )
 
-/** Per ogni id: leggibile, non decifrabile, errore passeggero (id, classe dell'errore) oppure assente (saltato). */
-fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead): CredentialPlan {
+/** Controlli di fila con un errore passeggero dopo i quali la credenziale vale come non leggibile (circa 45 minuti). */
+const val CREDENTIAL_FAIL_LIMIT = 3
+
+/**
+ * Per ogni id: leggibile, non decifrabile, errore passeggero oppure assente (saltato). [failStreak] sono gli errori
+ * passeggeri di fila dei controlli prima (Store.credentialFailStreaks): dal [limit]-esimo di fila la credenziale
+ * vale come non leggibile, così un errore che non passa (dato troncato, chiave che non si carica) arriva una volta
+ * all'avviso di accesso invece di ripetere «riprovo» per sempre. Una lettura riuscita, una credenziale assente o
+ * non leggibile subito azzerano la serie.
+ */
+fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStreak: Map<String, Int> = emptyMap(),
+                   limit: Int = CREDENTIAL_FAIL_LIMIT): CredentialPlan {
     val readable = mutableListOf<Pair<String, String>>()
     val unreadable = mutableListOf<String>()
     val failed = mutableListOf<Pair<String, String>>()
+    val streaks = mutableMapOf<String, Int>()
     for (id in ids) {
         when (val r = read(id)) {
             CredentialRead.Missing -> {}
             is CredentialRead.Readable -> readable += id to r.value
             CredentialRead.Unreadable -> unreadable += id
-            is CredentialRead.Failed -> failed += id to r.errorClass
+            is CredentialRead.Failed -> {
+                val n = (failStreak[id] ?: 0) + 1
+                streaks[id] = n
+                if (n >= limit) unreadable += id else failed += id to r.errorClass
+            }
         }
     }
-    return CredentialPlan(readable, unreadable, failed)
+    return CredentialPlan(readable, unreadable, failed, streaks)
 }
 
 /**

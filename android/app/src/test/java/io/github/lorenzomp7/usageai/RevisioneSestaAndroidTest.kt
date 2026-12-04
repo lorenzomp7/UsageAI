@@ -32,7 +32,7 @@ class RevisioneSestaAndroidTest {
             "cursor" to CredentialRead.Missing, "claude:@2" to CredentialRead.Readable("sk-2"),
             "gemini" to CredentialRead.Failed("KeyStoreException"),
         )
-        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2", "gemini")) { letture.getValue(it) }
+        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2", "gemini"), { letture.getValue(it) })
         assertEquals(listOf("claude" to "sk-1", "claude:@2" to "sk-2"), p.readable)
         assertEquals(listOf("codex"), p.unreadable)   // salvata ma non decifrabile: non si salta in silenzio
         assertEquals(listOf("gemini" to "KeyStoreException"), p.failed)   // errore passeggero del Keystore
@@ -94,6 +94,49 @@ class RevisioneSestaAndroidTest {
         assertFalse(r.errors.getValue("codex") == UNREADABLE_CREDENTIAL_TEXT)
         val gia = credentialIssues(plan, warned = setOf("codex"), errors = emptyMap())
         assertEquals(setOf("codex"), gia.warned)
+    }
+
+    @Test fun erroriPasseggeriDiFilaDiventanoNonLeggibiliAlTerzo() {
+        val ids = listOf("codex")
+        val rotta: (String) -> CredentialRead = { CredentialRead.Failed("IllegalBlockSizeException") }
+        var streaks = emptyMap<String, Int>()
+        var warned = emptySet<String>()
+        var errors = emptyMap<String, String>()
+        val notifiche = mutableListOf<Int>()
+        for (giro in 1..4) {
+            val plan = credentialPlan(ids, rotta, streaks)
+            streaks = plan.streaks
+            val r = credentialIssues(plan, warned, errors)
+            warned = r.warned; errors = r.errors
+            notifiche += r.notify.size
+            if (giro < 3) {
+                assertEquals(listOf("codex" to "IllegalBlockSizeException"), plan.failed)
+                assertTrue(errors.getValue("codex").contains("se continua, rifai l'accesso"))
+            } else {
+                assertEquals(listOf("codex"), plan.unreadable)   // dal terzo di fila: non leggibile
+                assertEquals(UNREADABLE_CREDENTIAL_TEXT, errors["codex"])
+            }
+        }
+        assertEquals(listOf(0, 0, 1, 0), notifiche)   // una notifica sola, al terzo controllo
+        assertEquals(4, streaks["codex"])
+        // Una lettura riuscita azzera la serie: poi si ricomincia da uno.
+        val ok = credentialPlan(ids, { CredentialRead.Readable("sk") }, streaks)
+        assertEquals(emptyMap<String, Int>(), ok.streaks)
+        assertEquals(mapOf("codex" to 1), credentialPlan(ids, rotta, ok.streaks).streaks)
+        // Assente o non leggibile subito: nessuna serie.
+        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Missing }, mapOf("codex" to 2)).streaks)
+        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Unreadable }, mapOf("codex" to 2)).streaks)
+        // Limite diverso
+        assertEquals(listOf("codex"), credentialPlan(ids, rotta, emptyMap(), limit = 1).unreadable)
+    }
+
+    @Test fun serieDegliErroriSalvataEAzzerata() {
+        val st = kotlin("Store.kt")
+        assertTrue(corpo(st, "fun setCredential(provider: String").contains("e.remove(\"cred_fail_\$provider\")"))
+        assertTrue(corpo(st, "fun forgetAccount(id: String)").contains("credentialFailStreaks = credentialFailStreaks - id"))
+        val w = kotlin("UsageWorker.kt")
+        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)"))
+        assertTrue(w.contains("store.credentialFailStreaks = plan.streaks"))
     }
 
     @Test fun storeClassificaGliErroriDiDecifratura() {
@@ -164,7 +207,7 @@ class RevisioneSestaAndroidTest {
 
     @Test fun controlloSegnalaLeCredenzialiNonLeggibili() {
         val w = kotlin("UsageWorker.kt")
-        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential)"))
+        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)"))
         assertFalse(w.contains(".mapNotNull { s -> store.credential("))
         assertTrue(w.contains("credentialIssues(plan, warned, errors)"))
         assertTrue(w.contains("+ plan.unreadable"))

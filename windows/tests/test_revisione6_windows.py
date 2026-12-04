@@ -594,7 +594,8 @@ def test_credenziale_con_una_parte_mancante_non_si_legge(keyring_finto):
 
 
 def test_dividi_credenziale():
-    assert storage.dividi_credenziale("a" * 2001) == ["a" * 1000, "a" * 1000, "a"]
+    assert storage.dividi_credenziale("a" * 2401) == ["a" * 1200, "a" * 1200, "a"]
+    assert storage.dividi_credenziale("a" + "😀" * 600) == ["a" + "😀" * 599, "😀"]   # coppie surrogate intere
     assert storage._utente("codex") == "cred:codex" and storage._utente("codex", 3) == "cred:codex#3"
 
 
@@ -700,3 +701,63 @@ def test_coda_del_silenzio_scritta_da_piu_thread(tmp_path):
     assert errori == []
     assert len(quiet.load_queue(tmp_path)) == 1
     assert not list(tmp_path.glob("*.tmp"))
+
+
+def test_credenziale_vecchio_formato_a_voce_singola(keyring_finto):
+    keyring_finto.voci[("UsageAI", "cred:codex")] = "x" * 1200   # salvata prima della divisione
+    assert storage.get_credential("codex") == "x" * 1200
+    keyring_finto.voci[("UsageAI", "claude.ai sessionKey")] = "legacy"
+    assert storage.get_credential("claude") == "legacy"
+
+
+def test_credenziale_divisa_in_unita_utf16(keyring_finto):
+    emoji = "😀" * 1500   # 3000 unità UTF-16: parti da 1000 caratteri sarebbero 4000 byte
+    storage.set_credential("gemini", emoji)
+    assert storage.get_credential("gemini") == emoji
+    for (_, utente), valore in keyring_finto.voci.items():
+        assert len(valore.encode("utf-16-le")) <= 2400, utente
+
+
+def test_credenziale_scritta_a_meta_non_lascia_resti(keyring_finto, monkeypatch):
+    vero = keyring_finto.set_password
+
+    def rotta(servizio, utente, valore):
+        if utente == "cred:codex#3":
+            raise OSError("Gestione credenziali piena")
+        vero(servizio, utente, valore)
+    monkeypatch.setattr(keyring_finto, "set_password", rotta)
+    with pytest.raises(OSError):
+        storage.set_credential("codex", "c" * 5000)
+    assert keyring_finto.voci == {}
+    assert storage.get_credential("codex") is None
+
+
+def test_togli_cancella_anche_le_parti_orfane(keyring_finto):
+    for i in (1, 2, 3):   # parti rimaste da un primo salvataggio fallito, senza testa
+        keyring_finto.voci[("UsageAI", f"cred:codex#{i}")] = "p"
+    storage.set_credential("codex", None)
+    assert keyring_finto.voci == {}
+    for i in (1, 2):
+        keyring_finto.voci[("UsageAI", f"cred:codex#{i}")] = "p"
+    storage.set_credential("codex", "corta")   # anche una scrittura nuova le toglie
+    assert list(keyring_finto.voci) == [("UsageAI", "cred:codex")]
+
+
+def test_credenziale_troppo_lunga_non_cambia_le_impostazioni(tmp_path, monkeypatch):
+    """on_save controlla le credenziali prima di toccare impostazioni e account: niente salvataggio a metà."""
+    a, _ = app_finta(tmp_path, monkeypatch, [], {})
+    prima = a.settings
+    salvate = []
+    monkeypatch.setattr(storage, "save_settings", salvate.append)
+    monkeypatch.setattr(storage, "set_credential", lambda *x: pytest.fail("credenziale scritta"))
+    esiti = []
+
+    def apri(settings, providers, configured, auto, autostart, on_save):
+        try:
+            on_save(Settings(interval_min=42), {"codex": "q" * 200_000}, False)
+        except ValueError as e:
+            esiti.append(str(e))
+    _settings_ui_finto(monkeypatch, apri)
+    a._settings_thread()
+    assert esiti and "troppo lunga" in esiti[0]
+    assert a.settings is prima and salvate == []

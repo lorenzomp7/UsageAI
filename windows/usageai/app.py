@@ -442,6 +442,9 @@ class UsageApp:
             from .settings_ui import open_settings
 
             def on_save(new_settings, credentials: dict, autostart: bool):
+                for value in credentials.values():   # rev. 6: prima di cambiare qualcosa, niente salvataggio a metà
+                    if value:
+                        storage.controlla_credenziale(value)
                 cambiati = conti.account_cambiati(self.settings.accounts, new_settings.accounts)   # mod. 20 e 60
                 self.settings = new_settings
                 if self._con_account:   # mod. 20 e 60: account aggiunti o tolti

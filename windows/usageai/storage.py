@@ -196,20 +196,40 @@ def save_state(windows: dict[str, WindowState], caches: dict[str, dict]) -> None
                 {"windows": {k: asdict(v) for k, v in windows.items()}, "caches": caches})
 
 
-# Rev. 6 (D7): la Gestione credenziali di Windows tiene al massimo 2560 byte per voce. Una credenziale più lunga di
-# _PARTE caratteri (cookie interi di chatgpt.com o gemini.google.com) si divide in parti: cred:<id> contiene
-# «usageai-parti:N» e le parti stanno in cred:<id>#1…#N. Le credenziali corte restano come sono.
-_PARTE = 1000
+# Rev. 6 (D7): la Gestione credenziali di Windows tiene al massimo 2560 byte per voce (1280 unità UTF-16). Una
+# credenziale più lunga di _PARTE unità UTF-16 (cookie interi di chatgpt.com o gemini.google.com) si divide in parti:
+# cred:<id> contiene «usageai-parti:N» e le parti stanno in cred:<id>#1…#N. Le credenziali corte restano come sono
+# (anche quelle a voce singola salvate prima, fino a 1280 unità).
+_PARTE = 1200   # unità UTF-16 per voce: 2400 byte, sotto il limite di 2560
 _TESTA = "usageai-parti:"
 _MAX_PARTI = 64
 
 
+def _unita(c: str) -> int:
+    return 2 if ord(c) > 0xFFFF else 1
+
+
 def dividi_credenziale(v: str) -> list[str]:
-    """Le parti di _PARTE caratteri di una credenziale (ValueError se servono più di _MAX_PARTI parti)."""
-    parti = [v[i:i + _PARTE] for i in range(0, len(v), _PARTE)] or [""]
+    """Le parti di al massimo _PARTE unità UTF-16 (una coppia surrogata non si spezza); ValueError se servono più
+    di _MAX_PARTI parti."""
+    parti, cur, n = [], [], 0
+    for c in v:
+        u = _unita(c)
+        if n + u > _PARTE:
+            parti.append("".join(cur))
+            cur, n = [], 0
+        cur.append(c)
+        n += u
+    parti.append("".join(cur))
     if len(parti) > _MAX_PARTI:
         raise ValueError(f"Credenziale troppo lunga: al massimo {_PARTE * _MAX_PARTI} caratteri.")
     return parti
+
+
+def controlla_credenziale(value: str) -> None:
+    """ValueError con un messaggio per l'utente se la credenziale non si può salvare (rev. 6): da chiamare prima di
+    cambiare impostazioni e account."""
+    dividi_credenziale(value.strip())
 
 
 def _utente(pid: str, i: int = 0) -> str:
@@ -243,11 +263,21 @@ def get_credential(provider_id: str) -> str | None:
         return None
 
 
-def _togli(keyring, utente: str) -> None:
+def _togli(keyring, utente: str) -> bool:
+    """Cancella una voce; False se non c'era (o non si è potuta cancellare)."""
     try:
         keyring.delete_password(KEYRING_SERVICE, utente)
+        return True
     except Exception:
-        pass
+        return False
+
+
+def _togli_parti(keyring, pid: str, da: int, almeno: int) -> None:
+    """Cancella le parti da `da` in su: sempre fino ad `almeno`, poi finché ce ne sono (anche quelle orfane di un
+    salvataggio fallito a metà, senza testa)."""
+    for i in range(max(1, da), _MAX_PARTI + 1):
+        if not _togli(keyring, _utente(pid, i)) and i > almeno:
+            break
 
 
 def set_credential(provider_id: str, value: str | None) -> None:
@@ -258,22 +288,26 @@ def set_credential(provider_id: str, value: str | None) -> None:
         vecchie = 0
     if value:
         value = value.strip()
-        if len(value) <= _PARTE:
+        parti = dividi_credenziale(value)
+        if len(parti) == 1:
             keyring.set_password(KEYRING_SERVICE, _utente(provider_id), value)
             n = 0
         else:
-            parti = dividi_credenziale(value)
             n = len(parti)
-            for i, parte in enumerate(parti, 1):   # prima le parti, poi la testa che le rende valide
-                keyring.set_password(KEYRING_SERVICE, _utente(provider_id, i), parte)
-            keyring.set_password(KEYRING_SERVICE, _utente(provider_id), f"{_TESTA}{n}")
-        for i in range(n + 1, vecchie + 1):   # parti vecchie in più
-            _togli(keyring, _utente(provider_id, i))
+            try:
+                for i, parte in enumerate(parti, 1):   # prima le parti, poi la testa che le rende valide
+                    keyring.set_password(KEYRING_SERVICE, _utente(provider_id, i), parte)
+                keyring.set_password(KEYRING_SERVICE, _utente(provider_id), f"{_TESTA}{n}")
+            except Exception:
+                # Scrittura a metà: niente testa né parti rimaste (la finestra Impostazioni mostra l'errore).
+                _togli(keyring, _utente(provider_id))
+                _togli_parti(keyring, provider_id, 1, max(n, vecchie))
+                raise
+        _togli_parti(keyring, provider_id, n + 1, vecchie)   # parti vecchie in più
         return
     for user in (_utente(provider_id),) + ((_LEGACY_CLAUDE_USER,) if provider_id == "claude" else ()):
         _togli(keyring, user)
-    for i in range(1, vecchie + 1):
-        _togli(keyring, _utente(provider_id, i))
+    _togli_parti(keyring, provider_id, 1, vecchie)
 
 
 # --- Avvio automatico con Windows (registro HKCU\...\Run) ---

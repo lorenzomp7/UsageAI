@@ -72,44 +72,58 @@ inline fun readSavedCredential(saved: String?, keyCorrupted: (Throwable) -> Bool
 
 /**
  * Credenziali di un controllo: le leggibili (id, valore), le non decifrabili, quelle con un errore passeggero
- * (id, classe dell'errore) e le serie di errori passeggeri di fila da salvare ([streaks], solo gli id con una serie).
+ * (id, classe dell'errore) e le serie di errori passeggeri di fila da salvare ([streaks], solo gli id con una serie,
+ * e [failSince], l'istante in ms del primo errore della serie).
  */
 data class CredentialPlan(
     val readable: List<Pair<String, String>>,
     val unreadable: List<String>,
     val failed: List<Pair<String, String>> = emptyList(),
     val streaks: Map<String, Int> = emptyMap(),
+    val failSince: Map<String, Long> = emptyMap(),
 )
 
-/** Controlli di fila con un errore passeggero dopo i quali la credenziale vale come non leggibile (circa 45 minuti). */
+/** Controlli di fila con un errore passeggero dopo i quali la credenziale può valere come non leggibile. */
 const val CREDENTIAL_FAIL_LIMIT = 3
+
+/** Revisione N4: tempo minimo dal primo errore della serie prima di «non leggibile» (30 minuti). */
+const val CREDENTIAL_FAIL_MIN_MS = 30 * 60 * 1000L
 
 /**
  * Per ogni id: leggibile, non decifrabile, errore passeggero oppure assente (saltato). [failStreak] sono gli errori
- * passeggeri di fila dei controlli prima (Store.credentialFailStreaks): dal [limit]-esimo di fila la credenziale
- * vale come non leggibile, così un errore che non passa (dato troncato, chiave che non si carica) arriva una volta
- * all'avviso di accesso invece di ripetere «riprovo» per sempre. Una lettura riuscita, una credenziale assente o
- * non leggibile subito azzerano la serie.
+ * passeggeri di fila dei controlli prima (Store.credentialFailStreaks) e [failSince] l'istante del primo
+ * (Store.credentialFailSince). La credenziale vale come non leggibile quando la serie arriva a [limit] **e** sono
+ * passati almeno [minMs] dal primo errore ([nowMs] = adesso): un errore che non passa (dato troncato, chiave che non
+ * si carica) arriva una volta all'avviso di accesso invece di ripetere «riprovo» per sempre, ma tre «Aggiorna ora»
+ * in un minuto non bastano (revisione N4: il controllo parte anche da widget, riquadro, scorciatoie e allarme).
+ * Una lettura riuscita, una credenziale assente o non leggibile subito azzerano la serie e il suo istante.
  */
 fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStreak: Map<String, Int> = emptyMap(),
-                   limit: Int = CREDENTIAL_FAIL_LIMIT): CredentialPlan {
+                   failSince: Map<String, Long> = emptyMap(), nowMs: Long = 0L,
+                   limit: Int = CREDENTIAL_FAIL_LIMIT, minMs: Long = CREDENTIAL_FAIL_MIN_MS): CredentialPlan {
     val readable = mutableListOf<Pair<String, String>>()
     val unreadable = mutableListOf<String>()
     val failed = mutableListOf<Pair<String, String>>()
     val streaks = mutableMapOf<String, Int>()
+    val since = mutableMapOf<String, Long>()
     for (id in ids) {
         when (val r = read(id)) {
             CredentialRead.Missing -> {}
             is CredentialRead.Readable -> readable += id to r.value
             CredentialRead.Unreadable -> unreadable += id
             is CredentialRead.Failed -> {
-                val n = (failStreak[id] ?: 0) + 1
+                val prima = failStreak[id] ?: 0
+                val n = prima + 1
+                // Primo errore della serie: adesso. Istante mancante (versione di prima) o nel futuro (orologio
+                // tornato indietro): si riparte da adesso.
+                val first = (if (prima == 0) null else failSince[id])?.takeIf { it <= nowMs } ?: nowMs
                 streaks[id] = n
-                if (n >= limit) unreadable += id else failed += id to r.errorClass
+                since[id] = first
+                if (n >= limit && nowMs - first >= minMs) unreadable += id else failed += id to r.errorClass
             }
         }
     }
-    return CredentialPlan(readable, unreadable, failed, streaks)
+    return CredentialPlan(readable, unreadable, failed, streaks, since)
 }
 
 /**

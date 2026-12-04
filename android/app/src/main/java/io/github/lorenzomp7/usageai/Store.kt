@@ -124,14 +124,28 @@ class Store(context: Context, private val accountTag: String? = null) {
     /** Rev. 6: errori passeggeri di fila nella lettura delle credenziali, per servizio o account («cred_fail_<id>»). */
     var credentialFailStreaks: Map<String, Int>
         get() = prefs.all.mapNotNull { (k, v) ->
-            if (k.startsWith("cred_fail_") && v is Int) k.removePrefix("cred_fail_") to v else null
+            if (isFailStreakKey(k) && v is Int) k.removePrefix("cred_fail_") to v else null
         }.toMap()
         set(v) {
             val e = prefs.edit()
-            prefs.all.keys.filter { it.startsWith("cred_fail_") && it.removePrefix("cred_fail_") !in v }.forEach { e.remove(it) }
+            prefs.all.keys.filter { isFailStreakKey(it) && it.removePrefix("cred_fail_") !in v }.forEach { e.remove(it) }
             for ((id, n) in v) e.putInt("cred_fail_$id", n)
             e.apply()
         }
+
+    /** Revisione N4: istante (ms) del primo errore della serie, per servizio o account («cred_fail_since_<id>»). */
+    var credentialFailSince: Map<String, Long>
+        get() = prefs.all.mapNotNull { (k, v) ->
+            if (k.startsWith(FAIL_SINCE) && v is Long) k.removePrefix(FAIL_SINCE) to v else null
+        }.toMap()
+        set(v) {
+            val e = prefs.edit()
+            prefs.all.keys.filter { it.startsWith(FAIL_SINCE) && it.removePrefix(FAIL_SINCE) !in v }.forEach { e.remove(it) }
+            for ((id, t) in v) e.putLong("$FAIL_SINCE$id", t)
+            e.apply()
+        }
+
+    private fun isFailStreakKey(k: String): Boolean = k.startsWith("cred_fail_") && !k.startsWith(FAIL_SINCE)
 
     /**
      * Mod. 42: ultimo tentativo fallito di leggere Gemini dalla pagina (ms, 0 = nessuno). Chiave «cache_gemini_…»:
@@ -148,6 +162,7 @@ class Store(context: Context, private val accountTag: String? = null) {
         val e = prefs.edit()
         if (value.isNullOrBlank()) e.remove("cred_$provider") else e.putString("cred_$provider", Crypto.encrypt(value.trim(), allowRegenerate = true))
         e.remove("cred_fail_$provider")   // rev. 6: credenziale nuova, serie degli errori azzerata
+        e.remove("$FAIL_SINCE$provider")   // revisione N4: anche l'istante del primo errore
         // credenziale cambiata: dimentico cache, errori e finestre di quel servizio
         prefs.all.keys.filter { it.startsWith("cache_${provider}_") }.forEach { e.remove(it) }
         e.apply()
@@ -207,6 +222,7 @@ class Store(context: Context, private val accountTag: String? = null) {
         errors = withoutAccount(errors, id)
         authWarned = authWarned - id
         credentialFailStreaks = credentialFailStreaks - id   // rev. 6
+        credentialFailSince = credentialFailSince - id   // revisione N4
         lastWindows = lastWindows.filter { windowOwner(it) != id }
         quietQueue = quietQueue.filter { !isAccountKey(it.key, id) }
     }
@@ -219,6 +235,11 @@ class Store(context: Context, private val accountTag: String? = null) {
 
     private fun intList(s: String?): List<Int>? =
         if (s == null) null else s.split(',').mapNotNull { it.trim().toIntOrNull() }
+
+    private companion object {
+        /** Prefisso delle chiavi con l'istante del primo errore (revisione N4); inizia come «cred_fail_». */
+        const val FAIL_SINCE = "cred_fail_since_"
+    }
 }
 
 /**

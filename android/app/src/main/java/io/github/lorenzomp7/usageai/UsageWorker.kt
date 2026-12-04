@@ -77,8 +77,10 @@ object UsageChecker {
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
         val all = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
-        val plan = credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)   // rev. 6
+        val plan = credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks,
+            store.credentialFailSince, now.toEpochMilli())   // rev. 6; revisione N4: serie e tempo dal primo errore
         store.credentialFailStreaks = plan.streaks
+        store.credentialFailSince = plan.failSince
         val active = plan.readable.mapNotNull { (id, cred) -> all.firstOrNull { it.id == id }?.let { it to cred } }
 
         for ((service, credential) in active) {

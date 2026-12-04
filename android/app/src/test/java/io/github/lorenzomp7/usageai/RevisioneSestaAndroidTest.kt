@@ -128,47 +128,92 @@ class RevisioneSestaAndroidTest {
         assertEquals(setOf("codex"), gia.warned)
     }
 
+    /** Un controllo: piano, serie e istanti salvati, errori e avvisi come in UsageWorker. */
+    private class Giri(val ids: List<String>) {
+        var streaks = emptyMap<String, Int>()
+        var since = emptyMap<String, Long>()
+        var warned = emptySet<String>()
+        var errors = emptyMap<String, String>()
+        fun giro(nowMs: Long, read: (String) -> CredentialRead): Pair<CredentialPlan, Int> {
+            val plan = credentialPlan(ids, read, streaks, since, nowMs)
+            streaks = plan.streaks; since = plan.failSince
+            val r = credentialIssues(plan, warned, errors)
+            warned = r.warned; errors = r.errors
+            return plan to r.notify.size
+        }
+    }
+
+    private val minuto = 60_000L
+
     @Test fun erroriPasseggeriDiFilaDiventanoNonLeggibiliAlTerzo() {
         val ids = listOf("codex")
         val rotta: (String) -> CredentialRead = { CredentialRead.Failed("IllegalBlockSizeException") }
-        var streaks = emptyMap<String, Int>()
-        var warned = emptySet<String>()
-        var errors = emptyMap<String, String>()
+        val g = Giri(ids)
         val notifiche = mutableListOf<Int>()
         for (giro in 1..4) {
-            val plan = credentialPlan(ids, rotta, streaks)
-            streaks = plan.streaks
-            val r = credentialIssues(plan, warned, errors)
-            warned = r.warned; errors = r.errors
-            notifiche += r.notify.size
+            // controllo periodico ogni 15 minuti: il terzo cade 30 minuti dopo il primo errore
+            val (plan, n) = g.giro((giro - 1) * 15 * minuto, rotta)
+            notifiche += n
             if (giro < 3) {
                 assertEquals(listOf("codex" to "IllegalBlockSizeException"), plan.failed)
-                assertTrue(errors.getValue("codex").contains("se continua, rifai l'accesso"))
+                assertTrue(g.errors.getValue("codex").contains("se continua, rifai l'accesso"))
             } else {
-                assertEquals(listOf("codex"), plan.unreadable)   // dal terzo di fila: non leggibile
-                assertEquals(UNREADABLE_CREDENTIAL_TEXT, errors["codex"])
+                assertEquals(listOf("codex"), plan.unreadable)   // dal terzo di fila e dopo 30 minuti: non leggibile
             }
+            assertEquals(0L, g.since["codex"])   // l'istante resta quello del primo errore
         }
         assertEquals(listOf(0, 0, 1, 0), notifiche)   // una notifica sola, al terzo controllo
-        assertEquals(4, streaks["codex"])
-        // Una lettura riuscita azzera la serie: poi si ricomincia da uno.
-        val ok = credentialPlan(ids, { CredentialRead.Readable("sk") }, streaks)
+        // Una lettura riuscita azzera serie e istante: poi si ricomincia da uno, adesso.
+        val ok = credentialPlan(ids, { CredentialRead.Readable("sk") }, g.streaks, g.since, 50 * minuto)
         assertEquals(emptyMap<String, Int>(), ok.streaks)
-        assertEquals(mapOf("codex" to 1), credentialPlan(ids, rotta, ok.streaks).streaks)
+        assertEquals(emptyMap<String, Long>(), ok.failSince)
+        val dopo = credentialPlan(ids, rotta, ok.streaks, ok.failSince, 60 * minuto)
+        assertEquals(mapOf("codex" to 1), dopo.streaks)
+        assertEquals(mapOf("codex" to 60 * minuto), dopo.failSince)
         // Assente o non leggibile subito: nessuna serie.
-        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Missing }, mapOf("codex" to 2)).streaks)
-        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Unreadable }, mapOf("codex" to 2)).streaks)
-        // Limite diverso
-        assertEquals(listOf("codex"), credentialPlan(ids, rotta, emptyMap(), limit = 1).unreadable)
+        assertEquals(emptyMap<String, Int>(), credentialPlan(ids, { CredentialRead.Missing }, mapOf("codex" to 2), mapOf("codex" to 0L), minuto).streaks)
+        assertEquals(emptyMap<String, Long>(), credentialPlan(ids, { CredentialRead.Unreadable }, mapOf("codex" to 2), mapOf("codex" to 0L), minuto).failSince)
+        // Limite e tempo diversi
+        assertEquals(listOf("codex"), credentialPlan(ids, rotta, emptyMap(), emptyMap(), 0L, limit = 1, minMs = 0L).unreadable)
+    }
+
+    @Test fun treTocchiInUnMinutoNonNotificano() {
+        // Revisione N4: «Aggiorna ora» tre volte in un minuto con un errore passeggero del Keystore: solo «riprovo».
+        val g = Giri(listOf("codex"))
+        val rotta: (String) -> CredentialRead = { CredentialRead.Failed("UnrecoverableKeyException") }
+        val notifiche = listOf(0L, 20_000L, 40_000L, 59_000L).map { g.giro(it, rotta) }
+        assertEquals(listOf(0, 0, 0, 0), notifiche.map { it.second })
+        assertTrue(notifiche.all { it.first.unreadable.isEmpty() && it.first.failed.size == 1 })
+        assertFalse(g.errors.getValue("codex") == UNREADABLE_CREDENTIAL_TEXT)
+        // Con 3 errori (anche di più) e oltre 30 minuti dal primo: una notifica sola, poi più niente.
+        val dopo = listOf(29 * minuto, 31 * minuto, 46 * minuto, 61 * minuto).map { g.giro(it, rotta).second }
+        assertEquals(listOf(0, 1, 0, 0), dopo)
+        assertEquals(0L, g.since["codex"])
+        // Orologio tornato indietro: l'istante nel futuro riparte da adesso, nessun avviso.
+        val indietro = credentialPlan(listOf("codex"), rotta, mapOf("codex" to 2), mapOf("codex" to 90 * minuto), 10 * minuto)
+        assertEquals(mapOf("codex" to 10 * minuto), indietro.failSince)
+        assertEquals(emptyList<String>(), indietro.unreadable)
+        // Serie di prima senza istante (versione precedente): si conta da adesso.
+        val vecchia = credentialPlan(listOf("codex"), rotta, mapOf("codex" to 5), emptyMap(), 10 * minuto)
+        assertEquals(mapOf("codex" to 10 * minuto), vecchia.failSince)
+        assertEquals(emptyList<String>(), vecchia.unreadable)
     }
 
     @Test fun serieDegliErroriSalvataEAzzerata() {
         val st = kotlin("Store.kt")
-        assertTrue(corpo(st, "fun setCredential(provider: String").contains("e.remove(\"cred_fail_\$provider\")"))
-        assertTrue(corpo(st, "fun forgetAccount(id: String)").contains("credentialFailStreaks = credentialFailStreaks - id"))
+        val set = corpo(st, "fun setCredential(provider: String")
+        assertTrue(set.contains("e.remove(\"cred_fail_\$provider\")"))
+        assertTrue(set.contains("e.remove(\"\$FAIL_SINCE\$provider\")"))
+        assertTrue(st.contains("const val FAIL_SINCE = \"cred_fail_since_\""))
+        val forget = corpo(st, "fun forgetAccount(id: String)")
+        assertTrue(forget.contains("credentialFailStreaks = credentialFailStreaks - id"))
+        assertTrue(forget.contains("credentialFailSince = credentialFailSince - id"))
+        // Le chiavi «cred_fail_since_» non sono serie: il setter delle serie non le cancella.
+        assertTrue(st.contains("private fun isFailStreakKey(k: String): Boolean = k.startsWith(\"cred_fail_\") && !k.startsWith(FAIL_SINCE)"))
         val w = kotlin("UsageWorker.kt")
-        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)"))
+        assertTrue(w.contains("store.credentialFailSince, now.toEpochMilli())"))
         assertTrue(w.contains("store.credentialFailStreaks = plan.streaks"))
+        assertTrue(w.contains("store.credentialFailSince = plan.failSince"))
     }
 
     @Test fun chiaveRottaSiRigeneraSoloPerGliErroriDellaChiave() {
@@ -344,7 +389,7 @@ class RevisioneSestaAndroidTest {
 
     @Test fun controlloSegnalaLeCredenzialiNonLeggibili() {
         val w = kotlin("UsageWorker.kt")
-        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks)"))
+        assertTrue(w.contains("credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks,"))
         assertFalse(w.contains(".mapNotNull { s -> store.credential("))
         assertTrue(w.contains("credentialIssues(plan, warned, errors)"))
         assertTrue(w.contains("+ plan.unreadable"))

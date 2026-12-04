@@ -73,7 +73,8 @@ class RingWidget : AppWidgetProvider() {
             val store = Store(context)
             // mod. 60: anche un account in più («claude:@2»): nome «Claude · Lavoro», acceso se lo è il suo servizio.
             // Un account tolto non ha più credenziale: «Non configurato».
-            val name = ownerName(provider, ContiPrefs.list(context))
+            val accounts = ContiPrefs.list(context)
+            val name = ownerName(provider, accounts)
             if (!store.hasCredential(provider)) {
                 showMessage(context, views, id, side, name, RingTexts.NOT_CONFIGURED)
                 manager.updateAppWidget(id, views)
@@ -81,6 +82,13 @@ class RingWidget : AppWidgetProvider() {
             }
             if (!store.isEnabled(accountBase(provider))) {
                 showMessage(context, views, id, side, name, RingTexts.SERVICE_OFF)
+                manager.updateAppWidget(id, views)
+                return
+            }
+            // Revisione B3, punto 5: account tolto e riaggiunto con lo stesso numero (o rinominato): si sceglie di
+            // nuovo (il tocco apre la scelta, con quell'account già selezionato) invece di mostrarne un altro in silenzio.
+            if (ringAccountChanged(provider, RingConfig.accountName(context, id), accounts)) {
+                showMessage(context, views, id, side, name, RingTexts.ACCOUNT_CHANGED)
                 manager.updateAppWidget(id, views)
                 return
             }
@@ -233,17 +241,22 @@ object RingConfig {
     /** Chiave della finestra scelta; vuota = la più critica. */
     fun window(context: Context, id: Int): String = prefs(context).getString("ring_${id}_window", null) ?: ""
 
-    fun save(context: Context, id: Int, provider: String, windowKey: String) {
-        prefs(context).edit()
+    /** Nome dell'account in più scelto («Lavoro»), o null per un servizio o per una configurazione di prima. */
+    fun accountName(context: Context, id: Int): String? = prefs(context).getString("ring_${id}_account", null)
+
+    fun save(context: Context, id: Int, provider: String, windowKey: String, accountName: String? = null) {
+        val e = prefs(context).edit()
             .putString("ring_${id}_provider", provider)
             .putString("ring_${id}_window", windowKey)
-            .commit()
+        if (accountName != null) e.putString("ring_${id}_account", accountName) else e.remove("ring_${id}_account")
+        e.commit()
     }
 
     fun remove(context: Context, id: Int) {
         prefs(context).edit()
             .remove("ring_${id}_provider")
             .remove("ring_${id}_window")
+            .remove("ring_${id}_account")
             .apply()
     }
 }

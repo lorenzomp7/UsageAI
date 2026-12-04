@@ -54,3 +54,16 @@ fun ringChoices(
     }
     return out
 }
+
+/**
+ * Revisione B3, punto 5: vero se il widget 2×2 era legato all'account in più [provider] con il nome [savedName] e ora
+ * quell'account ha un altro nome: tolto e riaggiunto con lo stesso numero («Lavoro» → «Cliente»), oppure rinominato
+ * (con i soli dati del widget i due casi non si distinguono). Allora il widget chiede di scegliere di nuovo invece di
+ * mostrare in silenzio un altro account. Falso per i servizi, per una configurazione senza nome salvato (di prima) e
+ * per un account non più nella lista (lì manca la credenziale: «Non configurato»).
+ */
+fun ringAccountChanged(provider: String, savedName: String?, accounts: List<ExtraAccount>): Boolean {
+    if (!isAccountId(provider) || savedName == null) return false
+    val acc = accounts.firstOrNull { accountId(it.service, it.n) == provider } ?: return false
+    return acc.name != savedName
+}

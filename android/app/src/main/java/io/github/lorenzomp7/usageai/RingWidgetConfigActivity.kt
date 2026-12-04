@@ -198,7 +198,10 @@ class RingWidgetConfigActivity : Activity() {
 
     private fun confirm() {
         val provider = chosenService ?: return
-        RingConfig.save(this, widgetId, provider, chosenWindow)
+        // Revisione B3, punto 5: per un account in più si salva anche il nome, per accorgersi se poi cambia.
+        val accountName: String? =
+            if (isAccountId(provider)) ContiPrefs.list(this).firstOrNull { accountId(it.service, it.n) == provider }?.name else null
+        RingConfig.save(this, widgetId, provider, chosenWindow, accountName)
         RingWidget.render(this, AppWidgetManager.getInstance(this), widgetId)
         setResult(RESULT_OK, Intent().putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, widgetId))
         finish()

@@ -115,6 +115,32 @@ class RevisioneSestaSuperficiTest {
         assertEquals(emptyList<Pair<String, String>>(), ringChoices(emptyList(), listOf(lavoro)) { true })
     }
 
+    // ---------- revisione B3, punto 5: account tolto e riaggiunto con lo stesso numero ----------
+
+    @Test fun ringAccountChangedWhenTheSavedNameNoLongerMatches() {
+        val cliente = ExtraAccount("claude", 2, "Cliente")
+        assertFalse(ringAccountChanged("claude:@2", "Lavoro", listOf(lavoro)))
+        // «Lavoro» tolto e «Cliente» aggiunto con lo stesso numero (o «Lavoro» rinominato): si sceglie di nuovo.
+        assertTrue(ringAccountChanged("claude:@2", "Lavoro", listOf(cliente)))
+        // Configurazione di prima, senza nome salvato: resta com'è.
+        assertFalse(ringAccountChanged("claude:@2", null, listOf(cliente)))
+        // Account non più nella lista: ci pensa la credenziale mancante («Non configurato»).
+        assertFalse(ringAccountChanged("claude:@2", "Lavoro", emptyList()))
+        // Servizi e «il più critico»: mai.
+        assertFalse(ringAccountChanged("claude", "Lavoro", listOf(cliente)))
+        assertFalse(ringAccountChanged(RING_ANY, "Lavoro", listOf(cliente)))
+        assertTrue(RingTexts.ACCOUNT_CHANGED, RingTexts.ACCOUNT_CHANGED.length <= 16)
+    }
+
+    @Test fun ringWidgetSavesAndChecksTheAccountName() {
+        val ring = src("RingWidget.kt")
+        assertTrue("ringAccountChanged(provider, RingConfig.accountName(context, id), accounts)" in ring)
+        assertTrue("RingTexts.ACCOUNT_CHANGED" in ring)
+        assertTrue("remove(\"ring_\${id}_account\")" in ring)
+        val config = src("RingWidgetConfigActivity.kt")
+        assertTrue("RingConfig.save(this, widgetId, provider, chosenWindow, accountName)" in config)
+    }
+
     // ---------- agganci nei widget (non eseguibili sulla JVM: si legge il sorgente) ----------
 
     private fun src(name: String): String {

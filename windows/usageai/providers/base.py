@@ -144,7 +144,8 @@ def parse_json(text: str):
 
 
 def number(value) -> float | None:
-    """Unico punto di lettura dei numeri: booleani, NaN e ±Infinity (anche come stringhe) vengono scartati."""
+    """Unico punto di lettura dei numeri: booleani, NaN e ±Infinity (anche come stringhe) e le stringhe con «_»
+    vengono scartati."""
     if isinstance(value, bool):
         return None
     n = None
@@ -154,6 +155,8 @@ def number(value) -> float | None:
         except OverflowError:
             return None
     elif isinstance(value, str):
+        if "_" in value:   # rev. 6, S10: float("1_000") di Python vale 1000, toDoubleOrNull di Kotlin no
+            return None
         try:
             n = float(value)
         except (ValueError, OverflowError):

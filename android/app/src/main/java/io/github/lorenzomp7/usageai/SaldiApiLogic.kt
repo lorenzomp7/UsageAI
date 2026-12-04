@@ -60,7 +60,8 @@ fun moonshotBalance(json: String, currency: String): UsageWindow {
  * team contiene «/» (o è «.» o «..»).
  */
 fun xaiParts(credential: String): Pair<String, String>? {
-    val parts = credential.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+    // rev. 6: gli stessi separatori di xai_parts su Windows, anche lo spazio indivisibile (NBSP)
+    val parts = credential.trim().split(Regex("[ \\t\\r\\n\\f\\u000B\\u00A0]+")).filter { it.isNotEmpty() }
     if (parts.size != 2) return null
     val (team, key) = parts
     if ('/' in team || team == "." || team == "..") return null

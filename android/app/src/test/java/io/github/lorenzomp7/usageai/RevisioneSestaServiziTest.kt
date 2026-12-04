@@ -112,4 +112,44 @@ class RevisioneSestaServiziTest {
         assertEquals("1 (il primo scade il 03/05)", w.note)
         assertEquals(expiry, w.expiresAt)
     }
+
+    // --- S9 S10: tipi strani allineati con Windows ---------------------------------------------------------------
+
+    @Test
+    fun zai_successFalsoSoloSeBooleano() {
+        val now = Instant.parse("2026-04-30T12:00:00Z")
+        val limiti = """"data":{"limits":[{"type":"TOKENS_LIMIT","percentage":42,"unit":3,"number":5}]}"""
+        val (w) = Parsers.zai("""{"success":"false","msg":"x",$limiti}""", now)
+        assertEquals(42.0, w.utilization, 0.0)
+        assertTrue(runCatching { Parsers.zai("""{"success":false,"msg":"x",$limiti}""", now) }.exceptionOrNull()
+            is ApiException)
+    }
+
+    @Test
+    fun windsurf_unBooleanoNonEUnToken() {
+        assertNull(windsurfAuth("""{"devin_session_token":true,"devin_auth1_token":"a","devin_account_id":"b",""" +
+            """"devin_primary_org_id":"c"}"""))
+        assertNull(windsurfAuth("""{"devin_session_token":"s","devin_auth1_token":false,"devin_account_id":"b",""" +
+            """"devin_primary_org_id":"c"}"""))
+        assertEquals("true", windsurfAuth("""{"devin_session_token":"true","devin_auth1_token":"a",""" +
+            """"devin_account_id":"b","devin_primary_org_id":"c"}""")?.session)   // la stringa «true» resta un token
+    }
+
+    @Test
+    fun xai_separatoriUgualiSulleDueApp() {
+        assertEquals("team" to "chiave", xaiParts("team chiave"))
+        assertEquals("team" to "chiave", xaiParts("team\nchiave"))
+        assertEquals("team" to "chiave", xaiParts("team\u00A0chiave"))
+        assertEquals("team" to "chiave", xaiParts("team\t \u00A0chiave"))
+        assertNull(xaiParts("team\u2003chiave"))
+        assertNull(xaiParts("team\u3000chiave"))
+        assertNull(xaiParts("team\u001Cchiave"))
+    }
+
+    @Test
+    fun deepseek_saldoConIlTrattinoBassoNonENumero() {
+        assertTrue(runCatching {
+            Parsers.deepseek("""{"balance_infos":[{"currency":"USD","total_balance":"1_000"}]}""")
+        }.exceptionOrNull() is ApiException)
+    }
 }

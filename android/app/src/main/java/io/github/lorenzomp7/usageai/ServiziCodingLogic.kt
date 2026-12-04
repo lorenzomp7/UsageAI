@@ -350,6 +350,7 @@ fun windsurfAuth(credential: String): WindsurfAuth? {
         for (k in keys) {
             val p = root[k] as? JsonPrimitive ?: continue
             if (p is JsonNull) continue
+            if (!p.isString && p.booleanOrNull != null) continue   // rev. 6: un booleano non è un token (come Windows)
             val v = p.contentOrNull?.trim() ?: continue
             if (v.isNotEmpty()) return v
         }

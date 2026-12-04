@@ -283,3 +283,80 @@ def test_codex_scadenza_dei_reset_senza_fuso():
     now = datetime(2026, 4, 30, 23, 30, tzinfo=timezone.utc)
     data = {"available_count": 1, "credits": [{"status": "available", "expires_at": "2026-05-03T10:00:00"}]}
     assert codex.reset_first_expiry(data, now) == datetime(2026, 5, 3, 10, tzinfo=timezone.utc)
+
+
+# --- S9 S10 e preesistente: tipi strani allineati, .hex controllati, limits di Claude non lista ------------------------
+
+def test_numeri_con_il_trattino_basso_non_sono_numeri():
+    from usageai.providers.base import number
+    assert number("1_000") is None and number("1_0.5") is None
+    assert number("1000") == 1000.0 and number(" 12.5 ") == 12.5
+
+
+def test_deepseek_saldo_con_il_trattino_basso_come_su_android():
+    from usageai.providers import ApiError, deepseek
+    with pytest.raises(ApiError):
+        deepseek.parse({"balance_infos": [{"currency": "USD", "total_balance": "1_000"}]})
+
+
+def test_zai_success_falso_solo_se_booleano():
+    from usageai.providers import ApiError, zai
+    now = datetime(2026, 4, 30, 12, tzinfo=timezone.utc)
+    limiti = {"limits": [{"type": "TOKENS_LIMIT", "percentage": 42, "unit": 3, "number": 5}]}
+    (w,) = zai.parse({"success": "false", "msg": "x", "data": limiti}, now)
+    assert w.utilization == 42
+    with pytest.raises(ApiError):
+        zai.parse({"success": False, "msg": "x", "data": limiti}, now)
+
+
+def test_windsurf_un_booleano_non_e_un_token():
+    from usageai.providers import windsurf
+    assert windsurf.auth('{"devin_session_token": true, "devin_auth1_token": "a", "devin_account_id": "b", '
+                         '"devin_primary_org_id": "c"}') is None
+
+
+@pytest.mark.parametrize("testo, atteso", [
+    ("team chiave", ("team", "chiave")), ("team\nchiave", ("team", "chiave")), ("team chiave", ("team", "chiave")),
+    ("team\t  chiave", ("team", "chiave")), ("team chiave", None), ("team　chiave", None),
+    ("team\x1cchiave", None),
+])
+def test_xai_separatori_uguali_sulle_due_app(testo, atteso):
+    from usageai.providers.saldi_api import xai_parts
+    assert xai_parts(testo) == atteso
+
+
+def _strumento():
+    import sys
+    from pathlib import Path
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools"))
+    return importlib.import_module("controlla_fixture")
+
+
+def test_controlla_fixture_legge_i_hex(tmp_path):
+    cf = _strumento()
+    jwt = "ey" + "JhbGciOiJIUzI1NiJ9.ey" + "JzdWIiOiIxMjM0NTY3ODkwIn0.firma"   # spezzato: niente scansioni di GitHub
+    corpo = b"\x00\x00\x00\x00\x40\x0a\x3e" + jwt.encode() + b"\xff"
+    esadecimale = " ".join(f"{b:02x}" for b in corpo)
+    d = tmp_path / "fixtures" / "windsurf"
+    d.mkdir(parents=True)
+    (d / "x.hex").write_text("# risposta finta\n# di prova\n" + esadecimale[:40] + "\n" + esadecimale[40:] + "\n",
+                             encoding="utf-8")
+    (d / "pulita.hex").write_text("# niente\n00 00 00 00 05 0a 03 61 62 63\n", encoding="utf-8")
+    assert jwt in cf.decodifica_hex((d / "x.hex").read_text(encoding="utf-8"))
+    problemi = cf.controlla(tmp_path / "fixtures")
+    assert problemi == ["fixtures/windsurf/x.hex (decodificato): sembra un token JWT"] or \
+        problemi == ["fixtures\\windsurf\\x.hex (decodificato): sembra un token JWT"]
+
+
+def test_decodifica_hex_salta_i_commenti_e_tollera_cifre_dispari():
+    cf = _strumento()
+    assert cf.decodifica_hex("# 41 42\n  # c\n61 62\n63 6") == "abc"
+    assert cf.decodifica_hex("") == ""
+
+
+@pytest.mark.parametrize("limits", [5, True, {"a": 1}, "testo", 1.5])
+def test_claude_limits_che_non_e_una_lista_non_lancia(limits):
+    from usageai.providers import claude
+    now = datetime(2026, 4, 30, 12, tzinfo=timezone.utc)
+    ws = claude.parse({"limits": limits, "five_hour": {"utilization": 30, "resets_at": "2026-04-30T15:00:00Z"}}, now)
+    assert [w.key for w in ws] == ["claude:five_hour"]

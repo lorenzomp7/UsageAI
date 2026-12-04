@@ -68,7 +68,8 @@ def _flat_windows(data: dict) -> dict[str, Window]:
 
 def _limits_windows(data: dict) -> dict[str, Window]:
     out: dict[str, Window] = {}
-    for item in data.get("limits") or []:
+    limits = data.get("limits")
+    for item in (limits if isinstance(limits, list) else []):   # rev. 6: un «limits» non lista = nessun limite
         if not isinstance(item, dict):
             continue
         pct = _util(item.get("percent"))

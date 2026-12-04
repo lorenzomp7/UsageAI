@@ -1,4 +1,4 @@
-// Mod. 30: app dell'orologio (Wear OS) con il solo riquadro «UsageAI». Riceve i dati dal telefono con la Data Layer,
+// Mod. 30: app dell'orologio (Wear OS) con il riquadro e la complicazione «UsageAI». Riceve i dati dal telefono con la Data Layer,
 // che vuole lo stesso applicationId e la stessa firma dell'app del telefono: la firma la mette il workflow con la
 // stessa chiave (debug.keystore per le prove, la chiave segreta su main). Nessuna credenziale, nessuna rete.
 plugins {
@@ -55,6 +55,9 @@ dependencies {
     implementation("androidx.wear.protolayout:protolayout-expression:1.2.1")
     implementation("androidx.concurrent:concurrent-futures:1.2.0")
     implementation("com.google.android.gms:play-services-wearable:19.0.0")
+    // Sesta tornata (D32): complicazione sul quadrante. 1.2.1 (24/01/2024) è compilata con Kotlin 1.x, quindi va con
+    // Kotlin 2.0.21 e AGP 8.9.1; la 1.3.0 vuole KGP 2.0 o più recente e non serve.
+    implementation("androidx.wear.watchface:watchface-complications-data-source:1.2.1")
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.7.3")
     testImplementation("junit:junit:4.13.2")
 }

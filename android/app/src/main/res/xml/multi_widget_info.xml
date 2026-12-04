@@ -4,6 +4,7 @@
     android:configure="io.github.lorenzomp7.usageai.MultiWidgetConfigActivity"
     android:description="@string/multi_widget_description"
     android:initialLayout="@layout/widget_multi"
+    android:previewImage="@drawable/widget_preview_multi"
     android:minWidth="250dp"
     android:minHeight="40dp"
     android:minResizeWidth="110dp"

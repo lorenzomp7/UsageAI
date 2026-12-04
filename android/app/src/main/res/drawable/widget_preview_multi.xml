@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Anteprima del widget «UsageAI · più servizi» (4×1): quattro anelli. Solo forme, niente testo: sfondo scuro arrotondato come widget_bg,
+     colori dell'app (verde, arancione, rosso). Rev. 6, Q-CI11, D33. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="250dp"
+    android:height="62dp"
+    android:viewportWidth="400"
+    android:viewportHeight="100">
+    <path
+        android:pathData="M22,0 H378 A22,22 0 0,1 400,22 V78 A22,22 0 0,1 378,100 H22 A22,22 0 0,1 0,78 V22 A22,22 0 0,1 22,0 Z"
+        android:fillColor="#E61E2530" />
+    <path
+        android:pathData="M36,28 A22,22 0 1,1 36,72 A22,22 0 1,1 36,28"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M36,28 A22,22 0 1,1 25.4,30.72"
+        android:strokeColor="#FFD2322D"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M67.5,40 H88.5 A3.5,3.5 0 0,1 88.5,47 H67.5 A3.5,3.5 0 0,1 67.5,40 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M67,54 H81 A3,3 0 0,1 81,60 H67 A3,3 0 0,1 67,54 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M136,28 A22,22 0 1,1 136,72 A22,22 0 1,1 136,28"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M136,28 A22,22 0 1,1 115.08,56.8"
+        android:strokeColor="#FFE68C14"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M167.5,40 H188.5 A3.5,3.5 0 0,1 188.5,47 H167.5 A3.5,3.5 0 0,1 167.5,40 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M167,54 H181 A3,3 0 0,1 181,60 H167 A3,3 0 0,1 167,54 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M236,28 A22,22 0 1,1 236,72 A22,22 0 1,1 236,28"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M236,28 A22,22 0 0,1 242.8,70.92"
+        android:strokeColor="#FF2EA043"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M267.5,40 H288.5 A3.5,3.5 0 0,1 288.5,47 H267.5 A3.5,3.5 0 0,1 267.5,40 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M267,54 H281 A3,3 0 0,1 281,60 H267 A3,3 0 0,1 267,54 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M336,28 A22,22 0 1,1 336,72 A22,22 0 1,1 336,28"
+        android:strokeColor="#33FFFFFF"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M336,28 A22,22 0 0,1 356.92,43.2"
+        android:strokeColor="#FF2EA043"
+        android:strokeWidth="8"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M367.5,40 H388.5 A3.5,3.5 0 0,1 388.5,47 H367.5 A3.5,3.5 0 0,1 367.5,40 Z"
+        android:fillColor="#59FFFFFF" />
+    <path
+        android:pathData="M367,54 H381 A3,3 0 0,1 381,60 H367 A3,3 0 0,1 367,54 Z"
+        android:fillColor="#59FFFFFF" />
+</vector>

@@ -36,7 +36,7 @@ fun drawMulti(
     shown.take(cols * rows).forEachIndexed { i, slot ->
         val left = (i % cols) * cellW
         val top = (i / cols) * cellH
-        drawSlot(canvas, RectF(left, top, left + cellW, top + cellH), look, slot, now, slot.provider in errors, minTextPx)
+        drawSlot(canvas, RectF(left, top, left + cellW, top + cellH), look, slot, now, slotHasError(slot, errors), minTextPx)
     }
     return bmp
 }

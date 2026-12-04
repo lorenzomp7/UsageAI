@@ -1,0 +1,120 @@
+"""Sesta tornata, CI (rev. 6 Q-CI1…11, D34): Sentinella, percorsi, pubblicazione solo se cambia l'app, utf-8,
+azioni fissate a uno SHA, .gitignore. Si legge il testo dei file dalla radice della repo."""
+
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+WF = ROOT / ".github" / "workflows"
+WORKFLOWS = ("build-android.yml", "build-windows.yml", "sentinella.yml")
+
+
+def leggi(nome: str) -> str:
+    return (WF / nome).read_text(encoding="utf-8")
+
+
+def righe_uses(nome: str) -> list[str]:
+    return [r.strip() for r in leggi(nome).splitlines() if re.match(r"\s*(-\s+)?uses:", r)]
+
+
+def test_azioni_fissate_a_uno_sha():
+    for nome in WORKFLOWS:
+        uses = righe_uses(nome)
+        assert uses, nome
+        for r in uses:
+            # «uses: owner/azione@<40 cifre esadecimali> # vX.Y.Z»: la versione leggibile resta nel commento.
+            assert re.search(r"@[0-9a-f]{40}\s+#\s*v\d+\.\d+\.\d+\s*$", r), f"{nome}: {r}"
+
+
+def test_stesse_azioni_stesso_sha():
+    # La stessa azione ha lo stesso SHA in tutti e tre i workflow (si aggiornano insieme).
+    visti: dict[str, str] = {}
+    for nome in WORKFLOWS:
+        for r in righe_uses(nome):
+            azione, sha = re.search(r"uses:\s*([^@\s]+)@([0-9a-f]{40})", r).groups()
+            assert visti.setdefault(azione, sha) == sha, f"{azione}: SHA diversi"
+    assert visti["actions/checkout"] == "11d5960a326750d5838078e36cf38b85af677262"
+
+
+def test_pricing_json_nei_percorsi_di_build_windows_e_della_sentinella():
+    w = leggi("build-windows.yml")
+    push = re.search(r"push:\s*\n\s*branches:.*\n\s*paths:\s*(\[.*\])", w).group(1)
+    pr = re.search(r"pull_request:\s*\n\s*paths:\s*(\[.*\])", w).group(1)
+    assert '"pricing.json"' in push and '"pricing.json"' in pr
+    s = leggi("sentinella.yml")
+    assert 'check build-windows.yml "windows fixtures tools pricing.json .github/workflows/build-windows.yml"' in s
+    # Android: gli stessi percorsi di build-android.yml (niente tools/, che non fa partire quella build).
+    assert 'check build-android.yml "android fixtures .github/workflows/build-android.yml"' in s
+
+
+def test_sentinella_non_rilancia_una_build_gia_fallita():
+    s = leggi("sentinella.yml")
+    assert "conclusion" in s and "già fallita" in s
+    assert "--json headSha,status,conclusion" in s
+    # Il controllo viene prima dell'avvio della build.
+    assert s.index("già fallita") < s.index('gh workflow run "$workflow"')
+    assert "di solito poche volte al giorno" in s
+
+
+def test_note_della_build_lette_in_utf8():
+    for nome in ("build-android.yml", "build-windows.yml"):
+        righe = [r for r in leggi(nome).splitlines() if 'subprocess.run(["git", "log"' in r]
+        assert len(righe) == 1, nome
+        assert 'encoding="utf-8"' in righe[0], nome
+
+
+def test_pubblicazione_solo_se_cambia_l_app():
+    for nome, file_json, job in (
+        ("build-android.yml", "update-android.json", "firma-pubblica"),
+        ("build-windows.yml", "update-windows.json", "pubblica"),
+    ):
+        w = leggi(nome)
+        assert re.search(r"workflow_dispatch:\s*\n\s*inputs:\s*\n\s*forza:", w), nome
+        assert "name: Serve pubblicare?" in w and "id: serve" in w, nome
+        assert "fetch-depth: 0" in w, nome
+        assert file_json in w.split("name: Serve pubblicare?")[1].split("- name:")[0], nome
+        assert "pubblica: ${{ steps.serve.outputs.pubblica }}" in w, nome
+        blocco_job = w.split(f"\n  {job}:\n")[1]
+        # «if:» su una riga o piegato su più righe («if: >-» e le righe più rientrate sotto).
+        condizione = re.search(r"\n    if: (.*(?:\n      .*)*)", blocco_job).group(1)
+        assert "needs.build.outputs.pubblica != 'false'" in condizione, nome
+
+
+def test_gitignore_orologio_e_debug_keystore():
+    gi = (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+    assert "android/wear/build/" in gi
+    assert gi.index("android/wear/build/") == gi.index("android/app/build/") + 1
+    if shutil.which("git") is None or not (ROOT / ".git").exists():
+        pytest.skip("git non disponibile")
+    r = subprocess.run(["git", "check-ignore", "-q", "android/app/debug.keystore"], cwd=ROOT)
+    assert r.returncode == 1, "debug.keystore non deve essere ignorato (serve per le prove e per DEBUG_CERT_SHA256)"
+
+
+def comandi_sostituiti(nome: str) -> list[str]:
+    """Ogni «$(gh …)» e «$(python …)» di un workflow, con le righe di continuazione («\\» a fine riga)."""
+    righe = leggi(nome).splitlines()
+    out = []
+    for i, r in enumerate(righe):
+        if re.search(r"\$\((gh|python3?)\s", r):
+            cmd = [r]
+            while cmd[-1].rstrip().endswith("\\") and i + len(cmd) < len(righe):
+                cmd.append(righe[i + len(cmd)])
+            out.append("\n".join(cmd))
+    return out
+
+
+def test_sostituzioni_senza_ritorno_a_capo_di_windows():
+    # Revisione B3, punto 1: su windows-latest python.exe (e gh) scrivono "\r\n" e la bash di Git non toglie "\r":
+    # «abc1234\r» non è un commit e «Serve pubblicare?» pubblicava sempre. Ogni $(…) toglie il "\r".
+    trovati = 0
+    for nome in WORKFLOWS:
+        for cmd in comandi_sostituiti(nome):
+            trovati += 1
+            assert "tr -d '\\r'" in cmd, f"{nome}: {cmd}"
+            if "python" in cmd.split("$(", 1)[1][:10]:
+                assert "print(" not in cmd and "sys.stdout.write(" in cmd, f"{nome}: {cmd}"
+    assert trovati >= 5

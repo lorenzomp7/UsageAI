@@ -132,7 +132,7 @@ class MultiWidget : AppWidgetProvider() {
         /** Il testo dentro la Bitmap non segue la scala dei caratteri: lo leggono i lettori di schermo da qui. */
         private fun describe(slots: List<MultiSlot>, errors: Set<String>, now: Instant): String = slots.joinToString("; ") { slot ->
             val (name, sub) = slotCaption(slot, now)
-            val service = if (slot.provider in errors) "$name (errore all'ultimo controllo)" else name
+            val service = if (slotHasError(slot, errors)) "$name (errore all'ultimo controllo)" else name
             val w = slot.window
             if (w == null) "$service: $sub" else "$service, ${w.label}: ${pctLabel(w.utilization)}, reset $sub"
         }

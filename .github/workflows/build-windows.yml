@@ -3,10 +3,15 @@ name: Build Windows
 on:
   push:
     branches: [main, main_claude]
-    paths: ["windows/**", "fixtures/**", "tools/**", ".github/workflows/build-windows.yml"]
+    paths: ["windows/**", "fixtures/**", "tools/**", "pricing.json", ".github/workflows/build-windows.yml"]
   pull_request:
-    paths: ["windows/**", "fixtures/**", "tools/**"]
+    paths: ["windows/**", "fixtures/**", "tools/**", "pricing.json"]
   workflow_dispatch:
+    inputs:
+      forza:
+        description: "Pubblica anche senza modifiche all'app"
+        type: boolean
+        default: false
 
 # Sola lettura: solo il job che pubblica può scrivere nella release.
 permissions:
@@ -18,18 +23,62 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+# Azioni fissate a uno SHA (rev. 6, Q-CI9): la versione è nel commento accanto. Si aggiornano a mano, tutte insieme
+# e uguali nei tre workflow, con lo SHA del tag preso da «git ls-remote --tags» (per i tag annotati la riga «^{}»).
 jobs:
   build:
     runs-on: windows-latest
+    # Rev. 6 (Q-CI3, D34): «false» quando l'app non è cambiata dal commit pubblicato (il job pubblica allora non parte).
+    outputs:
+      pubblica: ${{ steps.serve.outputs.pubblica }}
     defaults:
       run:
         working-directory: windows
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          fetch-depth: 0     # tutta la storia: serve a «Serve pubblicare?» per confrontare con il commit pubblicato
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
           python-version: "3.12"
+
+      # Rev. 6 (Q-CI3, D34): si pubblica solo se l'app è cambiata rispetto al commit pubblicato (campo «commit» di
+      # update-windows.json). Test, fixture, strumenti, pricing.json e workflow da soli compilano e provano, ma non
+      # producono un exe nuovo con l'avviso d'aggiornamento. «Run workflow» con «forza» pubblica comunque. Quando non
+      # si sa (JSON o commit mancante) si pubblica. I percorsi che non esistono non danno errore.
+      - name: Serve pubblicare?
+        id: serve
+        if: github.ref == 'refs/heads/main'
+        shell: bash
+        working-directory: .
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FORZA: ${{ inputs.forza && 'true' || 'false' }}
+        run: |
+          set -euo pipefail
+          percorsi=(windows/usageai windows/main.py windows/barra.py windows/assets windows/requirements.txt)
+          pubblica=true
+          commit=""
+          if [ "$FORZA" = "true" ]; then
+            echo "::notice::«forza»: pubblico anche senza modifiche all'app"
+          else
+            if gh release download ultima-build --pattern update-windows.json --output pubblicato-prima.json 2>/dev/null; then
+              # Senza a capo e senza «\r»: su windows-latest python.exe scrive «\r\n» e la bash di Git non toglie il «\r»
+              # (revisione B3): «abc1234\r» non sarebbe un commit e si pubblicherebbe sempre.
+              commit=$(python -c 'import json, sys; v = json.load(open("pubblicato-prima.json", encoding="utf-8")).get("commit", ""); sys.stdout.write(v if isinstance(v, str) else "")' | tr -d '\r' || true)
+              rm -f pubblicato-prima.json
+            fi
+            if [ -z "$commit" ] || ! git cat-file -e "${commit}^{commit}" 2>/dev/null; then
+              echo "Commit pubblicato sconosciuto (${commit:-nessuno}): pubblico."
+            elif git diff --quiet "$commit" HEAD -- "${percorsi[@]}"; then
+              pubblica=false
+              echo "::notice::Nessuna modifica all'app dal commit pubblicato $commit: niente EXE nuovo"
+            else
+              echo "L'app è cambiata dal commit pubblicato $commit: pubblico."
+            fi
+          fi
+          echo "pubblica=$pubblica" >> "$GITHUB_OUTPUT"
 
       - name: Dipendenze
         run: |
@@ -162,7 +211,7 @@ jobs:
           import datetime, hashlib, json, os, subprocess
           with open("dist/UsageAI.exe", "rb") as f:
               sha = hashlib.sha256(f.read()).hexdigest()
-          notes = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True).stdout.strip()
+          notes = subprocess.run(["git", "log", "-1", "--format=%s"], capture_output=True, text=True, encoding="utf-8").stdout.strip()
           repo = os.environ["GITHUB_REPOSITORY"]
           info = {
               "build": int(os.environ["GITHUB_RUN_NUMBER"]),
@@ -178,7 +227,7 @@ jobs:
           print(json.dumps(info, ensure_ascii=False, indent=2))
           EOF
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: UsageAI-windows
           path: |
@@ -188,7 +237,7 @@ jobs:
   # Pubblica nella release: solo su main, unico job con il permesso di scrittura.
   pubblica:
     needs: build
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.pubblica != 'false'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -197,9 +246,8 @@ jobs:
         working-directory: windows
         shell: bash
     steps:
-      - uses: actions/checkout@v4
-
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: UsageAI-windows
           path: windows

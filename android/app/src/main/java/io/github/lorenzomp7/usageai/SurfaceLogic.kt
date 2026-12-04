@@ -39,22 +39,24 @@ fun overThreshold(windows: List<UsageWindow>, settings: AlertSettings): Boolean 
 }
 
 /**
- * Finestra da mostrare nel widget ad anello. [windowKey] vuota = la più critica del servizio;
- * se la finestra scelta non c'è più (o è solo informativa) si ripiega sulla più critica del servizio.
+ * Finestra da mostrare nel widget ad anello. [provider] è un servizio («claude»: solo l'account principale) o un
+ * account in più («claude:@2»: solo le sue finestre), come windowOwner (rev. 6, A5). [windowKey] vuota = la più
+ * critica; se la finestra scelta non c'è più (o è solo informativa) si ripiega sulla più critica.
  */
 fun ringPick(provider: String, windowKey: String, windows: List<UsageWindow>, now: Instant): UsageWindow? {
     if (windowKey.isNotEmpty()) {
-        val chosen = windows.firstOrNull { it.provider == provider && it.key == windowKey && !it.isInfo }
+        val chosen = windows.firstOrNull { windowOwner(it) == provider && it.key == windowKey && !it.isInfo }
         if (chosen != null) return chosen
     }
-    return mostCriticalOf(provider, windows, now)
+    return mostCriticalOfOwner(provider, windows, now)
 }
 
-/** Prima riga del widget ad anello: il nome del servizio, con «⚠ » davanti se il servizio è in errore. */
-fun ringService(provider: String, errors: Map<String, String>): String {
-    val name = PROVIDER_NAMES[provider] ?: provider
-    return if (provider in errors) "⚠ $name" else name
-}
+/**
+ * Prima riga del widget ad anello: [name] (il servizio, o «Claude · Lavoro» per un account in più), con «⚠ »
+ * davanti se l'ultimo controllo di [provider] è fallito.
+ */
+fun ringService(provider: String, errors: Map<String, String>, name: String = PROVIDER_NAMES[provider] ?: provider): String =
+    if (provider in errors) "⚠ $name" else name
 
 /** Testi fissi del widget ad anello e del riquadro (provati in RiquadroWidgetTest: devono stare nel 2×2). */
 object RingTexts {
@@ -66,6 +68,7 @@ object RingTexts {
     const val NOT_CONFIGURED = "Non configurato"
     const val SERVICE_OFF = "Servizio spento"
     const val NONE_ACTIVE = "Nessuno attivo"   // mod. 63: «il più critico» senza servizi configurati e accesi
+    const val ACCOUNT_CHANGED = "Account cambiato"   // revisione B3, punto 5: l'account scelto ha un altro nome
 }
 
 /** Motivo di criticità in forma breve per il 2×2 («finisce prima del reset» → «prima del reset»). */

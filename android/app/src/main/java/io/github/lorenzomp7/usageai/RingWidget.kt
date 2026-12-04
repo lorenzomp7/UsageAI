@@ -17,8 +17,8 @@ import java.time.Instant
 import kotlin.math.roundToInt
 
 /**
- * Widget 2×2 «UsageAI · servizio» (mod. 23): un solo servizio con anello percentuale, oppure
- * il più critico fra tutti i servizi (mod. 63). Si sceglie in RingWidgetConfigActivity; un tocco aggiorna.
+ * Widget 2×2 «UsageAI · servizio» (mod. 23): un solo servizio con anello percentuale, un account in più (mod. 60)
+ * oppure il più critico fra tutti i servizi (mod. 63). Si sceglie in RingWidgetConfigActivity; un tocco aggiorna.
  */
 class RingWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
@@ -71,20 +71,30 @@ class RingWidget : AppWidgetProvider() {
             }
 
             val store = Store(context)
-            val name = PROVIDER_NAMES[provider] ?: provider
+            // mod. 60: anche un account in più («claude:@2»): nome «Claude · Lavoro», acceso se lo è il suo servizio.
+            // Un account tolto non ha più credenziale: «Non configurato».
+            val accounts = ContiPrefs.list(context)
+            val name = ownerName(provider, accounts)
             if (!store.hasCredential(provider)) {
                 showMessage(context, views, id, side, name, RingTexts.NOT_CONFIGURED)
                 manager.updateAppWidget(id, views)
                 return
             }
-            if (!store.isEnabled(provider)) {
+            if (!store.isEnabled(accountBase(provider))) {
                 showMessage(context, views, id, side, name, RingTexts.SERVICE_OFF)
+                manager.updateAppWidget(id, views)
+                return
+            }
+            // Revisione B3, punto 5: account tolto e riaggiunto con lo stesso numero (o rinominato): si sceglie di
+            // nuovo (il tocco apre la scelta, con quell'account già selezionato) invece di mostrarne un altro in silenzio.
+            if (ringAccountChanged(provider, RingConfig.accountName(context, id), accounts)) {
+                showMessage(context, views, id, side, name, RingTexts.ACCOUNT_CHANGED)
                 manager.updateAppWidget(id, views)
                 return
             }
 
             val now = Instant.now()
-            val service = ringService(provider, store.errors)
+            val service = ringService(provider, store.errors, name)
             val w = ringPick(provider, RingConfig.window(context, id), store.lastWindows, now)
             views.setTextViewText(R.id.ring_label, service)
             if (w == null) {
@@ -108,7 +118,9 @@ class RingWidget : AppWidgetProvider() {
             val store = Store(context)
             val now = Instant.now()
             // Senza servizi configurati e accesi non c'è niente da aggiornare: il tocco apre l'app, dove si accendono.
-            val active = SERVICES.filter { store.isEnabled(it.id) && store.hasCredential(it.id) }.map { it.id }.toSet()
+            // Rev. 6 A5: anche gli account in più, e ogni finestra conta per chi la possiede (windowOwner).
+            val active = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) && store.hasCredential(it.id) }
+                .map { it.id }.toSet()
             if (active.isEmpty()) {
                 showMessage(context, views, id, side, "Il più critico", RingTexts.NONE_ACTIVE)
                 views.setTextViewText(R.id.ring_sub, "Tocca per aprire")
@@ -116,9 +128,9 @@ class RingWidget : AppWidgetProvider() {
                 manager.updateAppWidget(id, views)
                 return
             }
-            val w = ringPickAny(store.lastWindows.filter { it.provider in active }, now)
-            // «⚠» come per il servizio singolo: l'ultimo controllo di quel servizio non è andato a buon fine.
-            val title = if (w != null && w.provider in store.errors) "⚠ Il più critico" else "Il più critico"
+            val w = ringPickAny(store.lastWindows.filter { windowOwner(it) in active }, now)
+            // «⚠» come per il servizio singolo: l'ultimo controllo di chi possiede la finestra non è andato a buon fine.
+            val title = if (w != null && errorMark(w, store.errors.keys).isNotEmpty()) "⚠ Il più critico" else "Il più critico"
             views.setTextViewText(R.id.ring_label, title)
             if (w == null) {
                 views.setTextViewText(R.id.ring_window, "")
@@ -223,23 +235,28 @@ object RingConfig {
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
-    /** Servizio scelto ([RING_ANY] = il più critico fra tutti), o null se il widget non è ancora configurato. */
+    /** Servizio o account scelto («claude:@2»; [RING_ANY] = il più critico fra tutti), o null se non è ancora configurato. */
     fun provider(context: Context, id: Int): String? = prefs(context).getString("ring_${id}_provider", null)
 
     /** Chiave della finestra scelta; vuota = la più critica. */
     fun window(context: Context, id: Int): String = prefs(context).getString("ring_${id}_window", null) ?: ""
 
-    fun save(context: Context, id: Int, provider: String, windowKey: String) {
-        prefs(context).edit()
+    /** Nome dell'account in più scelto («Lavoro»), o null per un servizio o per una configurazione di prima. */
+    fun accountName(context: Context, id: Int): String? = prefs(context).getString("ring_${id}_account", null)
+
+    fun save(context: Context, id: Int, provider: String, windowKey: String, accountName: String? = null) {
+        val e = prefs(context).edit()
             .putString("ring_${id}_provider", provider)
             .putString("ring_${id}_window", windowKey)
-            .commit()
+        if (accountName != null) e.putString("ring_${id}_account", accountName) else e.remove("ring_${id}_account")
+        e.commit()
     }
 
     fun remove(context: Context, id: Int) {
         prefs(context).edit()
             .remove("ring_${id}_provider")
             .remove("ring_${id}_window")
+            .remove("ring_${id}_account")
             .apply()
     }
 }

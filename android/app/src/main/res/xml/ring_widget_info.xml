@@ -3,6 +3,7 @@
     android:configure="io.github.lorenzomp7.usageai.RingWidgetConfigActivity"
     android:description="@string/ring_widget_description"
     android:initialLayout="@layout/widget_ring"
+    android:previewImage="@drawable/widget_preview_ring"
     android:minWidth="110dp"
     android:minHeight="110dp"
     android:targetCellWidth="2"

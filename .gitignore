@@ -14,6 +14,7 @@ windows/build-barra/
 android/.gradle/
 android/build/
 android/app/build/
+android/wear/build/
 android/local.properties
 android/.idea/
 *.iml

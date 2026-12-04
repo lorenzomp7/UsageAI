@@ -1,7 +1,9 @@
 package io.github.lorenzomp7.usageai.wear
 
+import android.content.ComponentName
 import android.content.Context
 import androidx.wear.tiles.TileService
+import androidx.wear.watchface.complications.datasource.ComplicationDataSourceUpdateRequester
 import com.google.android.gms.wearable.DataEvent
 import com.google.android.gms.wearable.DataEventBuffer
 import com.google.android.gms.wearable.DataMapItem
@@ -40,7 +42,7 @@ object DatiOrologioPrefs {
 
 /**
  * Mod. 30: riceve dalla Data Layer il DataItem /usageai/finestre del telefono (stesso applicationId, stessa firma),
- * lo salva e chiede all'orologio di ridisegnare il riquadro «UsageAI».
+ * lo salva e chiede all'orologio di ridisegnare il riquadro e la complicazione «UsageAI».
  */
 class DatiOrologioService : WearableListenerService() {
     override fun onDataChanged(dataEvents: DataEventBuffer) {
@@ -62,6 +64,12 @@ class DatiOrologioService : WearableListenerService() {
         }
         if (cambiato) {
             runCatching { TileService.getUpdater(this).requestUpdate(TileOrologioService::class.java) }
+            // Sesta tornata (D32): anche la complicazione sul quadrante, solo quando arrivano dati (niente giri periodici).
+            runCatching {
+                ComplicationDataSourceUpdateRequester
+                    .create(this, ComponentName(this, ComplicazioneOrologioService::class.java))
+                    .requestUpdateAll()
+            }
         }
     }
 }

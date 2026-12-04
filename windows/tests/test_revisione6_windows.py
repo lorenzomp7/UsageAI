@@ -451,3 +451,50 @@ def test_server_locale_porta_esclusiva_su_windows(tmp_path, monkeypatch):
         assert s.socket.getsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE) != 0
     finally:
         s.server_close()
+
+
+# ---------- 6. SHA-256 mostrato e aggiornamento nelle ore di silenzio (W8, D9, D12) ----------
+
+from usageai import updater   # noqa: E402
+
+SHA = "0123456789abcdef" * 4
+EXE = "https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/UsageAI.exe"
+
+
+def _info(build=456):
+    return updater.parse_update({"build": build, "sha256": SHA, "exe": EXE, "notes": ""})
+
+
+def test_testo_impronta_ha_le_64_cifre_e_il_comando():
+    titolo, testo = updater.testo_impronta(_info())
+    assert titolo == "UsageAI: controlla il file scaricato"
+    assert SHA in testo and "certutil -hashfile UsageAI.exe SHA256" in testo and "456" in testo
+    assert app_mod._utf16_len(testo) <= app_mod.TRAY_TEXT_MAX
+
+
+def test_scarica_mostra_l_impronta(tmp_path, monkeypatch):
+    a, tray = app_finta(tmp_path, monkeypatch, [], {})
+    a.update_info = _info()
+    aperti = []
+    monkeypatch.setattr(app_mod.webbrowser, "open", aperti.append)
+    a.open_update()
+    assert aperti == [EXE]
+    assert [t for t, _ in tray.notes] == ["UsageAI: controlla il file scaricato"]
+    assert SHA in tray.notes[0][1]
+
+
+def test_nuova_versione_nelle_ore_di_silenzio_va_in_coda(tmp_path, monkeypatch):
+    import json
+    a, tray = app_finta(tmp_path, monkeypatch, [], {})
+    a.settings.quiet_enabled, a.settings.quiet_start, a.settings.quiet_end = True, 23, 7
+    notte = datetime(2026, 12, 4, 2, 0).astimezone()   # le 02:00 locali
+    assert updater.check(a, tmp_path, lambda: _info(), current=400, now=notte)["build"] == 456
+    assert tray.notes == []   # niente fumetto di notte
+    coda = json.loads((storage.data_dir() / "silenzio.json").read_text(encoding="utf-8"))
+    voci = coda if isinstance(coda, list) else coda.get("queue", coda.get("items", []))
+    assert [e["key"] for e in voci] == ["aggiornamento:456"]
+    # di giorno arriva subito
+    b, tray_b = app_finta(tmp_path / "giorno", monkeypatch, [], {})
+    giorno = datetime(2026, 12, 4, 12, 0).astimezone()
+    updater.check(b, tmp_path / "giorno", lambda: _info(457), current=400, now=giorno)
+    assert [t for t, _ in tray_b.notes] == ["UsageAI: nuova versione"]

@@ -66,6 +66,10 @@ class FakeApp:
     def notify(self, title, text):
         self.notes.append((title, text))
 
+    def deliver(self, alerts, now):   # rev. 6, D12: l'avviso passa dalle ore di silenzio
+        for a in alerts:
+            self.notify(a.title, a.text)
+
     def refresh_tray(self):
         self.refreshed += 1
 

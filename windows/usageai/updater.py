@@ -10,9 +10,11 @@ import json
 import logging
 import re
 import urllib.request
+from datetime import datetime, timezone
 from pathlib import Path
 
 from . import storage
+from .core import Alert
 
 UPDATE_URL = "https://github.com/lorenzomp7/UsageAI/releases/download/ultima-build/update-windows.json"
 EXE_PREFIX = "https://github.com/lorenzomp7/UsageAI/releases/download/"
@@ -64,6 +66,13 @@ def menu_text(info: dict | None) -> str | None:
     return f"Nuova versione disponibile (build {info['build']}): scarica" if info else None
 
 
+def testo_impronta(info: dict) -> tuple[str, str]:
+    """Fumetto dopo «scarica» (rev. 6, D9): l'impronta SHA-256 dell'exe pubblicato e come controllarla."""
+    return ("UsageAI: controlla il file scaricato",
+            f"Impronta SHA-256 di UsageAI.exe (build {info['build']}): {info['sha256']}. "
+            "Per controllarla: certutil -hashfile UsageAI.exe SHA256")
+
+
 def _notified(folder: Path) -> int:
     try:
         v = json.loads((folder / NOTIFIED_FILE).read_text(encoding="utf-8")).get("notified_build", 0)
@@ -72,8 +81,10 @@ def _notified(folder: Path) -> int:
     return v if isinstance(v, int) and not isinstance(v, bool) else 0
 
 
-def check(app, folder: Path | None = None, fetch_fn=fetch, current: int | None = None) -> dict | None:
-    """Un controllo: se c'è una build più nuova la segna nell'app e notifica una volta sola per build."""
+def check(app, folder: Path | None = None, fetch_fn=fetch, current: int | None = None,
+          now: datetime | None = None) -> dict | None:
+    """Un controllo: se c'è una build più nuova la segna nell'app e notifica una volta sola per build.
+    L'avviso passa da app.deliver (rev. 6, D12): nelle ore di silenzio va in coda come gli altri."""
     info = fetch_fn()
     if not info or not is_newer(info, current_build() if current is None else current):
         return None
@@ -81,9 +92,9 @@ def check(app, folder: Path | None = None, fetch_fn=fetch, current: int | None =
     app.update_info = info
     app.refresh_tray()
     if _notified(folder) < info["build"]:
-        app.notify("UsageAI: nuova versione",
-                   f"Build {info['build']} pronta: dal menu dell'icona scegli «Nuova versione disponibile» "
-                   "per scaricarla.")
+        app.deliver([Alert(f"aggiornamento:{info['build']}", "UsageAI: nuova versione",
+                           f"Build {info['build']} pronta: dal menu dell'icona scegli «Nuova versione disponibile» "
+                           "per scaricarla.")], now or datetime.now(timezone.utc))
         try:
             (folder / NOTIFIED_FILE).write_text(json.dumps({"notified_build": info["build"]}), encoding="utf-8")
         except OSError:

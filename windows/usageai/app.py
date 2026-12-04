@@ -493,6 +493,8 @@ class UsageApp:
     def open_update(self, *_):
         if self.update_info:
             webbrowser.open(self.update_info["exe"])
+            log.info("impronta attesa %s", self.update_info["sha256"])
+            self.notify(*updater.testo_impronta(self.update_info))   # rev. 6, D9
 
     # ---------- registro diagnostico (mod. 41) ----------
 

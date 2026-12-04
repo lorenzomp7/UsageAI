@@ -127,6 +127,10 @@ data class Alert(val key: String, val title: String, val text: String, val criti
 
 // ---------- utilità ----------
 
+/** Grammatica di [parseInstant], compilata una volta (la stessa di _DATA_ORA in core.py). */
+private val ISO_DATA_ORA = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?)?" +
+    "(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?")
+
 /**
  * Data e ora ISO 8601 → Instant; null se non lo è. Rev. 6 (revisione di B1, punto 3): la stessa grammatica di
  * core.parse_datetime su Windows, per avere lo stesso risultato sulle due app: data AAAA-MM-GG; poi, facoltative,
@@ -136,8 +140,7 @@ data class Alert(val key: String, val title: String, val text: String, val criti
  */
 fun parseInstant(value: String?): Instant? {
     if (value.isNullOrBlank()) return null
-    val m = Regex("([0-9]{4})-([0-9]{2})-([0-9]{2})(?:[T ]([0-9]{2}):([0-9]{2})(?::([0-9]{2})(?:\\.([0-9]{1,9}))?)?)?" +
-        "(Z|[+-][0-9]{2}(?::?[0-9]{2})?)?").matchEntire(value.trim()) ?: return null
+    val m = ISO_DATA_ORA.matchEntire(value.trim()) ?: return null
     val g = m.groupValues
     val zona = g[8]
     var offset: ZoneOffset = ZoneOffset.UTC

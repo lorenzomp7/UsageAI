@@ -24,21 +24,37 @@ sealed class CredentialRead {
 }
 
 /**
- * Vero solo per gli errori di decifratura che non passano da soli: tag GCM sbagliato (chiave diversa), chiave non
- * recuperabile o non valida, dato salvato rovinato o in un formato non valido (Base64, IV mancante). Gli altri
- * (KeyStoreException, ProviderException…) sono passeggeri.
+ * Vero per gli errori di decifratura che non passano da soli (rev. 6, revisione):
+ * - tag GCM sbagliato (AEADBadTagException: chiave diversa, telefono nuovo) o padding non valido (BadPaddingException);
+ * - dato salvato rovinato o in un formato non valido (IllegalArgumentException: Base64, IV mancante);
+ * - configurazione del dispositivo (NoSuchAlgorithmException, NoSuchPaddingException, InvalidAlgorithmParameterException);
+ * - chiave invalidata (KeyPermanentlyInvalidatedException di Android, riconosciuta per nome: questo file è puro).
+ * Gli altri sono passeggeri fino al limite di controlli di fila: IllegalBlockSizeException, UnrecoverableKeyException
+ * e InvalidKeyException semplice il Keystore le lancia anche per errori temporanei. [transientHint] è l'indicazione
+ * del Keystore da Android 13 (KeyStoreException.isTransientFailure della causa; null se non c'è): «false» rende
+ * permanente subito, «true» non toglie mai i casi certi sopra.
  */
-fun isPermanentDecryptError(e: Throwable): Boolean =
-    e is javax.crypto.AEADBadTagException || e is java.security.UnrecoverableKeyException ||
-        e is java.security.InvalidKeyException || e is IllegalArgumentException
+fun isPermanentDecryptError(e: Throwable, transientHint: Boolean? = null): Boolean {
+    val certo = e is javax.crypto.BadPaddingException || e is IllegalArgumentException ||
+        e is java.security.NoSuchAlgorithmException || e is javax.crypto.NoSuchPaddingException ||
+        e is java.security.InvalidAlgorithmParameterException || isKeyPermanentlyInvalidated(e)
+    return certo || transientHint == false
+}
 
-/** Legge [saved] (null = niente di salvato, senza decifrare) e classifica l'errore di [decrypt]. */
-inline fun readSavedCredential(saved: String?, decrypt: (String) -> String): CredentialRead {
+/** KeyPermanentlyInvalidatedException di Android (o una sua sottoclasse), riconosciuta per nome semplice. */
+fun isKeyPermanentlyInvalidated(e: Throwable): Boolean =
+    generateSequence<Class<*>>(e.javaClass) { it.superclass }.any { it.simpleName == "KeyPermanentlyInvalidatedException" }
+
+/**
+ * Legge [saved] (null = niente di salvato, senza decifrare) e classifica l'errore di [decrypt]; [transientHint] dà
+ * l'indicazione del Keystore per l'eccezione (vedi [isPermanentDecryptError]).
+ */
+inline fun readSavedCredential(saved: String?, transientHint: (Throwable) -> Boolean? = { null }, decrypt: (String) -> String): CredentialRead {
     if (saved == null) return CredentialRead.Missing
     return try {
         CredentialRead.Readable(decrypt(saved))
     } catch (e: Exception) {
-        if (isPermanentDecryptError(e)) CredentialRead.Unreadable else CredentialRead.Failed(e.javaClass.simpleName)
+        if (isPermanentDecryptError(e, transientHint(e))) CredentialRead.Unreadable else CredentialRead.Failed(e.javaClass.simpleName)
     }
 }
 

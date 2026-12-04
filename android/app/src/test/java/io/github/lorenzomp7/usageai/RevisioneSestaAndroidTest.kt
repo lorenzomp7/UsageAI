@@ -40,15 +40,32 @@ class RevisioneSestaAndroidTest {
         assertFalse("cursor" in p.unreadable || p.readable.any { it.first == "cursor" } || p.failed.any { it.first == "cursor" })
     }
 
-    @Test fun soloGliErroriPermanentiRendonoLaCredenzialeNonLeggibile() {
-        for (e in listOf(javax.crypto.AEADBadTagException("tag"), java.security.UnrecoverableKeyException("chiave"),
-                java.security.InvalidKeyException("chiave"), IllegalArgumentException("bad base-64"))) {
+    /** Stesso nome semplice della classe di Android (il file della logica è puro: si riconosce per nome). */
+    private class KeyPermanentlyInvalidatedException : java.security.InvalidKeyException("chiave invalidata")
+
+    @Test fun classificazioneDegliErroriDiDecifratura() {
+        // Permanenti subito: chiave diversa, dato rovinato o non valido, configurazione del dispositivo, chiave invalidata.
+        for (e in listOf(javax.crypto.AEADBadTagException("tag"), javax.crypto.BadPaddingException("padding"),
+                IllegalArgumentException("bad base-64"), java.security.NoSuchAlgorithmException("AES/GCM"),
+                javax.crypto.NoSuchPaddingException("NoPadding"), java.security.InvalidAlgorithmParameterException("iv"),
+                KeyPermanentlyInvalidatedException())) {
             assertTrue(e.javaClass.simpleName, isPermanentDecryptError(e))
         }
-        for (e in listOf(java.security.KeyStoreException("occupato"), java.security.ProviderException("keystore2"),
-                IllegalStateException("x"), java.io.IOException("x"))) {
+        // Passeggere (fino al limite di controlli di fila): il Keystore le lancia anche per errori temporanei.
+        for (e in listOf(javax.crypto.IllegalBlockSizeException("ambigua"), java.security.UnrecoverableKeyException("load"),
+                java.security.InvalidKeyException("Keystore operation failed"), java.security.KeyStoreException("occupato"),
+                java.security.ProviderException("keystore2"), IllegalStateException("x"), java.io.IOException("x"))) {
             assertFalse(e.javaClass.simpleName, isPermanentDecryptError(e))
         }
+    }
+
+    @Test fun indicazioneDelKeystoreSuAndroid13() {
+        val e = java.security.UnrecoverableKeyException("load")
+        assertTrue(isPermanentDecryptError(e, transientHint = false))    // il Keystore dice: non passa da solo
+        assertFalse(isPermanentDecryptError(e, transientHint = true))
+        assertFalse(isPermanentDecryptError(e, transientHint = null))   // prima di Android 13: nessuna indicazione
+        // I casi certi restano permanenti anche se l'indicazione dicesse il contrario.
+        assertTrue(isPermanentDecryptError(javax.crypto.AEADBadTagException("tag"), transientHint = true))
     }
 
     @Test fun letturaDellaCredenzialeSalvata() {
@@ -62,6 +79,10 @@ class RevisioneSestaAndroidTest {
             readSavedCredential("cifrata") { throw java.security.KeyStoreException("occupato") })
         assertEquals(CredentialRead.Failed("ProviderException"),
             readSavedCredential("cifrata") { throw java.security.ProviderException("keystore2") })
+        assertEquals(CredentialRead.Failed("UnrecoverableKeyException"),
+            readSavedCredential("cifrata") { throw java.security.UnrecoverableKeyException("load") })
+        assertEquals(CredentialRead.Unreadable,
+            readSavedCredential("cifrata", { false }) { throw java.security.UnrecoverableKeyException("load") })
     }
 
     @Test fun erroreDelKeystorePasseggeroSenzaAvviso() {
@@ -78,7 +99,8 @@ class RevisioneSestaAndroidTest {
     @Test fun storeClassificaGliErroriDiDecifratura() {
         val st = kotlin("Store.kt")
         assertFalse(st.contains("runCatching { Crypto.decrypt(it) }.getOrNull()"))
-        assertTrue(st.contains("readSavedCredential(prefs.getString(\"cred_\$provider\", null))"))
+        assertTrue(st.contains("readSavedCredential(prefs.getString(\"cred_\$provider\", null), ::keystoreTransientHint)"))
+        assertTrue(st.contains("Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU"))
         val w = kotlin("UsageWorker.kt")
         assertTrue(w.contains("for ((id, _) in plan.failed) kept += previous.filter { ownsWindow(id, it) }"))
         assertTrue(w.contains("+ plan.failed.map { it.first }"))

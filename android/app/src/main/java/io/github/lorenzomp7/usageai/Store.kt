@@ -1,6 +1,7 @@
 package io.github.lorenzomp7.usageai
 
 import android.content.Context
+import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -116,7 +117,7 @@ class Store(context: Context, private val accountTag: String? = null) {
 
     /** Rev. 6: la credenziale salvata, distinguendo «non decifrabile per sempre» da un errore passeggero del Keystore. */
     fun readCredential(provider: String): CredentialRead =
-        readSavedCredential(prefs.getString("cred_$provider", null)) { Crypto.decrypt(it) }
+        readSavedCredential(prefs.getString("cred_$provider", null), ::keystoreTransientHint) { Crypto.decrypt(it) }
 
     fun credential(provider: String): String? = (readCredential(provider) as? CredentialRead.Readable)?.value
 
@@ -205,6 +206,13 @@ class Store(context: Context, private val accountTag: String? = null) {
     private fun intList(s: String?): List<Int>? =
         if (s == null) null else s.split(',').mapNotNull { it.trim().toIntOrNull() }
 }
+
+/**
+ * Da Android 13 il Keystore dice se il suo errore (la causa dell'eccezione) è passeggero; prima null (rev. 6).
+ */
+private fun keystoreTransientHint(e: Throwable): Boolean? =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) (e.cause as? android.security.KeyStoreException)?.isTransientFailure()
+    else null
 
 private object Crypto {
     private const val ALIAS = "usageai_session_key"

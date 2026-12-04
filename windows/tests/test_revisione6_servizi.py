@@ -598,3 +598,49 @@ def test_saldi_avvisi_copilot_usa_i_servizi_attivi():
     del app.providers                           # elenco sconosciuto: si tengono tutti (nessun doppione)
     app.windows = {}
     assert saldi.avvisi(app, now) == [] and app.caches["saldi"]["copilot_overage_notified"] == ["copilot"]
+
+
+def test_kill_tree_senza_pid_non_chiama_taskkill(monkeypatch):
+    """CI Windows: un processo finto senza pid non deve rompere kill_tree (e non si dà mai un pid finto: taskkill
+    ucciderebbe davvero un processo con quel numero)."""
+    from usageai.providers import base
+    runs = []
+    monkeypatch.setattr(base.sys, "platform", "win32")
+    monkeypatch.setattr(base.subprocess, "run", lambda args, **kw: runs.append(args))
+
+    class SenzaPid:
+        killed = False
+
+        def kill(self):
+            self.killed = True
+    for pid in (None, 0, -1, "4242", True):
+        p = SenzaPid()
+        if pid is not None:
+            p.pid = pid
+        base.kill_tree(p)
+        assert p.killed, pid
+    assert runs == []
+    p = SenzaPid()
+    p.pid = 4242
+    base.kill_tree(p)
+    assert runs and runs[0][-2:] == ["/PID", "4242"] and p.killed
+
+
+def test_app_server_di_codex_su_windows_con_un_processo_finto(monkeypatch):
+    """Gli stessi test di test_integrazioni.py con sys.platform = win32 (come sul runner di GitHub Actions)."""
+    import pytest as _pytest
+
+    from test_integrazioni import FakeProc, fixture
+    from usageai.providers import AuthError, base
+    from usageai.providers import codex
+    runs = []
+    monkeypatch.setattr(base.sys, "platform", "win32")
+    monkeypatch.setattr(base.subprocess, "run", lambda args, **kw: runs.append(args))
+    result = fixture("codex/app-server-rateLimits-read.rate_limits_rs.json")
+    proc = FakeProc(result)
+    assert codex.read_with_app_server("codex", timeout=5, popen=lambda *a, **k: proc) == result
+    assert proc.terminated
+    with _pytest.raises(AuthError):
+        codex.read_with_app_server("codex", timeout=5, popen=lambda *a, **k: FakeProc(
+            None, error={"code": -32000, "message": "not logged in: run codex login"}))
+    assert runs == []   # nessun pid: taskkill mai chiamato

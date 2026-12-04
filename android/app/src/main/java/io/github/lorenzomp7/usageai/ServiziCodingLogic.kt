@@ -378,14 +378,16 @@ fun windsurfBundleIsNew(saved: String?, found: WindsurfAuth): Boolean =
     saved == null || runCatching { windsurfAuth(saved) }.getOrNull()?.session != found.session
 
 /**
- * «Accedi» di Windsurf (revisione di B1, punto 4): un tentativo in più con la sessione già salvata ([same] vero)
- * conta; al terzo si avvisa, una volta sola (il contatore continua a salire). Restituisce il nuovo contatore e se
- * mostrare l'avviso adesso. Un tentativo senza i 4 valori (pagina ancora vuota) non conta.
+ * «Accedi» di Windsurf (revisione di B1): conta i tentativi con la sessione già salvata ([same] vero) sulla stessa
+ * pagina; una pagina nuova ([url] diverso da [lastUrl], come in una catena di redirect) azzera il contatore. Al terzo
+ * tentativo sulla stessa pagina si avvisa, una volta sola ([warned] = già avvisato, tenuto a parte da chi chiama).
+ * Un tentativo senza i 4 valori (pagina ancora vuota) non conta. Restituisce il nuovo contatore e se avvisare adesso.
  */
-fun windsurfSameSessionStep(count: Int, same: Boolean): Pair<Int, Boolean> {
-    if (!same) return count to false
-    val next = count + 1
-    return next to (next == 3)
+fun windsurfSameSessionStep(count: Int, lastUrl: String?, url: String?, same: Boolean, warned: Boolean): Pair<Int, Boolean> {
+    val base = if (url != lastUrl) 0 else count
+    if (!same) return base to false
+    val next = base + 1
+    return next to (next >= 3 && !warned)
 }
 
 /**

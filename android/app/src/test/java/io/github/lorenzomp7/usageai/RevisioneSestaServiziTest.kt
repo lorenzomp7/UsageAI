@@ -290,20 +290,39 @@ class RevisioneSestaServiziTest {
 
     // --- Revisione di B1, punto 4: Windsurf «Accedi» con la sessione già salvata avvisa una volta -----------------
 
-    @Test
-    fun windsurfSameSessionStep_avvisaUnaVoltaAlTerzoTentativo() {
+    /** Simula i tentativi di LoginActivity: (url, stessa sessione) → quali mostrano il Toast. */
+    private fun tentativi(vararg t: Pair<String, Boolean>): List<Boolean> {
         var n = 0
-        val avvisi = mutableListOf<Boolean>()
-        repeat(6) { val (dopo, avvisa) = windsurfSameSessionStep(n, true); n = dopo; avvisi += avvisa }
-        assertEquals(listOf(false, false, true, false, false, false), avvisi)
-        assertEquals(2 to false, windsurfSameSessionStep(2, false))   // localStorage vuoto: non conta
-        assertEquals(3 to true, windsurfSameSessionStep(2, true))
+        var ultimo: String? = null
+        var avvisato = false
+        return t.map { (url, same) ->
+            val (dopo, avvisa) = windsurfSameSessionStep(n, ultimo, url, same, avvisato)
+            n = dopo; ultimo = url
+            if (avvisa) avvisato = true
+            avvisa
+        }
+    }
+
+    @Test
+    fun windsurfSameSessionStep_avvisaUnaVoltaAlTerzoTentativoSullaStessaPagina() {
+        val a = "https://windsurf.com/profile"
+        assertEquals(listOf(false, false, true, false, false, false), tentativi(*Array(6) { a to true }))
+        // catena di redirect: ogni pagina nuova azzera il contatore
+        val b = "https://windsurf.com/login"
+        assertEquals(listOf(false, false, false, false, true),
+            tentativi("https://windsurf.com" to true, b to true, a to true, a to true, a to true))
+        // pagina ancora vuota: non conta, ma non azzera sulla stessa pagina
+        assertEquals(listOf(false, false, false, true), tentativi(a to true, a to false, a to true, a to true))
+        // già avvisato: mai più, neanche su un'altra pagina
+        assertEquals(0 to false, windsurfSameSessionStep(5, a, b, false, true))
+        assertEquals(3 to false, windsurfSameSessionStep(2, a, a, true, true))
+        assertEquals(1 to false, windsurfSameSessionStep(7, a, b, true, false))
     }
 
     @Test
     fun loginActivity_avvisaSeELaSessioneGiaSalvata() {
         val src = sorgente("LoginActivity.kt")
-        assertTrue(src.contains("windsurfSameSessionStep(windsurfSame, auth != null)"))
+        assertTrue(src.contains("windsurfSameSessionStep(windsurfSame, windsurfUltimaPagina, view.url, auth != null, windsurfAvvisato)"))
         assertTrue(src.contains("È la sessione già salvata: se è scaduta esci da Windsurf e rientra"))
     }
 

@@ -81,7 +81,10 @@ class LoginActivity : Activity() {
         // Per Claude salvo il sessionKey (funziona anche se i cookie della WebView vengono cancellati);
         // per gli altri uso direttamente i cookie della WebView, che il sito rinnova da solo.
         val credential = if (service.id == ClaudeService.id) match.substringAfter("=") else WEBVIEW_LOGIN
-        Store(this).setCredential(service.id, credential)
+        if (!salvaCredenziale({ Store(this).setCredential(service.id, credential) }) { credenzialeNonSalvata() }) {
+            done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
+            return
+        }
         Toast.makeText(this, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
         setResult(RESULT_OK)
         finish()
@@ -134,11 +137,19 @@ class LoginActivity : Activity() {
                 put("devin_account_id", JsonPrimitive(auth.account))
                 put("devin_primary_org_id", JsonPrimitive(auth.org))
             }.toString()
-            Store(this).setCredential(service.id, compact)
+            if (!salvaCredenziale({ Store(this).setCredential(service.id, compact) }) { credenzialeNonSalvata() }) {
+                done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
+                return@evaluateJavascript
+            }
             Toast.makeText(this, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
             setResult(RESULT_OK)
             finish()
         }
+    }
+
+    /** Revisione N5: la cifratura è fallita anche dopo i tentativi; la schermata resta aperta. */
+    private fun credenzialeNonSalvata() {
+        Toast.makeText(this, CREDENTIAL_SAVE_FAILED_TEXT, Toast.LENGTH_LONG).show()
     }
 
     @Deprecated("Gestione del tasto Indietro dentro la WebView")

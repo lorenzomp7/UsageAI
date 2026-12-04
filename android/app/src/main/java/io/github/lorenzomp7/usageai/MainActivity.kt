@@ -559,8 +559,8 @@ class MainActivity : Activity() {
                             DevicePoll.Pending -> Unit
                             DevicePoll.SlowDown -> interval += 5
                             is DevicePoll.Done -> {
-                                store.setCredential(s.id, r.credential)
                                 dialog.dismiss()
+                                if (!salvaCredenziale({ store.setCredential(s.id, r.credential) }) { credenzialeNonSalvata() }) return@launch
                                 Toast.makeText(this@MainActivity, "${s.name}: accesso fatto", Toast.LENGTH_SHORT).show()
                                 refresh()
                                 return@launch
@@ -593,13 +593,17 @@ class MainActivity : Activity() {
                 val value = input.text.toString().trim()
                 if (value.length < 10) {
                     Toast.makeText(this, "Il valore sembra troppo corto", Toast.LENGTH_LONG).show()
-                } else {
-                    store.setCredential(s.id, value)
+                } else if (salvaCredenziale({ store.setCredential(s.id, value) }) { credenzialeNonSalvata() }) {
                     refresh()
                 }
             }
             .setNegativeButton("Annulla", null)
             .show()
+    }
+
+    /** Revisione N5: la cifratura è fallita anche dopo i tentativi; l'app resta aperta e si può riprovare. */
+    private fun credenzialeNonSalvata() {
+        Toast.makeText(this, CREDENTIAL_SAVE_FAILED_TEXT, Toast.LENGTH_LONG).show()
     }
 
     private fun remove(s: Service) {

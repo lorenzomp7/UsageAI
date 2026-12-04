@@ -148,6 +148,16 @@ fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStre
 inline fun <T> passoProtetto(nome: String, onError: (String, Throwable) -> Unit, blocco: () -> T): T? =
     try { blocco() } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { onError(nome, e); null }
 
+/** Revisione N5: Toast quando la credenziale non si riesce a salvare (cifratura fallita anche dopo i tentativi). */
+const val CREDENTIAL_SAVE_FAILED_TEXT = "Non riesco a salvare la credenziale: riprova."
+
+/**
+ * Revisione N5: salva una credenziale con [save] (Store.setCredential, che cifra): un errore (non un annullamento)
+ * va a [onError] e dà falso, così la schermata mostra [CREDENTIAL_SAVE_FAILED_TEXT] invece di chiudersi.
+ */
+inline fun salvaCredenziale(save: () -> Unit, onError: (Throwable) -> Unit): Boolean =
+    try { save(); true } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { onError(e); false }
+
 /** Errori, servizi già avvisati e avvisi di accesso da mandare dopo le credenziali di un controllo. */
 data class CredentialIssues(val errors: Map<String, String>, val warned: Set<String>, val notify: List<String>)
 

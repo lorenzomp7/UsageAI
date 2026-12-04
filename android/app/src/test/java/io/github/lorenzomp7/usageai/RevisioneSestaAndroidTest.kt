@@ -360,6 +360,31 @@ class RevisioneSestaAndroidTest {
         assertTrue(c.contains("in getEntry AOSP la trasforma in UnrecoverableKeyException senza"))
     }
 
+    @Test fun credenzialeNonSalvataNonChiudeLApp() {
+        // Revisione N5: un errore di cifratura va a onError (Toast) e dà falso; l'annullamento risale.
+        val errori = mutableListOf<String>()
+        assertTrue(salvaCredenziale({}) { errori += it.javaClass.simpleName })
+        assertFalse(salvaCredenziale({ throw java.security.ProviderException("keystore2") }) { errori += it.javaClass.simpleName })
+        assertFalse(salvaCredenziale({ throw java.security.KeyStoreException("deleteEntry") }) { errori += it.javaClass.simpleName })
+        assertEquals(listOf("ProviderException", "KeyStoreException"), errori)
+        val annullato = runCatching { salvaCredenziale({ throw java.util.concurrent.CancellationException("x") }) {} }.exceptionOrNull()
+        assertTrue(annullato is java.util.concurrent.CancellationException)
+        assertEquals("Non riesco a salvare la credenziale: riprova.", CREDENTIAL_SAVE_FAILED_TEXT)
+    }
+
+    @Test fun schermateSalvanoLaCredenzialeDentroUnTry() {
+        // Ogni setCredential con un valore (che cifra) passa da salvaCredenziale; con null non cifra.
+        for (nome in listOf("MainActivity.kt", "LoginActivity.kt")) {
+            val src = kotlin(nome)
+            val chiamate = src.lines().filter { it.contains("setCredential(") }
+            val conValore = chiamate.filter { !Regex("""setCredential\(.*, null\)""").containsMatchIn(it) }
+            assertTrue(nome, conValore.isNotEmpty())
+            for (riga in conValore) assertTrue("$nome: $riga", riga.contains("salvaCredenziale({") && riga.contains("{ credenzialeNonSalvata() }"))
+            assertTrue(nome, src.contains("Toast.makeText(this, CREDENTIAL_SAVE_FAILED_TEXT, Toast.LENGTH_LONG).show()"))
+        }
+        assertEquals(2, kotlin("LoginActivity.kt").lines().count { it.contains("done = false   // revisione N5") })
+    }
+
     @Test fun backupEPassaggioEscludonoTuttiIDatiDellApp() {
         val xml = sorgente("res/xml/data_extraction_rules.xml")
         for (sezione in listOf("cloud-backup", "device-transfer")) {

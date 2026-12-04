@@ -158,3 +158,14 @@ def test_aggiorna_attesa_rotta_o_di_servizi_spenti(monkeypatch, tmp_path):
     stato.aggiorna(app, _rome_at(rome, 2026, 12, 2, 7, 20), http=_Http({CLAUDE: (200, _fx("statuspage-none.json"))}),
                    tz=rome)
     assert app.notes == []
+
+
+# ---------------- rev. 6 (A7): stato dei servizi anche con i soli account in più ----------------
+
+def test_aggiorna_legge_la_pagina_con_il_solo_account_in_piu(monkeypatch, tmp_path):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    app = _App(Settings(), ["claude:@2"])
+    http = _Http({CLAUDE: (200, _fx("statuspage-minor.json"))})
+    out = stato.aggiorna(app, datetime(2026, 12, 2, 12, 0, tzinfo=UTC), http=http)
+    assert http.calls == [CLAUDE]
+    assert out["claude"].level == stato.MINOR

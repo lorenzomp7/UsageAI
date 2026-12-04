@@ -186,3 +186,12 @@ fun statusAlertAfterQuiet(provider: String, notify: Boolean, level: StatusLevel,
         else -> pending
     })
     else StatusAlertRoute(notify || (provider in pending && level == StatusLevel.MAJOR), pending - provider)
+
+// ---------- rev. 6 (A7): servizi con lo stato da leggere ----------
+
+/**
+ * Servizi accesi con la credenziale propria **o** quella di un loro account in più ([accounts]: id «claude:@2»).
+ * [has] non decifra niente (Store.hasCredential): va bene anche sul thread principale.
+ */
+fun statusActiveIds(services: List<String>, accounts: List<String>, enabled: (String) -> Boolean, has: (String) -> Boolean): Set<String> =
+    services.filter { s -> enabled(s) && (has(s) || accounts.any { accountBase(it) == s && has(it) }) }.toSet()

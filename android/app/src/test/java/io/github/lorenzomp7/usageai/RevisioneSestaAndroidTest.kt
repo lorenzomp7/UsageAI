@@ -194,4 +194,25 @@ class RevisioneSestaAndroidTest {
         assertFalse(alert.contains("isQuiet("))
         assertTrue(kotlin("MainActivity.kt").contains("Riepilogo del lunedì (dalle 8, senza suono)"))
     }
+
+    // ---------- A7: niente decifrature nella schermata; stato dei servizi anche con i soli account ----------
+
+    @Test fun statoDeiServiziContaAncheISoliAccount() {
+        val accesi = setOf("claude", "codex")
+        val salvate = setOf("claude:@2", "cursor", "gemini:@3")
+        val ids = statusActiveIds(listOf("claude", "codex", "cursor", "gemini"), listOf("claude:@2", "gemini:@3"),
+            { it in accesi }, { it in salvate })
+        assertEquals(setOf("claude"), ids)   // solo l'account in più: c'è; cursor e gemini spenti; codex senza credenziali
+        assertEquals(setOf("codex"), statusActiveIds(listOf("codex"), emptyList(), { true }, { it == "codex" }))
+        assertEquals(emptySet<String>(), statusActiveIds(listOf("codex"), listOf("claude:@2"), { true }, { it == "claude:@2" }))
+    }
+
+    @Test fun schermataEStatoDeiServiziSenzaDecifrature() {
+        val render = corpo(kotlin("MainActivity.kt"), "private fun render()")
+        assertFalse(render.contains("store.credential("))
+        assertTrue(render.contains("store.hasCredential(s.id)"))
+        val active = corpo(kotlin("ServiceStatus.kt"), "fun activeIds(context: Context)")
+        assertFalse(active.contains("store.credential("))
+        assertTrue(active.contains("statusActiveIds("))
+    }
 }

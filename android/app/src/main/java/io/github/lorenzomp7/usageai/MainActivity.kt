@@ -282,7 +282,7 @@ class MainActivity : Activity() {
         showUpcomingResets(windows, now)   // mod. 49
 
         for (s in SERVICES) {
-            val credential = store.credential(s.id)
+            val configured: Boolean = store.hasCredential(s.id)   // rev. 6: niente decifrature sul thread principale
             val enabled = store.isEnabled(s.id)
             servicesBox.addView(section(s.name).also { ServiceStatusUi.decorate(this, it, s.id) })   // mod. 8
             ServiceStatusUi.row(this, s.id)?.let { servicesBox.addView(it) }
@@ -300,7 +300,7 @@ class MainActivity : Activity() {
                 }
             })
             val mine = if (enabled) windows.filter { it.provider == s.id } else emptyList()
-            if (credential == null) {
+            if (!configured) {
                 servicesBox.addView(text("Non configurato.", 14f, dim = 0.7f))
             } else if (!enabled) {
                 servicesBox.addView(text("Spento: non viene controllato (la credenziale resta salvata).", 14f, dim = 0.7f))
@@ -350,14 +350,14 @@ class MainActivity : Activity() {
             if (s.loginUrl != null) buttons.addView(smallButton("Accedi") { protetto { openLogin(s, null) } })   // mod. 29
             s.deviceLogin?.let { login -> buttons.addView(smallButton(login.buttonLabel) { protetto { deviceLogin(s, login) } }) }   // mod. 11, 29
             buttons.addView(smallButton("Incolla") { protetto { askCredential(s) } })
-            if (credential != null) buttons.addView(smallButton("Cancella") { protetto { remove(s) } })
+            if (configured) buttons.addView(smallButton("Cancella") { protetto { remove(s) } })
             servicesBox.addView(buttons)
             val links = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
             links.addView(smallButton("Pagina consumo") { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(s.usagePage))) })
             if (s.id == ClaudeService.id) links.addView(smallButton("Link email") { protetto { askLoginLink(s) } })   // mod. 29: è un accesso
             links.addView(smallButton("Storico") { startActivity(Intent(this, StoricoActivity::class.java).putExtra(StoricoActivity.EXTRA_PROVIDER, s.id)) })   // mod. 21
             servicesBox.addView(links)
-            accountRows(s, credential != null, errors)   // mod. 20 e 60
+            accountRows(s, configured, errors)   // mod. 20 e 60
         }
         loadSparks(now)   // mod. 61
 

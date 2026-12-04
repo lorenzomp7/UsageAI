@@ -66,10 +66,11 @@ object ServiceStatusCheck {
     /** Una lettura alla volta: se ne è già in corso una, questa si salta (niente notifiche doppie). */
     private val running = Mutex()
 
-    /** Servizi accesi e con credenziale, come nel controllo dei consumi. */
+    /** Servizi accesi con una credenziale, propria o di un account in più (rev. 6: senza decifrare niente). */
     fun activeIds(context: Context): Set<String> {
         val store = Store(context)
-        return SERVICES.filter { store.isEnabled(it.id) && store.credential(it.id) != null }.map { it.id }.toSet()
+        return statusActiveIds(SERVICES.map { it.id }, ContiPrefs.list(context).map { accountId(it.service, it.n) },
+            store::isEnabled, store::hasCredential)
     }
 
     /** true se gli stati salvati sono cambiati (allora va ridisegnato il widget). */

@@ -242,7 +242,7 @@ def aggiorna(app, now: datetime, http=None, tz=None) -> dict:
     """Legge le pagine di stato dei servizi configurati e accesi, salva e notifica i disservizi gravi.
 
     Un errore lascia lo stato di prima, che dopo 60 minuti diventa sconosciuto. Restituisce app.status."""
-    from . import quiet, storage
+    from . import conti, quiet, storage
 
     settings = app.settings
     if not settings.status_enabled:
@@ -257,7 +257,8 @@ def aggiorna(app, now: datetime, http=None, tz=None) -> dict:
     # rev. 6: disservizi iniziati nelle ore di silenzio, in attesa della fine (lettura tollerante)
     attesa_salvata = raw.get("in_attesa") if isinstance(raw, dict) else None
     in_attesa = {x for x in attesa_salvata if isinstance(x, str)} if isinstance(attesa_salvata, list) else set()
-    active = {p.id for p, _ in app.active_providers()}
+    # rev. 6: anche i servizi configurati solo con un account in più («claude:@2» → claude)
+    active = {conti.account_base(p.id) for p, _ in app.active_providers()}
     google_now = google_due(google_at, now)
     sources = [s for s in SOURCES if s.provider in active and (not s.google or google_now)]
     if any(s.google for s in sources):

@@ -49,6 +49,10 @@ jobs:
             # Rev. 6 (Q-CI1): una build di questo commit già finita male (fallita o annullata) non si rilancia,
             # altrimenti la Sentinella la riavvierebbe a ogni giro. Una volta sola; poi serve un commit nuovo
             # oppure «Run workflow» a mano.
+            # Effetto voluto, non un ciclo (revisione B3, punto 4): dopo una build fallita su H, un commit H2 che non fa
+            # partire la build da solo (es. solo il README) ha ancora le modifiche di H rispetto all'ultima build
+            # riuscita, quindi riceve un avvio su H2; se fallisce, al giro dopo questo controllo lo ferma. Al più un
+            # avvio per commit.
             tried=$(gh run list --workflow "$workflow" --branch main --limit 20 \
               --json headSha,status,conclusion \
               --jq "[.[] | select(.headSha == \"$head\" and .status == \"completed\" and .conclusion != \"success\")] | length" \

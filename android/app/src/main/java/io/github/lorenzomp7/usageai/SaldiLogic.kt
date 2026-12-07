@@ -100,3 +100,10 @@ fun copilotOverageAlerts(
     }
     return alerts to (adesso + notified.filter { it !in letti && (configured == null || it in configured) })
 }
+
+/**
+ * Rev. 7 (M4, D46): fra le credenziali cambiate prima di un controllo (Store.credentialChanged) quelle di Copilot e dei
+ * suoi account. Una credenziale di Copilot cambiata (anche incollata uguale) conta come un account nuovo: esce dai già
+ * avvisati «oltre i crediti», come forget_provider su Windows. L'app non sa da quale account viene un token.
+ */
+fun copilotCredenzialiCambiate(changed: Set<String>): Set<String> = changed.filterTo(linkedSetOf()) { accountBase(it) == "copilot" }

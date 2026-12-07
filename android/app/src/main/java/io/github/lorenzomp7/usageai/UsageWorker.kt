@@ -72,6 +72,8 @@ object UsageChecker {
         val store = Store(context)
         // Credenziali cambiate prima di questo controllo (mod. 4); quelle cambiate durante restano per il prossimo.
         val changed = store.credentialChanged
+        // Rev. 7 (M4, D46): credenziale di Copilot cambiata = account nuovo; esce dai già avvisati «oltre i crediti».
+        copilotCredenzialiCambiate(changed).takeIf { it.isNotEmpty() }?.let { SaldiPrefs.setCopilotNotified(context, SaldiPrefs.copilotNotified(context) - it) }
         val http = Http(context)
         val now = Instant.now()
         val previous = store.lastWindows

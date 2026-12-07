@@ -300,4 +300,33 @@ class RitocchiSestaTest {
         assertFalse(sessione.contains("postDelayed("))
         assertTrue(sessione.contains("done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina"))
     }
+
+    // ---------- Punto 4 (M4, D46): Copilot, credenziale cambiata = account nuovo anche su Android ----------
+
+    @Test fun copilot_credenzialeCambiataAvvisaDiNuovo() {
+        assertEquals(setOf("copilot", "copilot:@2"),
+            copilotCredenzialiCambiate(setOf("claude", "copilot", "codex:@3", "copilot:@2", "copilotx")))
+        assertTrue(copilotCredenzialiCambiate(emptySet()).isEmpty())
+        // Già avvisato questo mese; la credenziale reincollata (anche uguale) lo toglie dai già avvisati: un avviso in più.
+        val oltre = listOf(UsageWindow("copilot", "copilot:overage", "Uso aggiuntivo in corso", 100.0, null, null,
+            note = "Crediti oltre i compresi"))
+        val notificati = setOf("copilot", "copilot:@2") - copilotCredenzialiCambiate(setOf("copilot"))
+        val (avvisi, dopo) = copilotOverageAlerts(oltre, notificati, setOf("copilot", "copilot:@2"))
+        assertEquals(listOf("copilot:overage"), avvisi.map { it.key })
+        assertEquals(setOf("copilot", "copilot:@2"), dopo)
+        assertTrue(copilotOverageAlerts(oltre, dopo, setOf("copilot", "copilot:@2")).first.isEmpty())   // poi una sola
+    }
+
+    @Test fun controllo_togliCopilotCambiatiDentroIlMutex() {
+        val w = kotlin("UsageWorker.kt")
+        val controllo = corpo(w, "private suspend fun checkLocked(context: Context)")
+        val riga = "copilotCredenzialiCambiate(changed).takeIf { it.isNotEmpty() }?.let { " +
+            "SaldiPrefs.setCopilotNotified(context, SaldiPrefs.copilotNotified(context) - it) }"
+        assertTrue(controllo.contains(riga))
+        val i = controllo.indexOf(riga)
+        assertTrue(controllo.indexOf("val changed = store.credentialChanged") in 0 until i)
+        assertTrue(i < controllo.indexOf("SaldiAvvisi.check("))
+        // checkLocked gira solo dentro il mutex del controllo
+        assertTrue(w.contains("mutex.withLock { checkLocked("))
+    }
 }

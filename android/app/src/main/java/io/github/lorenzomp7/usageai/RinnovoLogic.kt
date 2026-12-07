@@ -96,26 +96,62 @@ object TokenNonSalvati : TokenInSospeso()
 
 /**
  * Rev. 7 (D41): credenziale da usare nel controllo di [id]. Con un token in sospeso valido prova **una volta** a
- * salvarlo: se riesce lo dimentica, se fallisce lo tiene; in tutti e due i casi dà il token nuovo. Senza, dà
- * [letta] e non salva niente. La cancellazione risale.
+ * salvarlo con [salva] (updateCredentialSe: il testo scritto, null se la credenziale salvata è cambiata): se riesce
+ * lo dimentica, se fallisce lo tiene; in tutti e due i casi dà il token nuovo. Senza, dà [letta] e non salva niente.
+ * Mod. 67 (N8, D52): se intanto la credenziale salvata è cambiata o è stata tolta, la voce si toglie e
+ * ApiException(ACCESSO_CAMBIATO_TEXT). La cancellazione risale.
  */
-fun usaTokenInSospeso(id: String, letta: String, sospesi: TokenInSospeso, salva: (String) -> Unit): String {
+fun usaTokenInSospeso(id: String, letta: String, sospesi: TokenInSospeso, salva: (String) -> String?): String {
     val nuova = sospesi.daUsare(id, letta) ?: return letta
-    try {
+    val scritto = try {
         salva(nuova)
-        sospesi.salvato(id)
     } catch (e: CancellationException) {
         throw e
     } catch (e: Exception) {
-        // resta in sospeso: si riprova al controllo dopo
+        return nuova   // resta in sospeso: si riprova al controllo dopo
     }
-    return nuova
+    sospesi.salvato(id)   // salvato, oppure buttato perché la credenziale è cambiata: la voce non serve più
+    return if (scritto != null) nuova else throw ApiException(ACCESSO_CAMBIATO_TEXT)
 }
 
 /** Rev. 7 (D41): errore del servizio mentre il token rinnovato è solo in memoria. */
 fun tokenNonSalvatoText(nome: String): String =
     "Token di $nome rinnovato ma non salvato (errore del Keystore): lo uso lo stesso e riprovo a salvarlo al " +
         "prossimo controllo. Se l'app si chiude prima, potrebbe servire rifare «Codice»."
+
+/**
+ * Mod. 67 (N8, D52): errore del servizio quando il token rinnovato (o in sospeso) si butta perché nel frattempo
+ * l'accesso è stato rifatto o tolto. Niente «rifai»: l'accesso è appena stato rifatto.
+ */
+const val ACCESSO_CAMBIATO_TEXT = "Accesso cambiato durante il controllo: aggiorno al prossimo controllo."
+
+/**
+ * Mod. 67 (N8, D52): rinnovo di Codex e Grok con tentativi e salvataggio sopra la credenziale letta dal controllo.
+ * [scriviSe] è updateCredentialSe (il testo scritto, null se la credenziale salvata è cambiata o è stata tolta);
+ * [testo] trasforma il token nella credenziale da salvare; [usata] è la credenziale usata dal controllo (letta o
+ * token in sospeso) e [sid] l'id con l'account («codex», «codex:@2»). Se tutti i tentativi lanciano (Keystore) il
+ * token si usa lo stesso e resta in sospeso (D41). Se il token si butta perché l'accesso è cambiato:
+ * ApiException(ACCESSO_CAMBIATO_TEXT), così il controllo non mostra i dati dell'account vecchio. Il throw sta fuori
+ * da rinnovaSenzaAnnullare: dentro varrebbe come un salvataggio fallito e si ritenterebbe.
+ */
+suspend fun <T> rinnovaESalvaSeInvariata(
+    sid: String,
+    usata: String,
+    sospesi: TokenInSospeso,
+    rinnova: suspend () -> T,
+    testo: (T) -> String,
+    pause: List<Long> = TOKEN_SAVE_RETRY_PAUSES_MS,
+    aspetta: suspend (Long) -> Unit = { delay(it) },
+    scriviSe: (String) -> String?,
+): T {
+    var buttato = false
+    val nuovo = rinnovaSenzaAnnullare(rinnova, nonSalvato = { tok, _ -> sospesi.registra(sid, usata, testo(tok)) },
+        pause = pause, aspetta = aspetta) {
+        salvaRinnovato(sid, sospesi) { buttato = scriviSe(testo(it)) == null }
+    }
+    if (buttato) throw ApiException(ACCESSO_CAMBIATO_TEXT)
+    return nuovo
+}
 
 /**
  * Revisione della rev. 7 (P1): scrive con [scrivi] il valore cifrato da [cifra] solo se il testo cifrato salvato

@@ -143,11 +143,11 @@ class RitocchiSestaTest {
         val s = TokenInSospeso()
         val salvati = mutableListOf<String>()
         // Niente in sospeso: la credenziale letta, senza salvare.
-        assertEquals("letta", usaTokenInSospeso("codex", "letta", s) { salvati += it })
+        assertEquals("letta", usaTokenInSospeso("codex", "letta", s) { salvati += it; "c($it)" })
         assertTrue(salvati.isEmpty())
         // In sospeso e il salvataggio riesce: token nuovo, voce tolta.
         s.registra("codex", "letta", "nuova")
-        assertEquals("nuova", usaTokenInSospeso("codex", "letta", s) { salvati += it })
+        assertEquals("nuova", usaTokenInSospeso("codex", "letta", s) { salvati += it; "c($it)" })
         assertEquals(listOf("nuova"), salvati)
         assertFalse(s.contiene("codex"))
         // In sospeso e il salvataggio fallisce ancora: token nuovo lo stesso, una sola prova, voce tenuta.
@@ -158,7 +158,7 @@ class RitocchiSestaTest {
         assertTrue(s.contiene("grok"))
         // Credenziale salvata cambiata nel frattempo: quella letta, senza salvare.
         prove = 0
-        assertEquals("altra", usaTokenInSospeso("grok", "altra", s) { prove++ })
+        assertEquals("altra", usaTokenInSospeso("grok", "altra", s) { prove++; "c" })
         assertEquals(0, prove)
         assertFalse(s.contiene("grok"))
     }
@@ -173,7 +173,9 @@ class RitocchiSestaTest {
 
     @Test fun servizi_registranoIlTokenNonSalvato() {
         val s = kotlin("Services.kt")
-        assertEquals(2, conta(s, "TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential())"))
+        // mod. 67 (N8): la registrazione sta in rinnovaESalvaSeInvariata, usata da Codex e Grok
+        assertEquals(1, conta(kotlin("RinnovoLogic.kt"), "sospesi.registra(sid, usata, testo(tok))"))
+        assertEquals(2, conta(s, "rinnovaESalvaSeInvariata(store.scopedId(id), credential, TokenNonSalvati,"))
         assertTrue(s.contains("private suspend fun fetchWithToken(http: Http, store: Store, saved: Parsers.OAuthToken, credential: String)"))
         assertTrue(s.contains("fetchWithToken(http, store, it, credential)"))
         assertTrue(kotlin("Store.kt").contains("fun scopedId(provider: String): String = scoped(provider)"))
@@ -182,9 +184,9 @@ class RitocchiSestaTest {
     @Test fun controllo_usaIlTokenInSospesoEDiceIlTesto() {
         val w = kotlin("UsageWorker.kt")
         assertTrue(w.contains("for ((service, letta) in active)"))
-        assertTrue(w.contains("val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { v -> store.updateCredentialSe(service.id, v, grezza)?.let { grezza = it } }"))
+        assertTrue(w.contains("val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { v -> store.updateCredentialSe(service.id, v, grezza)?.also { grezza = it } }"))
         assertTrue(w.contains("if (TokenNonSalvati.contiene(service.id)) errors[service.id] = tokenNonSalvatoText(service.name) else errors.remove(service.id)"))
-        // il token in sospeso si usa prima del try del servizio, nello stesso ciclo
+        // il token in sospeso si usa prima della fetch del servizio, nello stesso ciclo (dentro il try: mod. 67)
         val ciclo = w.indexOf("for ((service, letta) in active)")
         assertTrue(w.indexOf("usaTokenInSospeso(") in ciclo..w.indexOf("service.fetch(http, store, credential)"))
     }
@@ -397,7 +399,7 @@ class RitocchiSestaTest {
             // nella pausa l'utente rifà «Codice» (setCredential rigenera la chiave e riesce): sul telefono c'è L1
             if (tel.cifrata == "c(L0)") { tel.setCredential("L1"); tel.rotto = false }
         }) { tel.updateCredentialSe(it, grezza) }
-        assertEquals("N1", t)   // usato solo per questo controllo
+        assertEquals("N1", t)   // rinnovaSenzaAnnullare lo dà; il servizio lo butta con rinnovaESalvaSeInvariata, mod. 67
         assertEquals("c(L1)", tel.cifrata)   // il nuovo accesso resta
         assertEquals(2, tel.tentativi)   // dopo la pausa non si ritenta più: il token vecchio si butta
         assertEquals(0, nonSalvati)
@@ -428,15 +430,16 @@ class RitocchiSestaTest {
         val grezza = tel.cifrata
         tel.setCredential("L1")   // «Codice» rifatto dopo la lettura del controllo
         var attesa = grezza
-        val cred = usaTokenInSospeso("codex", "L0", s) { v -> tel.updateCredentialSe(v, attesa)?.let { attesa = it } }
-        assertEquals("N1", cred)
+        // mod. 67 (N8): token in sospeso buttato → «Accesso cambiato» invece dei dati dell'account vecchio
+        val e = runCatching { usaTokenInSospeso("codex", "L0", s) { v -> tel.updateCredentialSe(v, attesa)?.also { attesa = it } } }.exceptionOrNull()
+        assertTrue("$e", e is ApiException && e.message == ACCESSO_CAMBIATO_TEXT)
         assertEquals("c(L1)", tel.cifrata)
-        assertFalse(s.contiene("codex"))   // token in sospeso tolto, senza errore
+        assertFalse(s.contiene("codex"))   // token in sospeso tolto
         // Salvato davvero: il testo cifrato atteso per il rinnovo dello stesso controllo diventa quello nuovo.
         val tel2 = PrefsFinte("c(L0)", rotto = false)
         s.registra("codex", "L0", "N1")
         var attesa2 = tel2.cifrata
-        usaTokenInSospeso("codex", "L0", s) { v -> tel2.updateCredentialSe(v, attesa2)?.let { attesa2 = it } }
+        usaTokenInSospeso("codex", "L0", s) { v -> tel2.updateCredentialSe(v, attesa2)?.also { attesa2 = it } }
         assertEquals("c(N1)", attesa2)
         assertNotNull(tel2.updateCredentialSe("N2", attesa2))
         assertEquals("c(N2)", tel2.cifrata)
@@ -472,7 +475,8 @@ class RitocchiSestaTest {
 
     @Test fun rev7P1P2_sorgenti() {
         val sv = kotlin("Services.kt")
-        assertEquals(2, conta(sv, "{ salvaRinnovato(store.scopedId(id), TokenNonSalvati) { store.updateCredentialSe(id, it.toCredential(), grezza) } }"))
+        assertEquals(1, conta(kotlin("RinnovoLogic.kt"), "salvaRinnovato(sid, sospesi) { buttato = scriviSe(testo(it)) == null }"))   // mod. 67
+        assertEquals(2, conta(sv, "{ store.updateCredentialSe(id, it, grezza) }"))
         assertEquals(2, conta(sv, "val grezza = grezzaLetta(store.scopedId(id)) { store.credenzialeGrezza(id) }"))
         assertFalse(sv.contains("store.updateCredential("))
         val st = kotlin("Store.kt")
@@ -484,7 +488,7 @@ class RitocchiSestaTest {
         val w = corpo(kotlin("UsageWorker.kt"), "private suspend fun checkLocked(context: Context)")
         val grezze = w.indexOf("val grezze = all.associate { it.id to store.credenzialeGrezza(it.id) }")
         assertTrue(grezze in 0 until w.indexOf("val plan = credentialPlan("))   // prima delle letture
-        assertTrue(w.contains("{ v -> store.updateCredentialSe(service.id, v, grezza)?.let { grezza = it } }"))
+        assertTrue(w.contains("{ v -> store.updateCredentialSe(service.id, v, grezza)?.also { grezza = it } }"))
         assertTrue(w.contains("withContext(CredenzialeLetta(service.id, grezza)) { service.fetch(http, store, credential) }"))
     }
 }

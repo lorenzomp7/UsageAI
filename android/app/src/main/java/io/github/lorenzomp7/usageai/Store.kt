@@ -10,6 +10,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import kotlin.concurrent.withLock
 
 /**
  * Impostazioni e stato in SharedPreferences; le credenziali cifrate con una chiave del Keystore.
@@ -264,8 +265,11 @@ private object Crypto {
      * gira sul thread principale, updateCredential e decrypt nel controllo: senza lock due rigenerazioni (o una
      * creazione «se manca») in parallelo lasciavano una credenziale cifrata con una chiave già sostituita.
      * Le operazioni del Keystore durano millisecondi.
+     * Rev. 7 (M2, D44): lock equo, così un salvataggio dalla schermata (ora sull'I/O) non resta in coda dietro a una
+     * serie di decifrature del controllo. La pausa di [KEY_RETRY_PAUSE_MS] e la rigenerazione restano dentro il lock:
+     * fuori tornerebbe la race N3.
      */
-    private val lock = Any()
+    private val lock = java.util.concurrent.locks.ReentrantLock(true)
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -286,7 +290,7 @@ private object Crypto {
      * [allowRegenerate] (l'utente rifà l'accesso: setCredential), si rigenera, così rifare l'accesso funziona.
      * Dal rinnovo di un token nel controllo (updateCredential) mai: l'errore risale (revisione N2).
      */
-    fun encrypt(plain: String, allowRegenerate: Boolean): String = synchronized(lock) {
+    fun encrypt(plain: String, allowRegenerate: Boolean): String = lock.withLock {
         withKeyRecovery(allowRegenerate, { encryptOnce(plain) }, { Thread.sleep(KEY_RETRY_PAUSE_MS) }) {
             KeyStore.getInstance("AndroidKeyStore").apply { load(null) }.deleteEntry(ALIAS)
         }
@@ -299,7 +303,7 @@ private object Crypto {
         return Base64.encodeToString(out, Base64.NO_WRAP)
     }
 
-    fun decrypt(encoded: String): String = synchronized(lock) {
+    fun decrypt(encoded: String): String = lock.withLock {
         val data = Base64.decode(encoded, Base64.NO_WRAP)
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(Cipher.DECRYPT_MODE, key(), GCMParameterSpec(128, data, 0, 12))

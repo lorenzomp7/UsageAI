@@ -19,6 +19,7 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
@@ -560,7 +561,8 @@ class MainActivity : Activity() {
                             DevicePoll.SlowDown -> interval += 5
                             is DevicePoll.Done -> {
                                 dialog.dismiss()
-                                if (!salvaCredenziale({ store.setCredential(s.id, r.credential) }) { credenzialeNonSalvata() }) return@launch
+                                // rev. 7 (M2): cifratura sull'I/O, non annullabile
+                                if (!salvaCredenzialeSuIo({ store.setCredential(s.id, r.credential) }) { credenzialeNonSalvata() }) return@launch
                                 Toast.makeText(this@MainActivity, "${s.name}: accesso fatto", Toast.LENGTH_SHORT).show()
                                 refresh()
                                 return@launch
@@ -593,8 +595,9 @@ class MainActivity : Activity() {
                 val value = input.text.toString().trim()
                 if (value.length < 10) {
                     Toast.makeText(this, "Il valore sembra troppo corto", Toast.LENGTH_LONG).show()
-                } else if (salvaCredenziale({ store.setCredential(s.id, value) }) { credenzialeNonSalvata() }) {
-                    refresh()
+                } else scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                    // rev. 7 (M2, D43): cifratura sull'I/O; finisce anche se la schermata si chiude, refresh() solo se c'è
+                    if (salvaCredenzialeSuIo({ store.setCredential(s.id, value) }) { credenzialeNonSalvata() }) refresh()
                 }
             }
             .setNegativeButton("Annulla", null)

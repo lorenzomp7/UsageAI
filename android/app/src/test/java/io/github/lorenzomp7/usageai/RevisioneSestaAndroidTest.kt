@@ -292,12 +292,13 @@ class RevisioneSestaAndroidTest {
 
     @Test fun cryptoUnSoloLockPerChiaveCifraturaEDecifratura() {
         // Revisione N3: encrypt (con la rigenerazione) e decrypt (con la creazione «se manca» di key()) sotto lo stesso lock.
+        // Rev. 7 (M2, D44): il lock è un ReentrantLock equo.
         val crypto = corpo(kotlin("Store.kt"), "private object Crypto")
-        assertTrue(crypto.contains("private val lock = Any()"))
-        assertTrue(crypto.contains("fun encrypt(plain: String, allowRegenerate: Boolean): String = synchronized(lock) {"))
-        assertTrue(crypto.contains("fun decrypt(encoded: String): String = synchronized(lock) {"))
+        assertTrue(crypto.contains("private val lock = java.util.concurrent.locks.ReentrantLock(true)"))
+        assertTrue(crypto.contains("fun encrypt(plain: String, allowRegenerate: Boolean): String = lock.withLock {"))
+        assertTrue(crypto.contains("fun decrypt(encoded: String): String = lock.withLock {"))
         // key() solo in encryptOnce (chiamata solo da encrypt) e in decrypt; deleteEntry solo in encrypt.
-        assertEquals(2, Regex("""synchronized\(""").findAll(crypto).count())
+        assertEquals(2, Regex("""lock\.withLock \{""").findAll(crypto).count())
         assertEquals(3, Regex("""\bkey\(\)""").findAll(crypto).count())   // definizione + encryptOnce + decrypt
         assertEquals(2, Regex("""encryptOnce\(""").findAll(crypto).count())   // definizione + encrypt
         assertTrue(corpo(crypto, "private fun encryptOnce(").contains("key()"))
@@ -373,13 +374,13 @@ class RevisioneSestaAndroidTest {
     }
 
     @Test fun schermateSalvanoLaCredenzialeDentroUnTry() {
-        // Ogni setCredential con un valore (che cifra) passa da salvaCredenziale; con null non cifra.
+        // Ogni setCredential con un valore (che cifra) passa da salvaCredenziale (rev. 7: salvaCredenzialeSuIo); con null non cifra.
         for (nome in listOf("MainActivity.kt", "LoginActivity.kt")) {
             val src = kotlin(nome)
             val chiamate = src.lines().filter { it.contains("setCredential(") }
             val conValore = chiamate.filter { !Regex("""setCredential\(.*, null\)""").containsMatchIn(it) }
             assertTrue(nome, conValore.isNotEmpty())
-            for (riga in conValore) assertTrue("$nome: $riga", riga.contains("salvaCredenziale({") && riga.contains("{ credenzialeNonSalvata() }"))
+            for (riga in conValore) assertTrue("$nome: $riga", riga.contains("salvaCredenzialeSuIo({") && riga.contains("{ credenzialeNonSalvata() }"))
             assertTrue(nome, src.contains("Toast.makeText(this, CREDENTIAL_SAVE_FAILED_TEXT, Toast.LENGTH_LONG).show()"))
         }
         assertEquals(2, kotlin("LoginActivity.kt").lines().count { it.contains("done = false   // revisione N5") })

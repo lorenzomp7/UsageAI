@@ -42,7 +42,9 @@ class RevisioneSestaServiziTest {
     @Test
     fun loginActivity_confrontaConLaCredenzialeSalvata() {
         val src = sorgente("LoginActivity.kt")
-        assertTrue(src.contains("windsurfBundleIsNew(Store(this).credential(service.id), auth)"))
+        // rev. 7 (M2): la credenziale salvata si decifra sull'I/O prima del confronto
+        assertTrue(src.contains("withContext(Dispatchers.IO) { Store(applicationContext).credential(service.id) }"))
+        assertTrue(src.contains("windsurfBundleIsNew(salvata, auth)"))
         assertTrue(src.contains("if (auth == null || !nuovo)"))
     }
 

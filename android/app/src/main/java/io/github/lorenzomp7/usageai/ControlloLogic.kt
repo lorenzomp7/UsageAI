@@ -1,5 +1,10 @@
 package io.github.lorenzomp7.usageai
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.CoroutineContext
+
 /*
  * Rev. 6: logica pura del controllo dei consumi (UsageWorker.kt), senza Android, provata con JUnit.
  */
@@ -157,6 +162,18 @@ const val CREDENTIAL_SAVE_FAILED_TEXT = "Non riesco a salvare la credenziale: ri
  */
 inline fun salvaCredenziale(save: () -> Unit, onError: (Throwable) -> Unit): Boolean =
     try { save(); true } catch (e: java.util.concurrent.CancellationException) { throw e } catch (e: Exception) { onError(e); false }
+
+/**
+ * Rev. 7 (M2, D43): come [salvaCredenziale], ma la cifratura gira su [io] e non si annulla: lanciata con
+ * `CoroutineStart.UNDISPATCHED` dallo scope della schermata parte subito e finisce anche se la schermata si chiude.
+ * [onError] e il codice dopo girano sul thread del chiamante, e solo se la schermata c'è ancora.
+ */
+suspend fun salvaCredenzialeSuIo(save: () -> Unit, io: CoroutineContext = Dispatchers.IO, onError: (Throwable) -> Unit): Boolean {
+    var errore: Throwable? = null
+    val ok = withContext(io + NonCancellable) { salvaCredenziale(save) { errore = it } }
+    errore?.let(onError)
+    return ok
+}
 
 /** Errori, servizi già avvisati e avvisi di accesso da mandare dopo le credenziali di un controllo. */
 data class CredentialIssues(val errors: Map<String, String>, val warned: Set<String>, val notify: List<String>)

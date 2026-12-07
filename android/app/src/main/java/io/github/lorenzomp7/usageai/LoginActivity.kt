@@ -7,6 +7,13 @@ import android.webkit.CookieManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Toast
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
@@ -18,6 +25,8 @@ import kotlinx.serialization.json.contentOrNull
  * Extra: EXTRA_SERVICE (id del servizio), EXTRA_URL (es. link di accesso ricevuto via email).
  */
 class LoginActivity : Activity() {
+    /** Rev. 7 (M2, D43): salvataggi e letture delle credenziali fuori dal thread principale; annullato in onDestroy. */
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private lateinit var web: WebView
     private lateinit var service: Service
     private var done = false
@@ -82,13 +91,16 @@ class LoginActivity : Activity() {
         // Per Claude salvo il sessionKey (funziona anche se i cookie della WebView vengono cancellati);
         // per gli altri uso direttamente i cookie della WebView, che il sito rinnova da solo.
         val credential = if (service.id == ClaudeService.id) match.substringAfter("=") else WEBVIEW_LOGIN
-        if (!salvaCredenziale({ Store(this).setCredential(service.id, credential) }) { credenzialeNonSalvata() }) {
-            done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
-            return
+        // Rev. 7 (M2, D43): la cifratura va sull'I/O e finisce anche se la schermata si chiude; il resto solo se c'è.
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            if (!salvaCredenzialeSuIo({ Store(this@LoginActivity).setCredential(service.id, credential) }) { credenzialeNonSalvata() }) {
+                done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
+                return@launch
+            }
+            Toast.makeText(this@LoginActivity, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
+            setResult(RESULT_OK)
+            finish()
         }
-        Toast.makeText(this, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
-        setResult(RESULT_OK)
-        finish()
     }
 
     /**
@@ -108,44 +120,53 @@ class LoginActivity : Activity() {
             "v=String(p);}catch(e){}o[ks[i]]=v;}return JSON.stringify(o);}catch(e){return '';}})()"
         windsurfPending = true
         view.evaluateJavascript(js) { raw ->
-            windsurfPending = false
-            if (done || isFinishing) return@evaluateJavascript
+            if (done || isFinishing) { windsurfPending = false; return@evaluateJavascript }
             val text: String = runCatching {
                 (Json.parseToJsonElement(raw ?: "null") as? JsonPrimitive)?.contentOrNull
             }.getOrNull() ?: ""
             // La pagina può essere cambiata mentre lo script girava: il risultato vale solo se è ancora fidata.
             val auth = if (windsurfLoginHostOk(view.url)) runCatching { windsurfAuth(text) }.getOrNull() else null
-            // Rev. 6: la sessione già salvata (scaduta) non si risalva; riprovo finché l'accesso non la cambia.
-            val nuovo = auth != null && windsurfBundleIsNew(Store(this).credential(service.id), auth)
-            if (auth == null || !nuovo) {
-                val passo = windsurfSameSessionStep(windsurfSame, windsurfTotale, windsurfUltimaPagina, view.url,
-                    auth != null, windsurfAvvisato)
-                windsurfSame = passo.count
-                windsurfTotale = passo.total
-                windsurfUltimaPagina = view.url
-                if (passo.warn) {
-                    windsurfAvvisato = true
-                    Toast.makeText(this, "È la sessione già salvata: se è scaduta esci da Windsurf e rientra",
-                        Toast.LENGTH_LONG).show()
+            scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                // Rev. 7 (M2, D43): la credenziale salvata si decifra sull'I/O; la lettura resta «una alla volta» fino
+                // alla fine della decifratura.
+                val salvata = try {
+                    if (auth == null) null else withContext(Dispatchers.IO) { Store(applicationContext).credential(service.id) }
+                } finally {
+                    windsurfPending = false
                 }
-                view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
-                view.postDelayed(windsurfRetry, 3_000)
-                return@evaluateJavascript
+                if (done || isFinishing) return@launch
+                // Rev. 6: la sessione già salvata (scaduta) non si risalva; riprovo finché l'accesso non la cambia.
+                val nuovo = auth != null && windsurfBundleIsNew(salvata, auth)
+                if (auth == null || !nuovo) {
+                    val passo = windsurfSameSessionStep(windsurfSame, windsurfTotale, windsurfUltimaPagina, view.url,
+                        auth != null, windsurfAvvisato)
+                    windsurfSame = passo.count
+                    windsurfTotale = passo.total
+                    windsurfUltimaPagina = view.url
+                    if (passo.warn) {
+                        windsurfAvvisato = true
+                        Toast.makeText(this@LoginActivity, "È la sessione già salvata: se è scaduta esci da Windsurf e rientra",
+                            Toast.LENGTH_LONG).show()
+                    }
+                    view.removeCallbacks(windsurfRetry)   // un solo nuovo tentativo in attesa, anche dopo più pagine
+                    view.postDelayed(windsurfRetry, 3_000)
+                    return@launch
+                }
+                done = true
+                val compact = kotlinx.serialization.json.buildJsonObject {
+                    put("devin_session_token", JsonPrimitive(auth.session))
+                    put("devin_auth1_token", JsonPrimitive(auth.auth1))
+                    put("devin_account_id", JsonPrimitive(auth.account))
+                    put("devin_primary_org_id", JsonPrimitive(auth.org))
+                }.toString()
+                if (!salvaCredenzialeSuIo({ Store(this@LoginActivity).setCredential(service.id, compact) }) { credenzialeNonSalvata() }) {
+                    done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
+                    return@launch
+                }
+                Toast.makeText(this@LoginActivity, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
+                setResult(RESULT_OK)
+                finish()
             }
-            done = true
-            val compact = kotlinx.serialization.json.buildJsonObject {
-                put("devin_session_token", JsonPrimitive(auth.session))
-                put("devin_auth1_token", JsonPrimitive(auth.auth1))
-                put("devin_account_id", JsonPrimitive(auth.account))
-                put("devin_primary_org_id", JsonPrimitive(auth.org))
-            }.toString()
-            if (!salvaCredenziale({ Store(this).setCredential(service.id, compact) }) { credenzialeNonSalvata() }) {
-                done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
-                return@evaluateJavascript
-            }
-            Toast.makeText(this, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()
-            setResult(RESULT_OK)
-            finish()
         }
     }
 
@@ -160,6 +181,7 @@ class LoginActivity : Activity() {
     }
 
     override fun onDestroy() {
+        scope.cancel()   // rev. 7 (M2): un salvataggio già partito finisce lo stesso (NonCancellable sull'I/O)
         if (::web.isInitialized) {
             web.removeCallbacks(windsurfRetry)
             web.destroy()

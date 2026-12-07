@@ -1,6 +1,8 @@
 package io.github.lorenzomp7.usageai
 
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -26,6 +28,16 @@ class RitocchiSestaTest {
     private fun kotlin(nome: String): String = sorgente("java/io/github/lorenzomp7/usageai/$nome")
 
     private fun conta(testo: String, cosa: String): Int = Regex(Regex.escape(cosa)).findAll(testo).count()
+
+    /** Dalla riga con [firma] alla graffa chiusa con lo stesso rientro. */
+    private fun corpo(testo: String, firma: String): String {
+        val righe = testo.lines()
+        val i = righe.indexOfFirst { it.contains(firma) }
+        if (i < 0) throw AssertionError("non trovato: $firma")
+        val rientro = righe[i].takeWhile { it == ' ' }
+        val fine = (i + 1 until righe.size).firstOrNull { righe[it] == "$rientro}" } ?: righe.lastIndex
+        return righe.subList(i, fine + 1).joinToString("\n")
+    }
 
     // ---------- Punto 1 (M1): token di Codex e Grok rinnovato ma non salvato ----------
 
@@ -172,5 +184,93 @@ class RitocchiSestaTest {
         // il token in sospeso si usa prima del try del servizio, nello stesso ciclo
         val ciclo = w.indexOf("for ((service, letta) in active)")
         assertTrue(w.indexOf("usaTokenInSospeso(") in ciclo..w.indexOf("val ws = service.fetch(http, store, credential)"))
+    }
+
+    // ---------- Punto 2 (M2): credenziali salvate e lette fuori dal thread principale ----------
+
+    private fun ioFinto() = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "io-finto") }
+
+    @Test fun salvaCredenzialeSuIo_salvaSullIoEAvvisaSulChiamante() {
+        val ex = ioFinto()
+        try {
+            val io = ex.asCoroutineDispatcher()
+            runBlocking {
+                val chiamante = Thread.currentThread().name
+                var doveSalva: String? = null
+                assertTrue(salvaCredenzialeSuIo({ doveSalva = Thread.currentThread().name }, io) { throw AssertionError("nessun errore") })
+                assertEquals("io-finto", doveSalva)
+                var doveErrore: String? = null
+                val ok = salvaCredenzialeSuIo({ throw UnrecoverableKeyException("chiave") }, io) {
+                    assertTrue(it is UnrecoverableKeyException)
+                    doveErrore = Thread.currentThread().name
+                }
+                assertFalse(ok)
+                assertEquals(chiamante, doveErrore)   // il Toast parte sul thread della schermata
+            }
+        } finally {
+            ex.shutdownNow()
+        }
+    }
+
+    @Test fun salvaCredenzialeSuIo_finisceAncheSeLaSchermataSiChiude() {
+        val ex = ioFinto()
+        try {
+            val io = ex.asCoroutineDispatcher()
+            runBlocking {
+                val partito = java.util.concurrent.CountDownLatch(1)
+                val via = java.util.concurrent.CountDownLatch(1)
+                var salvato = false
+                var errori = 0
+                var dopo = false
+                val job = launch(start = CoroutineStart.UNDISPATCHED) {
+                    if (salvaCredenzialeSuIo({ partito.countDown(); via.await(); salvato = true }, io) { errori++ }) dopo = true
+                }
+                // UNDISPATCHED: il salvataggio è già partito prima che la schermata possa chiudersi
+                assertTrue(partito.await(5, java.util.concurrent.TimeUnit.SECONDS))
+                job.cancel()   // onDestroy: scope.cancel()
+                via.countDown()
+                job.join()
+                assertTrue(salvato)
+                assertEquals(0, errori)
+                assertFalse(dopo)   // Toast, refresh() e finish() solo se la schermata c'è ancora
+            }
+        } finally {
+            ex.shutdownNow()
+        }
+    }
+
+    @Test fun credenziali_maiCifrateSulThreadPrincipale() {
+        for (nome in listOf("MainActivity.kt", "LoginActivity.kt")) {
+            val src = kotlin(nome)
+            val conValore = src.lines().filter { it.contains("setCredential(") && !Regex("""setCredential\(.*, null\)""").containsMatchIn(it) }
+            assertTrue(nome, conValore.isNotEmpty())
+            for (riga in conValore) assertTrue("$nome: $riga", riga.contains("salvaCredenzialeSuIo({") && riga.contains("{ credenzialeNonSalvata() }"))
+            assertFalse(nome, src.contains("salvaCredenziale({"))
+            assertTrue(nome, src.contains("Toast.makeText(this, CREDENTIAL_SAVE_FAILED_TEXT, Toast.LENGTH_LONG).show()"))
+        }
+        val main = kotlin("MainActivity.kt")
+        assertTrue(corpo(main, "private fun askCredential(").contains("scope.launch(start = CoroutineStart.UNDISPATCHED) {"))
+        val login = kotlin("LoginActivity.kt")
+        assertTrue(login.contains("private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)"))
+        assertEquals(2, conta(login, "scope.launch(start = CoroutineStart.UNDISPATCHED) {"))
+        assertFalse(login.contains("Store(this).credential("))
+        assertTrue(login.contains("withContext(Dispatchers.IO) { Store(applicationContext).credential(service.id) }"))
+        val distruggi = corpo(login, "override fun onDestroy()")
+        assertTrue(distruggi.contains("scope.cancel()"))
+        assertTrue(distruggi.indexOf("scope.cancel()") < distruggi.indexOf("super.onDestroy()"))
+        // la lettura in corso di Windsurf resta «una alla volta» fino alla fine della decifratura
+        assertTrue(corpo(login, "private fun readWindsurfBundle(").contains("} finally {\n                    windsurfPending = false"))
+    }
+
+    @Test fun crypto_lockEquoConLaPausaDentro() {
+        val crypto = corpo(kotlin("Store.kt"), "private object Crypto")
+        assertTrue(crypto.contains("private val lock = java.util.concurrent.locks.ReentrantLock(true)"))
+        assertEquals(2, conta(crypto, "lock.withLock {"))
+        assertFalse(crypto.contains("synchronized("))
+        // D44: pausa e rigenerazione restano dentro il lock (sennò torna la race N3)
+        val cifra = corpo(crypto, "fun encrypt(plain: String, allowRegenerate: Boolean): String = lock.withLock {")
+        assertTrue(cifra.contains("Thread.sleep(KEY_RETRY_PAUSE_MS)"))
+        assertTrue(cifra.contains("deleteEntry(ALIAS)"))
+        assertTrue(corpo(crypto, "fun decrypt(encoded: String): String = lock.withLock {").contains("key()"))
     }
 }

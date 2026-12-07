@@ -1,0 +1,380 @@
+"""Nona tornata (D58–D62): pagina della release «ultima-build» rifatta da tools/pagina_release.py.
+
+Le funzioni pure si provano direttamente; quelle che parlano con GitHub con un `gh` finto in memoria (GhFinto),
+iniettato nella classe Gh: nessuna chiamata vera, gira anche su windows-latest. I dati di partenza sono quelli
+reali della release il 2026-12-07 (letti con l'API REST).
+"""
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools"))
+import pagina_release as pr  # noqa: E402
+
+REPO = "lorenzomp7/UsageAI"
+COMMIT = "0529f3bb7767575428fb78c3a083091f0ac56c8a"
+TAG_VECCHIO = "b7cec35b1101b76a6e2f81f5cdf0946614cc26fd"
+SHA_APK = "44068cdb6034f33498037e02354c849979e1fd07bf425c662c2678f811e23d5a"
+SHA_WEAR = "c3c646e6317b199b024839e74638762ad4d332445ca8e368209ec7f90d378700"
+SHA_EXE = "c435ef2e8c2d82437ddca628ac9a2447bad6a576cb7049d261394e68029bcff6"
+NOTE = "Test Android: attese con un limite nei test della settima tornata, una regressione dà un rosso invece di bloccare la CI (mod. 67, N11)"
+
+
+def json_android(numero=1089, commit="0529f3b", notes=NOTE, sha=SHA_APK, published="2026-12-07T12:52:01Z") -> bytes:
+    return json.dumps({
+        "versionCode": numero, "versionName": "2.5", "sha256": sha,
+        "apk": f"https://github.com/{REPO}/releases/download/ultima-build/UsageAI-{numero}.apk",
+        "commit": commit, "notes": notes, "published": published,
+    }, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+def json_windows(numero=83, commit="0529f3b", notes=NOTE, sha=SHA_EXE, published="2026-12-07T12:51:12Z") -> bytes:
+    return json.dumps({
+        "build": numero, "sha256": sha,
+        "exe": f"https://github.com/{REPO}/releases/download/ultima-build/UsageAI-{numero}.exe",
+        "commit": commit, "notes": notes, "published": published,
+    }, ensure_ascii=False, indent=2).encode("utf-8")
+
+
+class GhFinto:
+    """`gh api` finto con lo stato della release in memoria; registra ogni chiamata (argomenti e stdin)."""
+
+    def __init__(self):
+        self.chiamate: list[tuple[list[str], bytes | None]] = []
+        self.release = {"id": 460342391, "name": "Ultima build", "body": "APK e EXE aggiornati automaticamente a ogni push su main."}
+        self.asset: dict[str, dict] = {}
+        self._id = 845551000
+        for n in (1084, 1087, 1089):
+            self.metti(f"UsageAI-{n}.apk", b"apk %d" % n)
+        for n in (79, 81, 83):
+            self.metti(f"UsageAI-{n}.exe", b"exe %d" % n)
+        self.metti("update-android.json", json_android())
+        self.metti("update-windows.json", json_windows())
+        self.metti("UsageAI.apk", b"apk 1089", SHA_APK)
+        self.metti("UsageAI-Wear.apk", b"wear", SHA_WEAR)
+        self.metti("UsageAI.exe", b"exe 83", SHA_EXE)
+        self.tag_sha, self.tag_tipo = TAG_VECCHIO, "commit"
+        self.storia = [TAG_VECCHIO, COMMIT]   # commit in ordine di storia (lineare)
+        self.divergenti: set[str] = set()
+        self.errori: dict[tuple[str, str], str] = {}   # (metodo, inizio del percorso) → stderr
+        self.dopo_patch_release = None   # funzione chiamata dopo ogni PATCH della release
+        self.dopo_lettura_release = None   # funzione chiamata dopo ogni GET della release
+
+    def metti(self, nome, dati, digest=None):
+        self._id += 1
+        self.asset[nome] = {"id": self._id, "name": nome, "dati": dati,
+                            "digest": f"sha256:{digest}" if digest else f"sha256:{'0' * 63}{len(self.asset) % 10}"}
+
+    def scritture(self):
+        return [(a, s) for a, s in self.chiamate if "-X" in a and a[a.index("-X") + 1] in ("PATCH", "DELETE", "POST")]
+
+    def _completo(self, corto):
+        return next((c for c in self.storia if c.startswith(corto)), None)
+
+    def __call__(self, args, stdin=None):
+        self.chiamate.append((list(args), stdin))
+        assert args[0] == "api", args
+        metodo, campi, i = "GET", {}, 1
+        while i < len(args) - 1:
+            if args[i] == "-X":
+                metodo = args[i + 1]; i += 2
+            elif args[i] in ("-f", "-F"):
+                k, v = args[i + 1].split("=", 1); campi[k] = v; i += 2
+            elif args[i] == "-H":
+                i += 2
+            elif args[i] == "--input":
+                i += 2
+            else:
+                raise AssertionError(f"argomento inatteso: {args}")
+        percorso = args[-1]
+        for (m, inizio), testo in self.errori.items():
+            if m == metodo and percorso.startswith(inizio):
+                return SimpleNamespace(returncode=1, stdout=b"", stderr=testo.encode())
+        try:
+            out = self._rispondi(metodo, percorso, campi, stdin)
+        except KeyError as e:
+            return SimpleNamespace(returncode=1, stdout=b"", stderr=f"gh: Not Found (HTTP 404) {e}\r\n".encode())
+        if isinstance(out, bytes):
+            return SimpleNamespace(returncode=0, stdout=out, stderr=b"")
+        return SimpleNamespace(returncode=0, stdout=json.dumps(out).encode(), stderr=b"")
+
+    def _rispondi(self, metodo, percorso, campi, stdin):
+        r = f"repos/{REPO}/"
+        assert percorso.startswith(r), percorso
+        p = percorso[len(r):]
+        if metodo == "GET" and p == "releases/tags/ultima-build":
+            if self.release is None:
+                raise KeyError(p)
+            out = dict(self.release)
+            if self.dopo_lettura_release:
+                self.dopo_lettura_release(self)
+            return out
+        if metodo == "GET" and p == f"releases/{self.release['id']}/assets?per_page=100":
+            return [{"id": a["id"], "name": a["name"], "digest": a["digest"]} for a in self.asset.values()]
+        if metodo == "GET" and p.startswith("releases/assets/"):
+            n = int(p.rsplit("/", 1)[1])
+            return next(a["dati"] for a in self.asset.values() if a["id"] == n)
+        if metodo == "PATCH" and p == f"releases/{self.release['id']}":
+            dati = json.loads(stdin.decode("utf-8"))
+            self.release.update(name=dati["name"], body=dati["body"])
+            if self.dopo_patch_release:
+                self.dopo_patch_release(self)
+            return dict(self.release)
+        if metodo == "DELETE" and p.startswith("releases/assets/"):
+            n = int(p.rsplit("/", 1)[1])
+            nome = next(a["name"] for a in self.asset.values() if a["id"] == n)
+            del self.asset[nome]
+            return b""
+        if metodo == "GET" and p == "git/ref/tags/ultima-build":
+            return {"ref": "refs/tags/ultima-build", "object": {"sha": self.tag_sha, "type": self.tag_tipo}}
+        if metodo == "GET" and p.startswith("commits/"):
+            c = self._completo(p.split("/", 1)[1])
+            if c is None:
+                raise KeyError(p)
+            return {"sha": c}
+        if metodo == "GET" and p.startswith("compare/"):
+            a, b = p.split("/", 1)[1].split("...")
+            a, b = self._completo(a), self._completo(b)
+            if a in self.divergenti or b in self.divergenti:
+                return {"status": "diverged"}
+            ia, ib = self.storia.index(a), self.storia.index(b)
+            return {"status": "identical" if ia == ib else "ahead" if ib > ia else "behind"}
+        if metodo == "PATCH" and p == "git/refs/tags/ultima-build":
+            assert campi.get("force") == "false", campi
+            nuovo = campi["sha"]
+            assert self.storia.index(nuovo) >= self.storia.index(self.tag_sha), "non fast-forward"
+            self.tag_sha = nuovo
+            return {"object": {"sha": nuovo, "type": "commit"}}
+        raise AssertionError(f"percorso non previsto: {metodo} {percorso}")
+
+
+def gh_finto(g=None):
+    g = g or GhFinto()
+    return g, pr.Gh(REPO, esegui=g)
+
+
+# ---------- funzioni pure ----------
+
+def test_leggi_pubblicato_android_e_windows():
+    a = pr.leggi_pubblicato(json_android(), "android")
+    assert a == {"numero": 1089, "sha256": SHA_APK, "commit": "0529f3b", "published": "2026-12-07T12:52:01Z",
+                 "versione": "2.5", "file": "UsageAI-1089.apk"}
+    w = pr.leggi_pubblicato(json_windows(), "windows")
+    assert w["numero"] == 83 and w["file"] == "UsageAI-83.exe" and w["commit"] == "0529f3b" and w["versione"] == ""
+
+
+def test_leggi_pubblicato_rifiuta():
+    assert pr.leggi_pubblicato(None, "android") is None
+    assert pr.leggi_pubblicato(b"non json", "android") is None
+    assert pr.leggi_pubblicato(b"[1, 2]", "android") is None
+    for numero in (True, "1089", 0, -3):
+        dati = json.loads(json_android()); dati["versionCode"] = numero
+        assert pr.leggi_pubblicato(json.dumps(dati).encode(), "android") is None, numero
+    dati = json.loads(json_android()); dati["sha256"] = "abc"
+    assert pr.leggi_pubblicato(json.dumps(dati).encode(), "android") is None
+    dati = json.loads(json_windows()); dati["commit"] = "zzzzzzz"
+    assert pr.leggi_pubblicato(json.dumps(dati).encode(), "windows") is None
+    dati = json.loads(json_android()); dati["published"] = "ieri"; dati["versionName"] = "2.5 <b>"
+    dati["apk"] = "https://example.com/strano.apk"
+    a = pr.leggi_pubblicato(json.dumps(dati).encode(), "android")
+    assert a["published"] is None and a["versione"] == "" and a["file"] is None
+    # un exe nel JSON di Android non vale come file Android
+    dati = json.loads(json_android()); dati["apk"] = f"https://github.com/{REPO}/releases/download/ultima-build/UsageAI-1089.exe"
+    assert pr.leggi_pubblicato(json.dumps(dati).encode(), "android")["file"] is None
+
+
+def test_data_italiana():
+    assert pr.data_italiana("2026-12-07T12:52:01Z") == "7 dic 2026, 13:52"
+    assert pr.data_italiana("2026-07-01T10:00:00Z") == "1 lug 2026, 12:00"   # ora legale
+    assert pr.data_italiana(None) == "—"
+    assert pr.data_italiana("storto") == "—"
+
+
+def test_titolo():
+    a, w = pr.leggi_pubblicato(json_android(), "android"), pr.leggi_pubblicato(json_windows(), "windows")
+    assert pr.titolo(a, w) == "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    assert pr.titolo(a, None) == "Ultima build di UsageAI (Android 1089 · Windows –)"
+    assert pr.titolo(None, None) == "Ultima build di UsageAI (Android – · Windows –)"
+
+
+def _descr(android=None, windows=None, digest=None, tag_sha=COMMIT):
+    a = pr.leggi_pubblicato(android if android is not None else json_android(), "android")
+    w = pr.leggi_pubblicato(windows if windows is not None else json_windows(), "windows")
+    d = {"UsageAI.apk": SHA_APK, "UsageAI-Wear.apk": SHA_WEAR, "UsageAI.exe": SHA_EXE} if digest is None else digest
+    return pr.descrizione(REPO, a, w, d, tag_sha)
+
+
+def test_descrizione_tabella_e_link():
+    t = _descr()
+    righe = [r for r in t.splitlines() if r.startswith("| ") and "---" not in r]
+    assert [r.split(" | ")[0] for r in righe] == ["| Dispositivo", "| Telefono Android", "| Orologio Wear OS", "| PC Windows"]
+    base = f"https://github.com/{REPO}/releases/download/ultima-build/"
+    assert f"[UsageAI.apk]({base}UsageAI.apk)" in righe[1]
+    assert f"[UsageAI-Wear.apk]({base}UsageAI-Wear.apk)" in righe[2]
+    assert f"[UsageAI.exe]({base}UsageAI.exe)" in righe[3]
+    assert "| 2.5, build 1089 | 7 dic 2026, 13:52 | `44068cdb6034…` |" in righe[1]
+    assert "| dalla build 1089 del telefono | 7 dic 2026, 13:52 | `c3c646e6317b…` |" in righe[2]
+    assert "| build 83 | 7 dic 2026, 13:51 | `c435ef2e8c2d…` |" in righe[3]
+    for r in righe[1:]:
+        assert r.rstrip().endswith("|") and len(r.split(" | ")) == 6
+    assert "fonti sconosciute" in righe[1] and "adb install" in righe[2] and "Esegui comunque" in righe[3]
+    assert f"[README](https://github.com/{REPO}/blob/main/README.md)" in righe[2]
+    assert "## Gli altri file" in t and "`UsageAI-1089.apk`, `UsageAI-83.exe`" in t
+    assert "`update-android.json` e `update-windows.json`" in t and "Source code (zip)" in t
+    assert "le 2 build precedenti" in t
+    assert f"Telefono, orologio e PC: commit [0529f3b](https://github.com/{REPO}/commit/0529f3b)." in t
+    assert "<details><summary>Impronte SHA-256 complete</summary>" in t
+    for nome, sha in (("UsageAI.apk", SHA_APK), ("UsageAI-Wear.apk", SHA_WEAR), ("UsageAI.exe", SHA_EXE)):
+        assert f"- `{nome}`: `{sha}`" in t
+    assert t.startswith("Qui c'è sempre l'ultima versione di UsageAI.")
+    assert t.rstrip().endswith("<sub>Pagina riscritta in automatico a ogni pubblicazione.</sub>")
+
+
+def test_descrizione_senza_note_e_senza_menzioni():
+    t = _descr(android=json_android(notes="grazie @qualcuno #12"), windows=json_windows(notes="grazie @qualcuno #12"))
+    assert "@" not in t and "#12" not in t and "grazie" not in t
+    assert NOTE not in _descr()
+
+
+def test_descrizione_deterministica():
+    assert _descr() == _descr()
+
+
+def test_descrizione_sha_dal_digest_poi_dal_json():
+    altro = "ab" * 32
+    t = _descr(digest={"UsageAI.apk": altro, "UsageAI.exe": SHA_EXE})
+    assert f"`{altro[:12]}…`" in t and f"- `UsageAI.apk`: `{altro}`" in t
+    t = _descr(digest={})
+    righe = [r for r in t.splitlines() if r.startswith("| ")]
+    assert "`44068cdb6034…`" in righe[2] and "`c435ef2e8c2d…`" in righe[4]   # dal JSON
+    assert "| — |" in righe[3]   # orologio: nessun digest e nessun JSON
+    assert "- `UsageAI-Wear.apk`" not in t
+
+
+def test_descrizione_commit_diversi():
+    t = _descr(windows=json_windows(commit="b7cec35"))
+    assert (f"Telefono e orologio: commit [0529f3b](https://github.com/{REPO}/commit/0529f3b). "
+            f"PC: commit [b7cec35](https://github.com/{REPO}/commit/b7cec35).") in t
+
+
+def test_descrizione_frase_del_tag():
+    segue = "Il tag `ultima-build` segue il commit pubblicato più recente"
+    non_conta = "qui non conta: fanno fede i numeri di build della tabella."
+    t = _descr(tag_sha=COMMIT)
+    assert segue in t and non_conta not in t
+    t = _descr(tag_sha=TAG_VECCHIO)
+    assert segue not in t and non_conta in t
+    t = _descr(tag_sha=None)
+    assert non_conta in t
+
+
+def test_descrizione_piattaforma_mancante():
+    a = pr.leggi_pubblicato(json_android(), "android")
+    t = pr.descrizione(REPO, a, None, {"UsageAI.apk": SHA_APK, "UsageAI-Wear.apk": SHA_WEAR}, COMMIT)
+    pc = next(r for r in t.splitlines() if r.startswith("| PC Windows"))
+    assert "[UsageAI.exe](" in pc and "| — | — | — |" in pc
+    assert f"Telefono e orologio: commit [0529f3b](https://github.com/{REPO}/commit/0529f3b). PC: —." in t
+
+
+# ---------- con il gh finto ----------
+
+def test_gh_patch_della_release_usa_input_json():
+    g, gh = gh_finto()
+    gh.modifica(460342391, "Ultima build di UsageAI (Android 1089 · Windows 83)", "testo\ncon «virgolette» \"e\" a capo")
+    args, stdin = g.chiamate[-1]
+    assert args[:3] == ["api", "-X", "PATCH"] and "--input" in args and args[args.index("--input") + 1] == "-"
+    assert args[-1] == f"repos/{REPO}/releases/460342391"
+    dati = json.loads(stdin.decode("utf-8"))
+    assert dati == {"name": "Ultima build di UsageAI (Android 1089 · Windows 83)", "body": "testo\ncon «virgolette» \"e\" a capo"}
+    assert "·".encode("utf-8") in stdin
+
+
+def test_gh_errore_con_il_testo_di_github():
+    g, gh = gh_finto()
+    g.errori[("GET", f"repos/{REPO}/releases/tags")] = "HTTP 404: Not Found\r\n"
+    with pytest.raises(pr.GhErrore, match="HTTP 404: Not Found$"):
+        gh.release()
+
+
+def test_aggiorna_pagina_scrive_e_ricontrolla():
+    g, gh = gh_finto()
+    g.tag_sha = COMMIT
+    dormite = []
+    assert pr.aggiorna_pagina(gh, REPO, dormi=dormite.append) is True
+    patch = [a for a, _ in g.scritture()]
+    assert len(patch) == 1 and patch[0][-1] == f"repos/{REPO}/releases/460342391"
+    assert g.release["name"] == "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    assert g.release["body"] == _descr()
+    assert dormite == [5.0]
+
+
+def test_aggiorna_pagina_converge_se_l_altro_json_cambia():
+    g, gh = gh_finto()
+
+    def windows_pubblica(stato):   # Windows carica il suo JSON dopo la prima scrittura di Android
+        if stato.asset["update-windows.json"]["dati"] == json_windows():
+            stato.asset["update-windows.json"]["dati"] = json_windows(85)
+    g.dopo_patch_release = windows_pubblica
+    assert pr.aggiorna_pagina(gh, REPO, dormi=lambda s: None) is True
+    assert len(g.scritture()) == 2
+    assert g.release["name"] == "Ultima build di UsageAI (Android 1089 · Windows 85)"
+    assert "| build 85 |" in g.release["body"]
+
+
+def test_aggiorna_pagina_niente_da_scrivere():
+    g, gh = gh_finto()
+    g.release["name"] = "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    g.release["body"] = _descr(tag_sha=TAG_VECCHIO).replace("\n", "\r\n") + "\r\n"
+    assert pr.aggiorna_pagina(gh, REPO, dormi=lambda s: pytest.fail("non deve aspettare")) is True
+    assert g.scritture() == []
+
+
+def test_aggiorna_pagina_si_arrende():
+    g, gh = gh_finto()
+    numeri = iter(range(100, 200))
+
+    def cambia(stato):
+        stato.asset["update-windows.json"]["dati"] = json_windows(next(numeri))
+    g.dopo_lettura_release = cambia
+    dormite = []
+    assert pr.aggiorna_pagina(gh, REPO, tentativi=3, attesa=0.5, dormi=dormite.append) is False
+    assert len(g.scritture()) == 3 and dormite == [0.5] * 3
+
+
+def test_main_errore_di_rete_e_solo_un_avviso(capsys, monkeypatch):
+    g = GhFinto()
+    g.errori[("GET", f"repos/{REPO}/releases/tags")] = "error connecting to api.github.com"
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
+    out = capsys.readouterr().out
+    assert "::warning::Pagina della release:" in out and "error connecting to api.github.com" in out
+    assert g.scritture() == []
+
+
+def test_main_scrive_la_pagina(capsys, monkeypatch):
+    g = GhFinto()
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    assert pr.main(["--piattaforma", "windows", "--repo", REPO], esegui=g) == 0
+    assert g.release["name"] == "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    assert "::notice::Pagina della release:" in capsys.readouterr().out
+
+
+def test_main_repo_non_valida():
+    with pytest.raises(SystemExit) as e:
+        pr.main(["--piattaforma", "android", "--repo", "non valida/x;y"], esegui=GhFinto())
+    assert e.value.code == 2
+
+
+def test_solo_rest():
+    # GraphQL (gh release view, gh workflow run) non serve: lo script usa solo «gh api» con percorsi REST.
+    src = (ROOT / "tools" / "pagina_release.py").read_text(encoding="utf-8")
+    assert "graphql" not in src.lower()
+    assert not re.search(r'\["(release|workflow|run)",', src)
+    assert 'args = ["api"]' in src

@@ -118,3 +118,44 @@ def test_sostituzioni_senza_ritorno_a_capo_di_windows():
             if "python" in cmd.split("$(", 1)[1][:10]:
                 assert "print(" not in cmd and "sys.stdout.write(" in cmd, f"{nome}: {cmd}"
     assert trovati >= 5
+
+
+# ---------- Nona tornata (D58–D63): pagina della release «ultima-build» ----------
+
+PUBBLICAZIONE = (("build-android.yml", "android", "firma-pubblica"), ("build-windows.yml", "windows", "pubblica"))
+
+
+def passo(nome_wf: str, nome_passo: str) -> str:
+    """Il testo di un passo («- name: …») fino al passo dopo o alla fine del job."""
+    w = leggi(nome_wf)
+    i = w.index(f"- name: {nome_passo}\n")
+    fine = re.search(r"\n      - (name|uses):|\n  [A-Za-z]", w[i + 1:])
+    return w[i:i + 1 + fine.start()] if fine else w[i:]
+
+
+def test_pagina_della_release_dopo_la_pubblicazione():
+    for nome, piattaforma, _ in PUBBLICAZIONE:
+        w = leggi(nome)
+        assert w.index("- name: Pubblica nella release «ultima-build»") < w.index("- name: Aggiorna la pagina della release"), nome
+        p = passo(nome, "Aggiorna la pagina della release")
+        assert "GH_TOKEN: ${{ github.token }}" in p, nome
+        assert f"python3 ../tools/pagina_release.py --piattaforma {piattaforma}" in p, nome
+        assert "secrets." not in p, nome
+
+
+def test_release_creata_con_titolo_nuovo_e_target():
+    for nome, _, _ in PUBBLICAZIONE:
+        p = passo(nome, "Pubblica nella release «ultima-build»")
+        crea = p[p.index("gh release create ultima-build"):].split("|| true")[0]
+        assert '--target "$GITHUB_SHA"' in crea and '--title "Ultima build di UsageAI"' in crea, nome
+        assert "APK e EXE aggiornati automaticamente" not in leggi(nome), nome
+
+
+def test_nessuna_concurrency_condivisa():
+    # D58: in un gruppo condiviso GitHub annullerebbe una pubblicazione in attesa; la pagina si ricontrolla da sola.
+    for nome, _, job in PUBBLICAZIONE:
+        w = leggi(nome)
+        blocco_job = w.split(f"\n  {job}:\n")[1].split("\n  # ")[0]
+        assert "concurrency:" not in blocco_job, nome
+        assert w.count("concurrency:") == 1, nome
+        assert "group: ${{ github.workflow }}-${{ github.ref }}" in w, nome

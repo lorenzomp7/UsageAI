@@ -321,8 +321,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view ultima-build >/dev/null 2>&1 || \
-            gh release create ultima-build --title "Ultima build" \
-              --notes "APK e EXE aggiornati automaticamente a ogni push su main." || true
+            gh release create ultima-build --target "$GITHUB_SHA" --title "Ultima build di UsageAI" \
+              --notes "Descrizione in preparazione: si completa da sola a fine pubblicazione." || true
           # Il versionCode nuovo deve superare quello pubblicato, altrimenti Android rifiuterebbe l'aggiornamento.
           # JSON assente = primo giro; un errore di download invece ferma tutto.
           gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
@@ -359,3 +359,10 @@ jobs:
             a=${a%$'\r'}
             if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
           done < vecchi.txt
+
+      # D58-D61: titolo, descrizione, tag e copie numerate vecchie della release (tools/pagina_release.py).
+      # Titolo, descrizione e tag danno al più un avviso: le app si aggiornano lo stesso.
+      - name: Aggiorna la pagina della release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ../tools/pagina_release.py --piattaforma android

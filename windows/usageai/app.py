@@ -325,10 +325,12 @@ class UsageApp:
     def _coda_silenzio(self) -> tuple[list[dict], bool]:
         """(coda da usare adesso, se va salvata anche se il controllo non la cambia). Con la coda in memoria già letta
         la usa; altrimenti legge il file. Se non si legge la memoria resta marcata «non letta» e si riprova al
-        controllo dopo; quando si legge le due code si uniscono (a parità di chiave vince la memoria)."""
+        controllo dopo; quando si legge le due code si uniscono (a parità di chiave vince la memoria). Dopo un
+        salvataggio fallito (_quiet_da_salvare, revisione della rev. 7, P3) va salvata comunque."""
+        da_rifare = getattr(self, "_quiet_da_salvare", False)
         memoria = getattr(self, "_quiet_queue", None)
         if memoria is not None and not getattr(self, "_quiet_non_letta", False):
-            return memoria, False
+            return memoria, da_rifare
         try:
             dal_file, ripulita = self._leggi_coda_silenzio()
         except quiet.CodaNonLetta as e:
@@ -336,7 +338,7 @@ class UsageApp:
             self._quiet_non_letta = True
             return list(memoria or []), False
         unita = quiet.unisci_coda(dal_file, memoria or [])
-        return unita, ripulita or unita != dal_file
+        return unita, da_rifare or ripulita or unita != dal_file
 
     def _salva_coda_silenzio(self, queue: list[dict]) -> None:
         """Salva la coda, ma mai sopra un silenzio.json che non è stato letto: prima lo rilegge e unisce; se ancora non
@@ -353,6 +355,11 @@ class UsageApp:
             quiet.save_queue(storage.data_dir(), queue)
         except OSError:
             log.exception("coda delle ore di silenzio non salvata")
+            # Revisione della rev. 7 (P3): il file può avere ancora voci tolte (account tolto, avvisi già usciti):
+            # si riprova al controllo dopo anche se la coda non cambia.
+            self._quiet_da_salvare = True
+            return
+        self._quiet_da_salvare = False
 
     def check_status(self):
         """Mod. 8: stato dei servizi dalle pagine di stato pubbliche, senza credenziali. Non ferma mai il controllo."""

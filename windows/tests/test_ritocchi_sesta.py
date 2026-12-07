@@ -212,3 +212,34 @@ def test_account_tolto_con_coda_non_letta_esce_alla_rilettura(tmp_path, monkeypa
     a.deliver([], now)
     assert _titoli(a._quiet_queue) == ["Principale, da ieri"]
     assert _titoli(quiet.load_queue(storage.data_dir())) == ["Principale, da ieri"]
+
+
+# --- Revisione della rev. 7, P3: salvataggio fallito dopo la rilettura, si riprova al controllo dopo ------------------
+
+def test_salvataggio_fallito_dopo_la_rilettura_si_riprova_al_controllo_dopo(tmp_path, monkeypatch):
+    import os
+    from datetime import datetime, timezone
+
+    from usageai import app as app_mod, quiet, storage
+    a = _app(tmp_path, monkeypatch, [], {}, [LAVORO_CLAUDE])
+    now = datetime.now(timezone.utc)
+    t = now.timestamp() - 3600
+    quiet.save_queue(storage.data_dir(), [_voce(ACC + ":pace", "Lavoro vecchio", t), _voce(PRINC + ":pace", "Principale", t)])
+    _pause(monkeypatch)
+    stato = _blocca(monkeypatch)
+    a.forget_account("claude:@2")   # file bloccato: le voci dell'account si tolgono alla prima lettura riuscita
+    stato["bloccato"] = False
+    vero = os.replace
+    monkeypatch.setattr(quiet.os, "replace", lambda s, d: (_ for _ in ()).throw(PermissionError(13, "x")))
+    _silenzio(a, now)
+    a.deliver([], now)   # riletto e ripulito in memoria, ma il salvataggio fallisce
+    assert _titoli(a._quiet_queue) == ["Principale"]
+    assert _titoli(quiet.load_queue(storage.data_dir())) == ["Lavoro vecchio", "Principale"]
+    monkeypatch.setattr(quiet.os, "replace", vero)
+    a.deliver([], now)   # controllo dopo, la coda non cambia: si salva lo stesso
+    assert _titoli(quiet.load_queue(storage.data_dir())) == ["Principale"]
+    # Riavvio: l'account tolto non torna.
+    b = app_mod.UsageApp(http=object(), tray=a.tray)
+    b.settings = a.settings
+    b.deliver([], now)
+    assert _titoli(b._quiet_queue) == ["Principale"]

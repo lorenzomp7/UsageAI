@@ -15,7 +15,7 @@ class RinnovoTest {
         val gate = CompletableDeferred<Unit>()
         var salvato: String? = null
         // Il controllo si annulla mentre la risposta di /oauth/token è in viaggio (tocco sul widget, schermata chiusa).
-        val job = launch { rinnovaSenzaAnnullare<String>({ gate.await(); "nuovo" }) { salvato = it } }
+        val job = launch { rinnovaSenzaAnnullare<String>({ gate.await(); "nuovo" }, nonSalvato = { _, e -> throw e }) { salvato = it } }
         yield()
         job.cancel()
         gate.complete(Unit)
@@ -25,14 +25,14 @@ class RinnovoTest {
 
     @Test fun senzaAnnullamentoRestituisceESalvaUnaVolta() = runBlocking {
         val salvati = mutableListOf<String>()
-        val t = rinnovaSenzaAnnullare({ "token" }) { salvati += it }
+        val t = rinnovaSenzaAnnullare({ "token" }, nonSalvato = { _, e -> throw e }) { salvati += it }
         assertEquals("token", t)
         assertEquals(listOf("token"), salvati)
     }
 
     @Test fun rinnovoFallitoNonSalvaNiente() = runBlocking {
         var salvato: String? = null
-        val e = runCatching { rinnovaSenzaAnnullare<String>({ throw AuthException("Accesso scaduto") }) { salvato = it } }.exceptionOrNull()
+        val e = runCatching { rinnovaSenzaAnnullare<String>({ throw AuthException("Accesso scaduto") }, nonSalvato = { _, e -> throw e }) { salvato = it } }.exceptionOrNull()
         assertTrue(e is AuthException)
         assertNull(salvato)
     }

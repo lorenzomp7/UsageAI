@@ -302,11 +302,13 @@ object CodexService : Service(
 ) {
     override val deviceLogin: DeviceLogin get() = CodexDeviceLogin
 
-    private suspend fun fetchWithToken(http: Http, store: Store, saved: Parsers.OAuthToken): List<UsageWindow> {
+    private suspend fun fetchWithToken(http: Http, store: Store, saved: Parsers.OAuthToken, credential: String): List<UsageWindow> {
         var token = saved
         if (token.expiringSoon(Instant.now())) {
-            // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota)
-            token = rinnovaSenzaAnnullare({ CodexDeviceLogin.refresh(http, saved) }) { store.updateCredential(id, it.toCredential()) }
+            // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota); rev. 7 (M1): se il salvataggio
+            // fallisce ancora dopo i tentativi, il token si usa lo stesso e resta in memoria per il controllo dopo
+            token = rinnovaSenzaAnnullare({ CodexDeviceLogin.refresh(http, saved) }, nonSalvato = { t, _ ->
+                TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential()) }) { store.updateCredential(id, it.toCredential()) }
         }
         val headers = mutableMapOf("Accept" to "application/json", "Authorization" to "Bearer ${token.access}")
         token.accountId?.let { headers["ChatGPT-Account-Id"] = it }
@@ -318,7 +320,7 @@ object CodexService : Service(
     }
 
     override suspend fun fetch(http: Http, store: Store, credential: String): List<UsageWindow> {
-        Parsers.oauthCredential(credential)?.let { return fetchWithToken(http, store, it) }
+        Parsers.oauthCredential(credential)?.let { return fetchWithToken(http, store, it, credential) }
         val viaWebView = credential == WEBVIEW_LOGIN
         val cookie = cookies(http, credential, "__Secure-next-auth.session-token")
         val session = http.fetch("https://chatgpt.com/api/auth/session",
@@ -519,8 +521,9 @@ object GrokService : Service(
         var oauth = Parsers.oauthCredential(credential)
         if (oauth != null && oauth.expiringSoon(Instant.now())) {
             val vecchio = oauth
-            // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota)
-            oauth = rinnovaSenzaAnnullare({ GrokDeviceLogin.refresh(http, vecchio) }) { store.updateCredential(id, it.toCredential()) }
+            // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota); rev. 7 (M1): come Codex
+            oauth = rinnovaSenzaAnnullare({ GrokDeviceLogin.refresh(http, vecchio) }, nonSalvato = { t, _ ->
+                TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential()) }) { store.updateCredential(id, it.toCredential()) }
         }
         val headers = mutableMapOf(
             "Authorization" to "Bearer ${oauth?.access ?: credential.trim()}",

@@ -86,11 +86,14 @@ object UsageChecker {
         store.credentialFailSince = plan.failSince
         val active = plan.readable.mapNotNull { (id, cred) -> all.firstOrNull { it.id == id }?.let { it to cred } }
 
-        for ((service, credential) in active) {
+        for ((service, letta) in active) {
+            // Rev. 7 (M1, D41): un token di Codex o Grok rinnovato ma non salvato al controllo prima si usa e si prova
+            // una volta a salvarlo; finché resta solo in memoria il servizio lo dice al posto di «Errore inatteso».
+            val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { store.updateCredential(service.id, it) }
             try {
                 val ws = service.fetch(http, store, credential)
                 fresh += ws.map { it.copy(fetchedAt = now) }   // mod. 7
-                errors.remove(service.id)
+                if (TokenNonSalvati.contiene(service.id)) errors[service.id] = tokenNonSalvatoText(service.name) else errors.remove(service.id)
                 warned.remove(service.id)
             } catch (e: CancellationException) {
                 throw e

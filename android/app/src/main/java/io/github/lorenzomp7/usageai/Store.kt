@@ -22,6 +22,9 @@ class Store(context: Context, private val accountTag: String? = null) {
     /** Chiave del servizio per questo Store: «claude» per il principale, «claude:@2» per un account in più. */
     private fun scoped(provider: String): String = scopedKey(provider, accountTag)
 
+    /** Rev. 7 (M1): id del servizio con l'account di questo Store («codex», «codex:@2»), per i token in sospeso. */
+    fun scopedId(provider: String): String = scoped(provider)
+
     init {
         // Versione 1 (solo Claude): il sessionKey era salvato in "session_key_enc".
         prefs.getString("session_key_enc", null)?.let { old ->

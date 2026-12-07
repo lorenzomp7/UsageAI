@@ -3,6 +3,7 @@ package io.github.lorenzomp7.usageai
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -11,7 +12,7 @@ import org.junit.Test
 
 /** Rev. 6 (A2): il rinnovo del token di Codex e Grok e il suo salvataggio non si annullano a metà. */
 class RinnovoTest {
-    @Test fun annullareDuranteIlRinnovoNonPerdeIlTokenRuotato() = runBlocking {
+    @Test(timeout = 10_000) fun annullareDuranteIlRinnovoNonPerdeIlTokenRuotato() = runBlocking {   // mod. 67 (N11)
         val gate = CompletableDeferred<Unit>()
         var salvato: String? = null
         // Il controllo si annulla mentre la risposta di /oauth/token è in viaggio (tocco sul widget, schermata chiusa).
@@ -19,7 +20,7 @@ class RinnovoTest {
         yield()
         job.cancel()
         gate.complete(Unit)
-        job.join()
+        withTimeout(5_000) { job.join() }
         assertEquals("nuovo", salvato)
     }
 

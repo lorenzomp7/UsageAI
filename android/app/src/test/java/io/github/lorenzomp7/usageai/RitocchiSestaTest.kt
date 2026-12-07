@@ -6,6 +6,7 @@ import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -81,7 +82,8 @@ class RitocchiSestaTest {
         assertTrue(pause.isEmpty())
     }
 
-    @Test fun rinnovo_annullatoDuranteLePauseSalvaLoStesso() = runBlocking {
+    // Mod. 67 (N11, D55): attese con un limite, una regressione dà un rosso invece di bloccare la CI.
+    @Test(timeout = 10_000) fun rinnovo_annullatoDuranteLePauseSalvaLoStesso() = runBlocking {
         val primoFallito = CompletableDeferred<Unit>()
         var tentativi = 0
         var salvato: String? = null
@@ -93,7 +95,7 @@ class RitocchiSestaTest {
                 salvato = it
             }
         }
-        primoFallito.await()   // il job è nella prima pausa (delay vero)
+        withTimeout(5_000) { primoFallito.await() }   // il job è nella prima pausa (delay vero)
         job.cancel()
         job.join()
         assertTrue(job.isCancelled)
@@ -195,12 +197,12 @@ class RitocchiSestaTest {
 
     private fun ioFinto() = java.util.concurrent.Executors.newSingleThreadExecutor { Thread(it, "io-finto") }
 
-    @Test fun salvaCredenzialeSuIo_salvaSullIoEAvvisaSulChiamante() {
+    @Test(timeout = 10_000) fun salvaCredenzialeSuIo_salvaSullIoEAvvisaSulChiamante() {
         val ex = ioFinto()
         try {
             val io = ex.asCoroutineDispatcher()
             // Confronto fra thread, non fra nomi: con Gradle (-ea) kotlinx.coroutines aggiunge « @coroutine#N » al nome.
-            val threadIo: Thread = ex.submit<Thread> { Thread.currentThread() }.get()
+            val threadIo: Thread = ex.submit<Thread> { Thread.currentThread() }.get(5, java.util.concurrent.TimeUnit.SECONDS)
             runBlocking {
                 val chiamante = Thread.currentThread()
                 var doveSalva: Thread? = null
@@ -219,7 +221,7 @@ class RitocchiSestaTest {
         }
     }
 
-    @Test fun salvaCredenzialeSuIo_finisceAncheSeLaSchermataSiChiude() {
+    @Test(timeout = 10_000) fun salvaCredenzialeSuIo_finisceAncheSeLaSchermataSiChiude() {
         val ex = ioFinto()
         try {
             val io = ex.asCoroutineDispatcher()
@@ -229,14 +231,21 @@ class RitocchiSestaTest {
                 var salvato = false
                 var errori = 0
                 var dopo = false
+                var arrivato = false
                 val job = launch(start = CoroutineStart.UNDISPATCHED) {
-                    if (salvaCredenzialeSuIo({ partito.countDown(); via.await(); salvato = true }, io) { errori++ }) dopo = true
+                    if (salvaCredenzialeSuIo({
+                            partito.countDown()
+                            arrivato = via.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                            salvato = true
+                        }, io) { errori++ }) dopo = true
                 }
                 // UNDISPATCHED: il salvataggio è già partito prima che la schermata possa chiudersi
                 assertTrue(partito.await(5, java.util.concurrent.TimeUnit.SECONDS))
                 job.cancel()   // onDestroy: scope.cancel()
                 via.countDown()
                 job.join()
+                // sul thread della schermata il via non arriva mai (lo dà lo stesso thread): rosso in 5 s, non un blocco
+                assertTrue("il salvataggio deve girare fuori dal thread della schermata", arrivato)
                 assertTrue(salvato)
                 assertEquals(0, errori)
                 assertFalse(dopo)   // Toast, refresh() e finish() solo se la schermata c'è ancora

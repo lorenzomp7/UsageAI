@@ -305,7 +305,7 @@ class RevisioneSestaAndroidTest {
         assertTrue(corpo(crypto, "fun decrypt(encoded: String)").contains("key()"))
     }
 
-    @Test fun dueCifratureInParalleloConLaChiaveRottaSottoLoStessoLock() {
+    @Test(timeout = 10_000) fun dueCifratureInParalleloConLaChiaveRottaSottoLoStessoLock() {   // mod. 67 (N11): attese con limite
         // Lo scenario della revisione (Demo.kt, caso 2) con il lock: la seconda cifratura trova la chiave già nuova e
         // non la rigenera di nuovo, quindi le due credenziali restano leggibili con la stessa chiave.
         val ks = object {
@@ -320,9 +320,11 @@ class RevisioneSestaAndroidTest {
         val lock = Any()
         val barrier = java.util.concurrent.CountDownLatch(1)
         var a = 0; var b = 0
-        val t1 = Thread { barrier.await(); a = synchronized(lock) { withKeyRecovery(true, { ks.getOrCreate() }) { ks.delete() } } }
-        val t2 = Thread { barrier.await(); b = synchronized(lock) { withKeyRecovery(true, { ks.getOrCreate() }) { ks.delete() } } }
-        t1.start(); t2.start(); barrier.countDown(); t1.join(); t2.join()
+        val pronti = java.util.concurrent.TimeUnit.SECONDS
+        val t1 = Thread { barrier.await(5, pronti); a = synchronized(lock) { withKeyRecovery(true, { ks.getOrCreate() }) { ks.delete() } } }
+        val t2 = Thread { barrier.await(5, pronti); b = synchronized(lock) { withKeyRecovery(true, { ks.getOrCreate() }) { ks.delete() } } }
+        t1.start(); t2.start(); barrier.countDown(); t1.join(5_000); t2.join(5_000)
+        assertFalse("thread ancora vivi", t1.isAlive || t2.isAlive)
         assertEquals(a, b)
         assertEquals(ks.key, a)
     }

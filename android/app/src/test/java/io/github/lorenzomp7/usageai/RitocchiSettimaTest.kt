@@ -193,4 +193,17 @@ class RitocchiSettimaTest {
         val ramo = w.substring(w.indexOf("catch (e: ApiException)", ciclo), w.indexOf("catch (e: Exception)", ciclo))
         assertFalse(ramo.contains("Notifier"))   // nessun avviso «rifai l'accesso»
     }
+
+    // ---------- Punto 2 (N9): nessun commento cita il vecchio updateCredential ----------
+
+    @Test fun n9_nessunCommentoCitaIlVecchioUpdateCredential() {
+        val rel = "src/main/java/io/github/lorenzomp7/usageai"
+        val cartella = listOf(rel, "app/$rel", "android/app/$rel").map { File(it) }.firstOrNull { it.isDirectory }
+            ?: throw AssertionError("cartella non trovata: $rel")
+        val vecchio = Regex("""\bupdateCredential\b""")   // non prende updateCredentialSe
+        val trovati = cartella.listFiles { f -> f.name.endsWith(".kt") }!!.sortedBy { it.name }.flatMap { f ->
+            f.readLines(Charsets.UTF_8).mapIndexedNotNull { i, riga -> if (vecchio.containsMatchIn(riga)) "${f.name}:${i + 1}: ${riga.trim()}" else null }
+        }
+        assertTrue(trovati.joinToString("\n"), trovati.isEmpty())
+    }
 }

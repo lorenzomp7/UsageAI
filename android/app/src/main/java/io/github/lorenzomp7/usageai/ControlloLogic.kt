@@ -216,7 +216,7 @@ const val KEY_RETRY_PAUSE_MS = 150L
  * vero chiama [regenerate] (cancella la chiave: la prossima si crea nuova) e riprova un'ultima volta; le altre
  * credenziali, cifrate con la chiave vecchia, diventano non leggibili con il loro avviso. [allowRegenerate] è vero
  * solo quando l'utente rifà l'accesso (Store.setCredential): il rinnovo di un token nel controllo
- * (Store.updateCredential) ha appena caricato la chiave, quindi l'errore è quasi certamente passeggero e cancellarla
+ * (Store.updateCredentialSe) ha appena caricato la chiave, quindi l'errore è quasi certamente passeggero e cancellarla
  * farebbe perdere tutte le altre credenziali (revisione N2). Gli altri errori risalgono subito.
  */
 inline fun <T> withKeyRecovery(allowRegenerate: Boolean, op: () -> T, pause: () -> Unit = {}, regenerate: () -> Unit): T {

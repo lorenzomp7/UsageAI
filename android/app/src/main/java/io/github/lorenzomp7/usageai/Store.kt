@@ -299,7 +299,7 @@ private object Crypto {
     /**
      * Rev. 6: con una chiave rotta (non si carica o invalidata) si riprova dopo una pausa breve e, solo se
      * [allowRegenerate] (l'utente rifà l'accesso: setCredential), si rigenera, così rifare l'accesso funziona.
-     * Dal rinnovo di un token nel controllo (updateCredential) mai: l'errore risale (revisione N2).
+     * Dal rinnovo di un token nel controllo (updateCredentialSe) mai: l'errore risale (revisione N2).
      */
     fun encrypt(plain: String, allowRegenerate: Boolean): String = lock.withLock {
         withKeyRecovery(allowRegenerate, { encryptOnce(plain) }, { Thread.sleep(KEY_RETRY_PAUSE_MS) }) {

@@ -20,7 +20,8 @@ val TOKEN_SAVE_RETRY_PAUSES_MS: List<Long> = listOf(2_000L, 10_000L)
 /**
  * Rev. 7 (D41): prova [salva]; se lancia, per ogni pausa di [pause] aspetta e riprova. Dà `null` se un tentativo è
  * riuscito, altrimenti l'ultimo errore. La cancellazione risale sempre. Le pause stanno fuori dal lock di Crypto:
- * ogni tentativo passa da updateCredential → encrypt, che prende e rilascia il lock da sé.
+ * ogni tentativo passa da updateCredentialSe → encrypt (solo se la credenziale salvata è ancora quella letta), che
+ * prende e rilascia il lock da sé.
  */
 suspend fun salvaConTentativi(pause: List<Long>, aspetta: suspend (Long) -> Unit, salva: () -> Unit): Throwable? {
     var ultimo: Throwable

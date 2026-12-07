@@ -261,7 +261,7 @@ class RevisioneSestaAndroidTest {
     }
 
     @Test fun rinnovoDelTokenNonRigeneraMaiLaChiave() {
-        // Revisione N2: dal controllo (updateCredential) la chiave non si cancella mai; l'errore risale dopo due tentativi.
+        // Revisione N2: dal controllo (updateCredentialSe) la chiave non si cancella mai; l'errore risale dopo due tentativi.
         var tentativi = 0
         var rigenerata = 0
         var pause = 0

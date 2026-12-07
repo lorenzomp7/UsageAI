@@ -32,7 +32,7 @@ class RevisioneSestaAndroidTest {
             "cursor" to CredentialRead.Missing, "claude:@2" to CredentialRead.Readable("sk-2"),
             "gemini" to CredentialRead.Failed("KeyStoreException"),
         )
-        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2", "gemini"), { letture.getValue(it) })
+        val p = credentialPlan(listOf("claude", "codex", "cursor", "claude:@2", "gemini"), { letture.getValue(it) }, emptyMap(), emptyMap(), 0L)
         assertEquals(listOf("claude" to "sk-1", "claude:@2" to "sk-2"), p.readable)
         assertEquals(listOf("codex"), p.unreadable)   // salvata ma non decifrabile: non si salta in silenzio
         assertEquals(listOf("gemini" to "KeyStoreException"), p.failed)   // errore passeggero del Keystore

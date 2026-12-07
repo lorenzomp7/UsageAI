@@ -329,4 +329,20 @@ class RitocchiSestaTest {
         // checkLocked gira solo dentro il mutex del controllo
         assertTrue(w.contains("mutex.withLock { checkLocked("))
     }
+
+    // ---------- Punto 5 (M5, D47): credentialPlan senza valori predefiniti per serie, istante e ora ----------
+
+    @Test fun credentialPlan_nessunPredefinitoPerSerieIstanteEOra() {
+        val c = kotlin("ControlloLogic.kt")
+        val inizio = c.indexOf("fun credentialPlan(")
+        val firma = c.substring(inizio, c.indexOf("): CredentialPlan {", inizio))
+        // Senza nowMs il limite di tempo non scattava mai (nowMs = 0L): ora chi chiama deve passare tutto lo stato.
+        for (p in listOf("failStreak: Map<String, Int>", "failSince: Map<String, Long>", "nowMs: Long")) {
+            assertTrue(p, firma.contains(p))
+            assertFalse(p, Regex(Regex.escape(p) + """\s*=""").containsMatchIn(firma))
+        }
+        assertTrue(firma.contains("limit: Int = CREDENTIAL_FAIL_LIMIT"))
+        assertTrue(firma.contains("minMs: Long = CREDENTIAL_FAIL_MIN_MS"))
+        assertTrue(c.contains("tutti gli argomenti di stato sono obbligatori"))
+    }
 }

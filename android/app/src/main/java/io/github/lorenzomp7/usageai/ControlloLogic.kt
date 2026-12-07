@@ -111,9 +111,11 @@ const val CREDENTIAL_FAIL_MIN_MS = 30 * 60 * 1000L
  * si carica) arriva una volta all'avviso di accesso invece di ripetere «riprovo» per sempre, ma tre «Aggiorna ora»
  * in un minuto non bastano (revisione N4: il controllo parte anche da widget, riquadro, scorciatoie e allarme).
  * Una lettura riuscita, una credenziale assente o non leggibile subito azzerano la serie e il suo istante.
+ * Rev. 7 (M5, D47): tutti gli argomenti di stato sono obbligatori ([failStreak], [failSince], [nowMs]): con nowMs = 0
+ * predefinito il limite di tempo non scattava mai. Restano predefiniti solo [limit] e [minMs].
  */
-fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStreak: Map<String, Int> = emptyMap(),
-                   failSince: Map<String, Long> = emptyMap(), nowMs: Long = 0L,
+fun credentialPlan(ids: List<String>, read: (String) -> CredentialRead, failStreak: Map<String, Int>,
+                   failSince: Map<String, Long>, nowMs: Long,
                    limit: Int = CREDENTIAL_FAIL_LIMIT, minMs: Long = CREDENTIAL_FAIL_MIN_MS): CredentialPlan {
     val readable = mutableListOf<Pair<String, String>>()
     val unreadable = mutableListOf<String>()

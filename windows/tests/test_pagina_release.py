@@ -355,7 +355,7 @@ def test_main_errore_di_rete_e_solo_un_avviso(capsys, monkeypatch):
     assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
     out = capsys.readouterr().out
     assert "::warning::Pagina della release:" in out and "error connecting to api.github.com" in out
-    assert g.scritture() == []
+    assert [a for a, _ in g.scritture() if "/releases/" in a[-1]] == []
 
 
 def test_main_scrive_la_pagina(capsys, monkeypatch):
@@ -378,3 +378,105 @@ def test_solo_rest():
     assert "graphql" not in src.lower()
     assert not re.search(r'\["(release|workflow|run)",', src)
     assert 'args = ["api"]' in src
+
+
+# ---------- Punto 2 (D60): il tag segue il commit pubblicato, solo in avanti ----------
+
+def _patch_tag(g):
+    return [(a, s) for a, s in g.scritture() if a[-1] == f"repos/{REPO}/git/refs/tags/ultima-build"]
+
+
+def test_sposta_tag_avanti():
+    g, gh = gh_finto()
+    a, w = pr.leggi_pubblicato(json_android(), "android"), pr.leggi_pubblicato(json_windows(), "windows")
+    msg, problema = pr.sposta_tag(gh, a, w)
+    assert problema is False and g.tag_sha == COMMIT
+    (args, _), = _patch_tag(g)
+    assert args[:3] == ["api", "-X", "PATCH"]
+    assert args[args.index("-f") + 1] == f"sha={COMMIT}" and args[args.index("-F") + 1] == "force=false"
+    assert any(c[0][-1] == f"repos/{REPO}/commits/0529f3b" for c in g.chiamate)   # commit corto completato
+    assert "b7cec35" in msg and "0529f3b" in msg
+
+
+def test_sposta_tag_non_torna_indietro():
+    g, gh = gh_finto()
+    g.storia = [TAG_VECCHIO, COMMIT, "c" * 40]
+    g.tag_sha = "c" * 40
+    msg, problema = pr.sposta_tag(gh, pr.leggi_pubblicato(json_android(), "android"), None)
+    assert problema is False and "già più avanti" in msg
+    assert g.scritture() == [] and g.tag_sha == "c" * 40
+
+
+def test_sposta_tag_gia_sul_commit():
+    g, gh = gh_finto()
+    g.tag_sha = COMMIT
+    msg, problema = pr.sposta_tag(gh, pr.leggi_pubblicato(json_android(), "android"), pr.leggi_pubblicato(json_windows(), "windows"))
+    assert problema is False and "già sul commit" in msg
+    assert g.scritture() == []
+
+
+def test_sposta_tag_segue_il_piu_recente_dei_due():
+    g, gh = gh_finto()
+    piu_nuovo = "d" * 40
+    g.storia = [TAG_VECCHIO, COMMIT, piu_nuovo]
+    a = pr.leggi_pubblicato(json_android(), "android")
+    w = pr.leggi_pubblicato(json_windows(commit="ddddddd"), "windows")
+    assert pr.commit_piu_recente(gh, a, w) == piu_nuovo
+    assert pr.commit_piu_recente(gh, pr.leggi_pubblicato(json_android(commit="ddddddd"), "android"),
+                                 pr.leggi_pubblicato(json_windows(), "windows")) == piu_nuovo
+    assert pr.commit_piu_recente(gh, a, None) == COMMIT
+    assert pr.commit_piu_recente(gh, None, None) is None
+    pr.sposta_tag(gh, a, w)
+    assert g.tag_sha == piu_nuovo
+
+
+def test_sposta_tag_divergente_o_annotato():
+    g, gh = gh_finto()
+    g.divergenti = {TAG_VECCHIO}
+    msg, problema = pr.sposta_tag(gh, pr.leggi_pubblicato(json_android(), "android"), None)
+    assert problema is True and g.scritture() == []
+    g, gh = gh_finto()
+    g.tag_tipo = "tag"
+    msg, problema = pr.sposta_tag(gh, pr.leggi_pubblicato(json_android(), "android"), None)
+    assert problema is True and "annotato" in msg and g.scritture() == []
+    g, gh = gh_finto()
+    msg, problema = pr.sposta_tag(gh, None, None)
+    assert problema is True and g.scritture() == []
+    # Due commit pubblicati su storie diverse: nessun bersaglio.
+    g, gh = gh_finto()
+    g.storia.append("e" * 40)
+    g.divergenti = {"e" * 40}
+    w = pr.leggi_pubblicato(json_windows(commit="eeeeeee"), "windows")
+    assert pr.commit_piu_recente(gh, pr.leggi_pubblicato(json_android(), "android"), w) is None
+
+
+RIFIUTO = ("gh: refusing to allow a GitHub App to create or update workflow `.github/workflows/build-android.yml` "
+           "without `workflows` permission (HTTP 422)")
+
+
+def test_sposta_tag_rifiutato_e_solo_un_avviso(capsys, monkeypatch):
+    g = GhFinto()
+    g.errori[("PATCH", f"repos/{REPO}/git/refs/tags")] = RIFIUTO
+    msg, problema = pr.sposta_tag(pr.Gh(REPO, esegui=g), pr.leggi_pubblicato(json_android(), "android"), None)
+    assert problema is True and "workflows" in msg and g.tag_sha == TAG_VECCHIO
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
+    out = capsys.readouterr().out
+    assert "::warning::Pagina della release:" in out and "workflows" in out
+    assert "qui non conta" in g.release["body"]
+
+
+def test_main_sposta_il_tag_prima_della_pagina(monkeypatch):
+    g = GhFinto()
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
+    percorsi = [a[-1] for a, _ in g.scritture()]
+    assert percorsi[0] == f"repos/{REPO}/git/refs/tags/ultima-build"
+    assert percorsi[1] == f"repos/{REPO}/releases/460342391"
+    assert g.tag_sha == COMMIT and "Il tag `ultima-build` segue il commit pubblicato più recente" in g.release["body"]
+
+
+def test_mai_force_true():
+    src = (ROOT / "tools" / "pagina_release.py").read_text(encoding="utf-8").replace(" ", "").lower()
+    assert "force=true" not in src and '"force":true' not in src
+    assert '("-f","force=false")' in src

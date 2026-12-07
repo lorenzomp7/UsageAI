@@ -6,6 +6,8 @@ e il tag) e li scrive con l'API REST di GitHub, ricontrollando finché il testo 
 pubblicare insieme senza togliersi le righe a vicenda. Gira dai job che pubblicano (build-android.yml,
 build-windows.yml) e dal workflow «Pagina della release».
 
+Prima sposta il tag «ultima-build» sul commit pubblicato più recente, solo in avanti (D60).
+
 Uso: python3 tools/pagina_release.py --piattaforma {android,windows,tutte} [--repo owner/nome]
                                      [--tentativi 5] [--attesa 5]
 
@@ -101,6 +103,20 @@ class Gh:
             return str(r["object"]["sha"]), str(r["object"]["type"])
         except (KeyError, TypeError) as e:
             raise GhErrore(f"tag non valido: {e}") from e
+
+    def commit_completo(self, corto: str) -> str:
+        sha = (self._json(f"repos/{self.repo}/commits/{corto}") or {}).get("sha")
+        if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{40}", sha):
+            raise GhErrore(f"commit {corto} non trovato")
+        return sha
+
+    def confronta(self, base: str, testa: str) -> str:
+        """«ahead» se [testa] viene dopo [base], «behind» se prima, «identical» o «diverged»."""
+        return str((self._json(f"repos/{self.repo}/compare/{base}...{testa}") or {}).get("status", ""))
+
+    def avanza_tag(self, sha: str) -> None:
+        """D60: solo in avanti. Con force=false GitHub accetta solo un avanzamento (fast-forward), in modo atomico."""
+        self.api(f"repos/{self.repo}/git/refs/tags/{TAG}", metodo="PATCH", campi=(("-f", f"sha={sha}"), ("-F", "force=false")))
 
 
 # ---------- funzioni pure ----------
@@ -295,6 +311,45 @@ def aggiorna_pagina(gh: Gh, repo: str, tentativi: int = 5, attesa: float = 5.0, 
     return False
 
 
+def commit_piu_recente(gh: Gh, android: dict | None, windows: dict | None) -> str | None:
+    """Il commit completo più recente fra quelli dei due JSON; None se non ce n'è o se le storie divergono."""
+    commit = [gh.commit_completo(p["commit"]) for p in (android, windows) if p]
+    if not commit:
+        return None
+    if len(commit) == 1 or commit[0] == commit[1]:
+        return commit[0]
+    stato = gh.confronta(commit[0], commit[1])
+    if stato == "ahead":
+        return commit[1]
+    if stato in ("behind", "identical"):
+        return commit[0]
+    return None
+
+
+def sposta_tag(gh: Gh, android: dict | None, windows: dict | None) -> tuple[str, bool]:
+    """D60: porta il tag sul commit pubblicato più recente, solo in avanti (mai indietro, mai forzato). Dà
+    (messaggio, problema): un problema è solo un avviso, il tag resta dov'era."""
+    try:
+        bersaglio = commit_piu_recente(gh, android, windows)
+        if bersaglio is None:
+            return "tag non spostato: nessun commit pubblicato da seguire.", True
+        sha, tipo = gh.tag()
+        if tipo != "commit":
+            return f"tag non spostato: «{TAG}» è un tag annotato ({tipo}), va sistemato a mano.", True
+        if sha == bersaglio:
+            return f"il tag è già sul commit pubblicato {bersaglio[:7]}.", False
+        stato = gh.confronta(sha, bersaglio)
+        if stato in ("behind", "identical"):
+            return f"il tag ({sha[:7]}) è già più avanti del commit pubblicato {bersaglio[:7]}: resta dov'è.", False
+        if stato != "ahead":
+            return (f"tag non spostato: {sha[:7]} non è un antenato del commit pubblicato {bersaglio[:7]} ({stato}); "
+                    "lo script lo sposta solo in avanti, va controllato a mano."), True
+        gh.avanza_tag(bersaglio)
+        return f"tag spostato da {sha[:7]} a {bersaglio[:7]}.", False
+    except GhErrore as e:
+        return f"tag non spostato: {_riga(e)}", True
+
+
 def _riga(testo: str) -> str:
     return " ".join(str(testo).split())
 
@@ -311,6 +366,14 @@ def main(argv: list[str] | None = None, esegui=None) -> int:
     if a.tentativi < 1 or a.attesa < 0:
         p.error("--tentativi almeno 1, --attesa non negativa")
     gh = Gh(a.repo, esegui)
+    # (1) il tag, prima della pagina: così la descrizione vede il tag già spostato
+    try:
+        stato = leggi_stato(gh)
+        messaggio, problema = sposta_tag(gh, stato["android"], stato["windows"])
+        print(f"::{'warning' if problema else 'notice'}::{_PREFISSO}{messaggio}")
+    except Exception as e:   # noqa: BLE001 — solo un avviso
+        print(f"::warning::{_PREFISSO}tag non spostato: {_riga(e)}")
+    # (2) titolo e descrizione
     try:
         if aggiorna_pagina(gh, a.repo, a.tentativi, a.attesa):
             print(f"::notice::{_PREFISSO}titolo e descrizione aggiornati.")

@@ -159,3 +159,19 @@ def test_nessuna_concurrency_condivisa():
         assert "concurrency:" not in blocco_job, nome
         assert w.count("concurrency:") == 1, nome
         assert "group: ${{ github.workflow }}-${{ github.ref }}" in w, nome
+
+
+def test_potatura_solo_nello_script():
+    # D61: le copie numerate vecchie le toglie tools/pagina_release.py (mai il file indicato dal JSON).
+    for nome, piattaforma, _ in PUBBLICAZIONE:
+        w = leggi(nome)
+        for vecchio in ("delete-asset", "nums[:-2]", "vecchi.txt"):
+            assert vecchio not in w, f"{nome}: {vecchio}"
+        numero = "$USAGEAI_VERSION_CODE" if piattaforma == "android" else "$GITHUB_RUN_NUMBER"
+        p = passo(nome, "Aggiorna la pagina della release")
+        assert f'python3 ../tools/pagina_release.py --piattaforma {piattaforma} --numero "{numero}"' in p, nome
+        # Ordine dei caricamenti invariato: numerato → JSON → nome fisso (il JSON indica sempre un file che c'è).
+        pub = passo(nome, "Pubblica nella release «ultima-build»")
+        su = [m.start() for m in re.finditer(r"gh release upload ultima-build ", pub)]
+        file = [pub[i:].split("\n")[0] for i in su]
+        assert "UsageAI-${" in file[0] and "update-" in file[1] and all("UsageAI-${" not in f for f in file[2:]), file

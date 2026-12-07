@@ -8,11 +8,14 @@ build-windows.yml) e dal workflow «Pagina della release».
 
 Prima sposta il tag «ultima-build» sul commit pubblicato più recente, solo in avanti (D60).
 
-Uso: python3 tools/pagina_release.py --piattaforma {android,windows,tutte} [--repo owner/nome]
+Per ultime toglie le copie numerate vecchie (D61): tiene quella appena pubblicata e le 2 precedenti, mai il file
+indicato dal JSON pubblicato.
+
+Uso: python3 tools/pagina_release.py --piattaforma {android,windows,tutte} [--numero N] [--repo owner/nome]
                                      [--tentativi 5] [--attesa 5]
 
-Solo libreria standard. Parla con GitHub solo con «gh api» e i percorsi REST. Un errore qui è solo un avviso
-(::warning::): le app si aggiornano lo stesso.
+Solo libreria standard. Parla con GitHub solo con «gh api» e i percorsi REST. Un errore del tag o della pagina è
+solo un avviso (::warning::): le app si aggiornano lo stesso. Un errore della potatura dà exit 1, come prima.
 """
 from __future__ import annotations
 
@@ -96,6 +99,9 @@ class Gh:
     def modifica(self, release_id: int, nome: str, corpo: str) -> None:
         dati = json.dumps({"name": nome, "body": corpo}, ensure_ascii=False).encode("utf-8")
         self.api(f"repos/{self.repo}/releases/{release_id}", metodo="PATCH", stdin=dati)
+
+    def cancella(self, asset_id: int) -> None:
+        self.api(f"repos/{self.repo}/releases/assets/{asset_id}", metodo="DELETE")
 
     def tag(self) -> tuple[str, str]:
         r = self._json(f"repos/{self.repo}/git/ref/tags/{TAG}")
@@ -350,6 +356,38 @@ def sposta_tag(gh: Gh, android: dict | None, windows: dict | None) -> tuple[str,
         return f"tag non spostato: {_riga(e)}", True
 
 
+def da_cancellare(nomi, piattaforma: str, corrente: int, protetto: str | None = None,
+                  precedenti: int = PRECEDENTI) -> list[str]:
+    """D61: le copie numerate di [piattaforma] da togliere: solo numeri più bassi di [corrente], tenendo le ultime
+    [precedenti], mai [protetto] (il file indicato dal JSON pubblicato). In ordine crescente."""
+    regola = PIATTAFORME[piattaforma][3]
+    per_numero = {}
+    for n in nomi:
+        n = n.strip()
+        m = re.fullmatch(regola, n)
+        if m:
+            per_numero[int(m.group(1))] = n
+    sotto = sorted(k for k in per_numero if k < corrente)
+    via = sotto[:len(sotto) - precedenti] if precedenti > 0 else sotto
+    return [per_numero[k] for k in via if per_numero[k] != protetto]
+
+
+def pota(gh: Gh, piattaforma: str, numero: int | None = None) -> list[str] | None:
+    """Toglie dalla release le copie numerate vecchie di [piattaforma] (da_cancellare) e dà i loro nomi. Senza
+    [numero] usa quello del JSON pubblicato; se non c'è nemmeno quello non tocca niente e dà None. Un errore risale."""
+    rel = gh.release()
+    per_nome = {a["name"].strip(): a for a in gh.asset(rel["id"])}
+    a = per_nome.get(PIATTAFORME[piattaforma][0])
+    pubblicato = leggi_pubblicato(gh.scarica(a["id"]), piattaforma) if a else None
+    corrente = numero or (pubblicato["numero"] if pubblicato else None)
+    if corrente is None:
+        return None
+    via = da_cancellare(list(per_nome), piattaforma, corrente, pubblicato["file"] if pubblicato else None)
+    for nome in via:
+        gh.cancella(per_nome[nome]["id"])
+    return via
+
+
 def _riga(testo: str) -> str:
     return " ".join(str(testo).split())
 
@@ -357,12 +395,15 @@ def _riga(testo: str) -> str:
 def main(argv: list[str] | None = None, esegui=None) -> int:
     p = argparse.ArgumentParser(description="Titolo e descrizione della release «ultima-build» di UsageAI.")
     p.add_argument("--piattaforma", required=True, choices=("android", "windows", "tutte"))
+    p.add_argument("--numero", type=int, help="numero appena pubblicato (solo con una piattaforma)")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     p.add_argument("--tentativi", type=int, default=5)
     p.add_argument("--attesa", type=float, default=5.0)
     a = p.parse_args(argv)
     if not _REPO.fullmatch(a.repo or ""):
         p.error("--repo (o GITHUB_REPOSITORY) deve essere owner/nome")
+    if a.numero is not None and (a.piattaforma == "tutte" or a.numero <= 0):
+        p.error("--numero va con una piattaforma sola ed è un numero positivo")
     if a.tentativi < 1 or a.attesa < 0:
         p.error("--tentativi almeno 1, --attesa non negativa")
     gh = Gh(a.repo, esegui)
@@ -382,7 +423,22 @@ def main(argv: list[str] | None = None, esegui=None) -> int:
                   "pubblicazione o il workflow «Pagina della release».")
     except Exception as e:   # noqa: BLE001 — qui un errore è solo un avviso: le app si aggiornano lo stesso
         print(f"::warning::{_PREFISSO}titolo e descrizione non aggiornati: {_riga(e)}")
-    return 0
+    # (3) copie numerate vecchie: un errore qui fa fallire il passo, come prima (D61)
+    uscita = 0
+    for piattaforma in (("android", "windows") if a.piattaforma == "tutte" else (a.piattaforma,)):
+        try:
+            via = pota(gh, piattaforma, a.numero)
+        except Exception as e:   # noqa: BLE001
+            print(f"::error::{_PREFISSO}copie numerate di {piattaforma} non potate: {_riga(e)}")
+            uscita = 1
+            continue
+        if via is None:
+            print(f"::warning::{_PREFISSO}nessun numero pubblicato per {piattaforma}: copie numerate non potate.")
+        elif via:
+            print(f"::notice::{_PREFISSO}copie numerate tolte: {', '.join(via)}.")
+        else:
+            print(f"Copie numerate di {piattaforma}: niente da togliere.")
+    return uscita
 
 
 if __name__ == "__main__":

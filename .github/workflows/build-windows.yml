@@ -280,24 +280,10 @@ jobs:
           gh release upload ultima-build "dist/UsageAI-${GITHUB_RUN_NUMBER}.exe" --clobber
           gh release upload ultima-build update-windows.json --clobber
           gh release upload ultima-build dist/UsageAI.exe --clobber     # link fisso per lo scaricamento a mano
-          # Tiene l'exe appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
-          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
-          python3 - <<'EOF' | tr -d '\r' > vecchi.txt
-          import os, re
-          cur = int(os.environ["GITHUB_RUN_NUMBER"])
-          nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.exe", n.strip())))
-          nums = [n for n in nums if n < cur]
-          for n in nums[:-2]:
-              print(f"UsageAI-{n}.exe")
-          EOF
-          while read -r a; do
-            a=${a%$'\r'}
-            if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
-          done < vecchi.txt
 
       # D58-D61: titolo, descrizione, tag e copie numerate vecchie della release (tools/pagina_release.py).
       # Titolo, descrizione e tag danno al più un avviso: le app si aggiornano lo stesso.
       - name: Aggiorna la pagina della release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ../tools/pagina_release.py --piattaforma windows
+        run: python3 ../tools/pagina_release.py --piattaforma windows --numero "$GITHUB_RUN_NUMBER"

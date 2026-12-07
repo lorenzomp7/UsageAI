@@ -345,24 +345,10 @@ jobs:
           gh release upload ultima-build update-android.json --clobber
           gh release upload ultima-build UsageAI.apk --clobber     # link fisso per lo scaricamento a mano
           gh release upload ultima-build UsageAI-Wear.apk --clobber   # mod. 30: APK dell'orologio (nome fisso)
-          # Tiene l'APK appena pubblicato e i 2 precedenti; cancella solo numeri più bassi.
-          gh release view ultima-build --json assets --jq '.assets[].name' | tr -d '\r' > asset.txt
-          python3 - <<'EOF' | tr -d '\r' > vecchi.txt
-          import os, re
-          cur = int(os.environ["USAGEAI_VERSION_CODE"])
-          nums = sorted(int(m.group(1)) for n in open("asset.txt") if (m := re.fullmatch(r"UsageAI-(\d+)\.apk", n.strip())))
-          nums = [n for n in nums if n < cur]
-          for n in nums[:-2]:
-              print(f"UsageAI-{n}.apk")
-          EOF
-          while read -r a; do
-            a=${a%$'\r'}
-            if [ -n "$a" ]; then gh release delete-asset ultima-build "$a" --yes; fi
-          done < vecchi.txt
 
       # D58-D61: titolo, descrizione, tag e copie numerate vecchie della release (tools/pagina_release.py).
       # Titolo, descrizione e tag danno al più un avviso: le app si aggiornano lo stesso.
       - name: Aggiorna la pagina della release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ../tools/pagina_release.py --piattaforma android
+        run: python3 ../tools/pagina_release.py --piattaforma android --numero "$USAGEAI_VERSION_CODE"

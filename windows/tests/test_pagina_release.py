@@ -350,12 +350,12 @@ def test_aggiorna_pagina_si_arrende():
 
 def test_main_errore_di_rete_e_solo_un_avviso(capsys, monkeypatch):
     g = GhFinto()
-    g.errori[("GET", f"repos/{REPO}/releases/tags")] = "error connecting to api.github.com"
+    g.errori[("PATCH", f"repos/{REPO}/releases/")] = "error connecting to api.github.com"
     monkeypatch.setattr(pr.time, "sleep", lambda s: None)
     assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
     out = capsys.readouterr().out
     assert "::warning::Pagina della release:" in out and "error connecting to api.github.com" in out
-    assert [a for a, _ in g.scritture() if "/releases/" in a[-1]] == []
+    assert g.release["name"] == "Ultima build"   # pagina com'era
 
 
 def test_main_scrive_la_pagina(capsys, monkeypatch):
@@ -480,3 +480,86 @@ def test_mai_force_true():
     src = (ROOT / "tools" / "pagina_release.py").read_text(encoding="utf-8").replace(" ", "").lower()
     assert "force=true" not in src and '"force":true' not in src
     assert '("-f","force=false")' in src
+
+
+# ---------- Punto 3 (D61): copie numerate potate nello script, mai il file del JSON ----------
+
+NOMI_OGGI = ["update-android.json", "update-windows.json", "UsageAI-1084.apk", "UsageAI-1087.apk", "UsageAI-1089.apk",
+             "UsageAI-79.exe", "UsageAI-81.exe", "UsageAI-83.exe", "UsageAI-Wear.apk", "UsageAI.apk", "UsageAI.exe"]
+
+
+def test_da_cancellare_come_oggi():
+    assert pr.da_cancellare(NOMI_OGGI + ["UsageAI-1092.apk"], "android", 1092) == ["UsageAI-1084.apk"]
+    assert pr.da_cancellare(NOMI_OGGI + ["UsageAI-85.exe"], "windows", 85) == ["UsageAI-79.exe"]
+    assert pr.da_cancellare(NOMI_OGGI, "android", 1089) == []   # oggi: ultima + 2, niente da togliere (D62)
+
+
+def test_da_cancellare_non_tocca_altro():
+    nomi = ["UsageAI.apk", "UsageAI-Wear.apk", "update-android.json", "UsageAI-1.exe", "UsageAI-2.exe", "UsageAI-3.exe",
+            "UsageAI-1.apk\r", " UsageAI-2.apk", "UsageAI-3.apk", "UsageAI-x.apk", "altro-1.apk", "UsageAI-4.apk"]
+    assert pr.da_cancellare(nomi, "android", 4) == ["UsageAI-1.apk"]
+    assert pr.da_cancellare(nomi, "windows", 9) == ["UsageAI-1.exe"]
+
+
+def test_da_cancellare_mai_il_corrente_ne_i_piu_alti():
+    nomi = [f"UsageAI-{n}.apk" for n in (1080, 1081, 1082, 1083, 1092, 1093)]
+    assert pr.da_cancellare(nomi, "android", 1092) == ["UsageAI-1080.apk", "UsageAI-1081.apk"]
+
+
+def test_da_cancellare_mai_il_file_del_json():
+    nomi = NOMI_OGGI + ["UsageAI-1092.apk"]
+    assert pr.da_cancellare(nomi, "android", 1092, protetto="UsageAI-1084.apk") == []
+
+
+def test_da_cancellare_precedenti_1():
+    nomi = NOMI_OGGI + ["UsageAI-1092.apk"]
+    assert pr.da_cancellare(nomi, "android", 1092, precedenti=1) == ["UsageAI-1084.apk", "UsageAI-1087.apk"]
+    assert pr.da_cancellare(nomi, "android", 1092, precedenti=0) == ["UsageAI-1084.apk", "UsageAI-1087.apk", "UsageAI-1089.apk"]
+
+
+def test_pota_cancella_per_id():
+    g, gh = gh_finto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    id_1084 = g.asset["UsageAI-1084.apk"]["id"]
+    assert pr.pota(gh, "android", 1092) == ["UsageAI-1084.apk"]
+    (args, _), = g.scritture()
+    assert args[:3] == ["api", "-X", "DELETE"] and args[-1] == f"repos/{REPO}/releases/assets/{id_1084}"
+    assert "UsageAI-1084.apk" not in g.asset and "UsageAI-1087.apk" in g.asset
+
+
+def test_pota_senza_numero_usa_il_json():
+    g, gh = gh_finto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    g.asset["update-android.json"]["dati"] = json_android(1092)
+    assert pr.pota(gh, "android") == ["UsageAI-1084.apk"]
+    assert pr.pota(gh, "windows") == []
+    g.asset["update-windows.json"]["dati"] = b"rotto"
+    assert pr.pota(gh, "windows") is None   # numero ignoto: niente potatura
+
+
+def test_main_tutte_senza_cancellare_niente_oggi(monkeypatch):
+    g = GhFinto()
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    assert pr.main(["--piattaforma", "tutte", "--repo", REPO], esegui=g) == 0
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+    assert len(g.asset) == 11   # i 13 della pagina meno i due «Source code», che non sono asset
+
+
+def test_main_potatura_fallita_esce_1(capsys, monkeypatch):
+    g = GhFinto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    g.errori[("DELETE", f"repos/{REPO}/releases/assets")] = "HTTP 500"
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    assert pr.main(["--piattaforma", "android", "--numero", "1092", "--repo", REPO], esegui=g) == 1
+    assert "::error::Pagina della release:" in capsys.readouterr().out
+    # un errore del tag o della pagina invece no
+    g = GhFinto()
+    g.errori[("PATCH", f"repos/{REPO}/")] = "HTTP 500"
+    assert pr.main(["--piattaforma", "android", "--numero", "1089", "--repo", REPO], esegui=g) == 0
+
+
+def test_numero_solo_con_una_piattaforma():
+    for argv in (["--piattaforma", "tutte", "--numero", "5"], ["--piattaforma", "android", "--numero", "0"]):
+        with pytest.raises(SystemExit) as e:
+            pr.main(argv + ["--repo", REPO], esegui=GhFinto())
+        assert e.value.code == 2

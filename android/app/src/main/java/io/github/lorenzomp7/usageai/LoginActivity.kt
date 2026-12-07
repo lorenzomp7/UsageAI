@@ -36,6 +36,7 @@ class LoginActivity : Activity() {
     private var windsurfUltimaPagina: String? = null   // pagina dell'ultimo tentativo: se cambia, il contatore riparte
     private var windsurfTotale = 0   // tentativi con la sessione già salvata su qualunque pagina (avviso comunque al sesto)
     private var windsurfAvvisato = false   // il Toast della sessione già salvata esce una volta sola
+    private var windsurfSalvataggiFalliti = 0   // rev. 7 (M3): salvataggi falliti, per i nuovi tentativi da soli
     private val windsurfRetry = Runnable { if (!done && !isFinishing && ::web.isInitialized) readWindsurfBundle(web) }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -160,7 +161,12 @@ class LoginActivity : Activity() {
                     put("devin_primary_org_id", JsonPrimitive(auth.org))
                 }.toString()
                 if (!salvaCredenzialeSuIo({ Store(this@LoginActivity).setCredential(service.id, compact) }) { credenzialeNonSalvata() }) {
-                    done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina
+                    done = false   // revisione N5: l'app resta aperta; rev. 7 (M3): nuovo tentativo fra 3 s
+                    // al massimo WINDSURF_SAVE_RETRY_MAX volte; poi, come prima, al prossimo caricamento della pagina
+                    if (windsurfNuovoTentativoDopoErrore(++windsurfSalvataggiFalliti)) {
+                        web.removeCallbacks(windsurfRetry)
+                        web.postDelayed(windsurfRetry, 3_000)
+                    }
                     return@launch
                 }
                 Toast.makeText(this@LoginActivity, "Accesso a ${service.name} fatto", Toast.LENGTH_SHORT).show()

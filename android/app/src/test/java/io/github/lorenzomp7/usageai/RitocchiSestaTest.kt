@@ -273,4 +273,31 @@ class RitocchiSestaTest {
         assertTrue(cifra.contains("deleteEntry(ALIAS)"))
         assertTrue(corpo(crypto, "fun decrypt(encoded: String): String = lock.withLock {").contains("key()"))
     }
+
+    // ---------- Punto 3 (M3): Windsurf riprova da solo dopo un salvataggio fallito ----------
+
+    @Test fun windsurf_nuovoTentativoDopoErroreAlPiuTre() {
+        assertEquals(3, WINDSURF_SAVE_RETRY_MAX)
+        assertFalse(windsurfNuovoTentativoDopoErrore(0))
+        for (n in 1..3) assertTrue("$n", windsurfNuovoTentativoDopoErrore(n))
+        assertFalse(windsurfNuovoTentativoDopoErrore(4))
+        assertFalse(windsurfNuovoTentativoDopoErrore(-1))
+    }
+
+    @Test fun windsurf_salvataggioFallitoRiprovaFra3Secondi() {
+        val login = kotlin("LoginActivity.kt")
+        assertTrue(login.contains("private var windsurfSalvataggiFalliti = 0"))
+        val i = login.indexOf("setCredential(service.id, compact)")
+        assertTrue(i >= 0)
+        val tratto = login.substring(i, login.indexOf("return@launch", i))
+        assertTrue(tratto.contains("done = false   // revisione N5: l'app resta aperta; rev. 7 (M3): nuovo tentativo fra 3 s"))
+        assertTrue(tratto.contains("if (windsurfNuovoTentativoDopoErrore(++windsurfSalvataggiFalliti)) {"))
+        assertTrue(tratto.contains("web.removeCallbacks(windsurfRetry)"))
+        assertTrue(tratto.contains("web.postDelayed(windsurfRetry, 3_000)"))
+        assertEquals(2, conta(login, "postDelayed(windsurfRetry, 3_000)"))
+        // «Accedi» con i cookie resta com'è (D45)
+        val sessione = corpo(login, "private fun checkForSession(")
+        assertFalse(sessione.contains("postDelayed("))
+        assertTrue(sessione.contains("done = false   // revisione N5: l'app resta aperta; si riprova al prossimo caricamento della pagina"))
+    }
 }

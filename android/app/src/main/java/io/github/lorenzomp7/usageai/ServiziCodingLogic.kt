@@ -410,6 +410,15 @@ fun windsurfSameSessionStep(count: Int, total: Int, lastUrl: String?, url: Strin
     return WindsurfSameStep(next, tot, (next >= 3 || tot >= WINDSURF_SAME_MAX_TOTAL) && !warned)
 }
 
+/** Rev. 7 (M3, D45): nuovi tentativi da soli dopo un salvataggio fallito di «Accedi» di Windsurf. */
+const val WINDSURF_SAVE_RETRY_MAX = 3
+
+/**
+ * Rev. 7 (M3, D45): dopo il salvataggio fallito numero [falliti] (contato da LoginActivity) si riprova da soli fra 3 s,
+ * al massimo [WINDSURF_SAVE_RETRY_MAX] volte; poi, come prima, si riprova al prossimo caricamento della pagina.
+ */
+fun windsurfNuovoTentativoDopoErrore(falliti: Int): Boolean = falliti in 1..WINDSURF_SAVE_RETRY_MAX
+
 /**
  * «Accedi» di Windsurf (LoginActivity): i 4 valori del localStorage si leggono solo da una pagina https di
  * windsurf.com (o di un suo sottodominio) o di app.devin.ai, mai da un'altra origine aperta nella WebView (per

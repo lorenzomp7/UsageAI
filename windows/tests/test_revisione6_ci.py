@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
-WORKFLOWS = ("build-android.yml", "build-windows.yml", "sentinella.yml")
+WORKFLOWS = ("build-android.yml", "build-windows.yml", "sentinella.yml", "pagina-release.yml")
 
 
 def leggi(nome: str) -> str:
@@ -31,7 +31,7 @@ def test_azioni_fissate_a_uno_sha():
 
 
 def test_stesse_azioni_stesso_sha():
-    # La stessa azione ha lo stesso SHA in tutti e tre i workflow (si aggiornano insieme).
+    # La stessa azione ha lo stesso SHA in tutti i workflow (si aggiornano insieme).
     visti: dict[str, str] = {}
     for nome in WORKFLOWS:
         for r in righe_uses(nome):
@@ -175,3 +175,30 @@ def test_potatura_solo_nello_script():
         su = [m.start() for m in re.finditer(r"gh release upload ultima-build ", pub)]
         file = [pub[i:].split("\n")[0] for i in su]
         assert "UsageAI-${" in file[0] and "update-" in file[1] and all("UsageAI-${" not in f for f in file[2:]), file
+
+
+def test_workflow_pagina_release():
+    # D63: rifà la pagina senza una build nuova; solo a mano e solo su main.
+    w = leggi("pagina-release.yml")
+    trigger = w.split("\non:\n")[1].split("\n\n")[0]
+    assert "workflow_dispatch:" in trigger
+    for altro in ("push", "schedule", "pull_request", "workflow_run", "release"):
+        assert altro not in trigger, altro
+    cima, job = w.split("\njobs:\n")
+    assert "permissions:\n  contents: read" in cima and "write" not in cima
+    assert "    permissions:\n      contents: write" in job
+    assert "if: github.ref == 'refs/heads/main'" in job
+    assert "python3 tools/pagina_release.py --piattaforma tutte" in job
+    assert "--numero" not in w and "secrets." not in w
+    assert "group: pagina-release" in w and "cancel-in-progress: false" in w
+    assert "GH_TOKEN: ${{ github.token }}" in job
+
+
+def test_sentinella_non_avvia_la_pagina():
+    assert "pagina-release" not in leggi("sentinella.yml")
+
+
+def test_commento_degli_sha_uguale_in_tutti_i_workflow():
+    for nome in WORKFLOWS:
+        w = leggi(nome)
+        assert "uguali nei workflow, con lo SHA del tag" in w and "nei tre workflow" not in w, nome

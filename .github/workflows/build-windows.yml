@@ -24,7 +24,7 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 # Azioni fissate a uno SHA (rev. 6, Q-CI9): la versione è nel commento accanto. Si aggiornano a mano, tutte insieme
-# e uguali nei tre workflow, con lo SHA del tag preso da «git ls-remote --tags» (per i tag annotati la riga «^{}»).
+# e uguali nei workflow, con lo SHA del tag preso da «git ls-remote --tags» (per i tag annotati la riga «^{}»).
 jobs:
   build:
     runs-on: windows-latest

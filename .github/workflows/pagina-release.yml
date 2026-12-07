@@ -1,0 +1,30 @@
+name: Pagina della release
+
+# D63: rifà titolo, descrizione, tag e copie numerate della release «ultima-build» senza costruire niente (nessun
+# numero di build nuovo, nessun avviso d'aggiornamento nelle app). Si avvia a mano dal tab Actions → «Pagina della
+# release» → «Run workflow»: una volta dopo l'unione e quando la pagina dà un avviso.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Un giro per volta; un secondo avvio aspetta il primo invece di annullarlo.
+concurrency:
+  group: pagina-release
+  cancel-in-progress: false
+
+# Azioni fissate a uno SHA (rev. 6, Q-CI9): la versione è nel commento accanto. Si aggiornano a mano, tutte insieme
+# e uguali nei workflow, con lo SHA del tag preso da «git ls-remote --tags» (per i tag annotati la riga «^{}»).
+jobs:
+  pagina:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Aggiorna la pagina della release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/pagina_release.py --piattaforma tutte

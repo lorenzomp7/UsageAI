@@ -104,15 +104,45 @@ def summary(items: list[dict]) -> tuple[str, str] | None:
 # Rev. 6 (CI Windows): su Windows un os.replace su silenzio.json mentre un altro thread lo scrive o lo legge dà
 # PermissionError; il nome unico del temporaneo non basta. Un lock per letture e scritture della coda.
 _coda = threading.Lock()
+_TENTATIVI = 5   # letture e replace di silenzio.json ritentati su PermissionError
+_PAUSA_S = 0.05
+
+
+class CodaNonLetta(OSError):
+    """Rev. 7 (D49): silenzio.json c'è ma non si legge (aperto da un altro programma anche dopo i tentativi, o un altro
+    errore di sistema). Non è una coda vuota: chi la riceve non deve sovrascrivere il file."""
+
+
+def _leggi_coda(path: Path) -> str | None:
+    """Testo di silenzio.json, da chiamare con _coda già preso. File mancante → None; PermissionError (antivirus,
+    OneDrive) ritentato _TENTATIVI volte con pause di _PAUSA_S, poi CodaNonLetta; un altro OSError → CodaNonLetta."""
+    for tentativo in range(_TENTATIVI):
+        try:
+            return path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except PermissionError as e:
+            if tentativo == _TENTATIVI - 1:
+                raise CodaNonLetta(f"{path.name} non letto: {e}") from e
+            time.sleep(_PAUSA_S)
+        except OSError as e:
+            raise CodaNonLetta(f"{path.name} non letto: {e}") from e
+    return None   # non si arriva qui
 
 
 def load_queue(folder: Path) -> list[dict]:
-    """Legge la coda; un file mancante o rovinato vale come coda vuota."""
+    """Legge la coda; un file mancante o rovinato vale come coda vuota. Rev. 7 (D49): un file che c'è ma non si
+    legge non è vuoto: CodaNonLetta (un OSError)."""
     try:
         with _coda:
-            testo = (Path(folder) / QUEUE_FILE).read_text(encoding="utf-8")
+            testo = _leggi_coda(Path(folder) / QUEUE_FILE)
+    except UnicodeDecodeError:
+        return []
+    if testo is None:
+        return []
+    try:
         raw = json.loads(testo)
-    except (OSError, ValueError):
+    except ValueError:
         return []
     out = []
     for e in raw if isinstance(raw, list) else []:
@@ -141,14 +171,22 @@ def save_queue(folder: Path, queue: list[dict]) -> None:
         tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")   # rev. 6: nome unico
         try:
             tmp.write_text(testo, encoding="utf-8")
-            for tentativo in range(5):
+            for tentativo in range(_TENTATIVI):
                 try:
                     os.replace(tmp, path)
                     return
                 except PermissionError:
-                    if tentativo == 4:
+                    if tentativo == _TENTATIVI - 1:
                         raise
-                    time.sleep(0.05)
+                    time.sleep(_PAUSA_S)
         except BaseException:
             tmp.unlink(missing_ok=True)
             raise
+
+
+def unisci_coda(dal_file: list[dict], in_memoria: list[dict]) -> list[dict]:
+    """Rev. 7 (D49): la coda letta finalmente da silenzio.json unita a quella tenuta in memoria mentre non si leggeva:
+    prima le voci del file con una chiave che in memoria non c'è, poi quelle in memoria (a parità di chiave vince la
+    memoria, più recente)."""
+    chiavi = {e["key"] for e in in_memoria}
+    return [e for e in dal_file if e["key"] not in chiavi] + list(in_memoria)

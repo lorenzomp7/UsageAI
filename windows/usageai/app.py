@@ -277,16 +277,14 @@ class UsageApp:
             # Copilot oltre i crediti: un account nuovo con lo stesso numero, anche nello stesso «Salva», ha il suo avviso
             saldi.dimentica_copilot(self.caches, {pid})
             storico.togli(storage.data_dir(), lambda k: conti.is_account_key(k, pid))
-            queue = getattr(self, "_quiet_queue", None)
-            if queue is None:
-                queue = quiet.load_queue(storage.data_dir())
+            queue, da_salvare = self._coda_silenzio()
+            if getattr(self, "_quiet_non_letta", False):
+                # rev. 7: silenzio.json non letto: le sue voci dell'account si tolgono alla prima lettura riuscita
+                self._quiet_tolti = getattr(self, "_quiet_tolti", set()) | {pid}
             kept = [e for e in queue if not conti.is_account_key(e["key"], pid)]
             self._quiet_queue = kept
-            if kept != queue:
-                try:
-                    quiet.save_queue(storage.data_dir(), kept)
-                except OSError:
-                    log.exception("coda del silenzio non salvata")
+            if kept != queue or da_salvare:
+                self._salva_coda_silenzio(kept)
             try:
                 storage.save_state(self.state, self.caches)
             except OSError:
@@ -298,9 +296,7 @@ class UsageApp:
         di qui: arriva subito. Con le notifiche spente non si mette in coda nulla."""
         if not self.settings.notifications_enabled:
             return
-        queue = getattr(self, "_quiet_queue", None)
-        if queue is None:
-            queue = quiet.load_queue(storage.data_dir())
+        queue, da_salvare = self._coda_silenzio()
         windows = [w for ws in self.windows.values() for w in ws]
         post, new_queue, flushed = quiet.route(alerts, queue, now, self.settings, windows=windows)
         for a in post:
@@ -309,11 +305,54 @@ class UsageApp:
         if s is not None and not self.notify(*s):
             new_queue = flushed   # riassunto non partito: la coda resta e si riprova al prossimo controllo
         self._quiet_queue = new_queue
-        if new_queue != queue:
+        if new_queue != queue or da_salvare:
+            self._salva_coda_silenzio(new_queue)
+
+    # Rev. 7 (D49): coda delle ore di silenzio con silenzio.json che può non leggersi (antivirus, OneDrive all'avvio).
+    # Da chiamare con _check_lock preso (deliver e forget_account). _quiet_queue e gli attributi «_quiet_…» si leggono
+    # con getattr: alcuni test costruiscono l'app senza __init__.
+
+    def _leggi_coda_silenzio(self) -> tuple[list[dict], bool]:
+        """(silenzio.json senza le voci degli account tolti mentre non si leggeva, se ne ha tolte). Toglie il segno
+        «non letta». CodaNonLetta se ancora non si legge."""
+        dal_file = quiet.load_queue(storage.data_dir())
+        tolti = getattr(self, "_quiet_tolti", set())
+        pulita = [e for e in dal_file if not any(conti.is_account_key(e["key"], pid) for pid in tolti)]
+        self._quiet_non_letta = False
+        self._quiet_tolti = set()
+        return pulita, pulita != dal_file
+
+    def _coda_silenzio(self) -> tuple[list[dict], bool]:
+        """(coda da usare adesso, se va salvata anche se il controllo non la cambia). Con la coda in memoria già letta
+        la usa; altrimenti legge il file. Se non si legge la memoria resta marcata «non letta» e si riprova al
+        controllo dopo; quando si legge le due code si uniscono (a parità di chiave vince la memoria)."""
+        memoria = getattr(self, "_quiet_queue", None)
+        if memoria is not None and not getattr(self, "_quiet_non_letta", False):
+            return memoria, False
+        try:
+            dal_file, ripulita = self._leggi_coda_silenzio()
+        except quiet.CodaNonLetta as e:
+            log.warning("coda delle ore di silenzio non letta, riprovo al prossimo controllo: %s", e)
+            self._quiet_non_letta = True
+            return list(memoria or []), False
+        unita = quiet.unisci_coda(dal_file, memoria or [])
+        return unita, ripulita or unita != dal_file
+
+    def _salva_coda_silenzio(self, queue: list[dict]) -> None:
+        """Salva la coda, ma mai sopra un silenzio.json che non è stato letto: prima lo rilegge e unisce; se ancora non
+        si legge non scrive niente (la coda resta in memoria e si riprova al controllo dopo)."""
+        if getattr(self, "_quiet_non_letta", False):
             try:
-                quiet.save_queue(storage.data_dir(), new_queue)
-            except OSError:
-                log.exception("coda delle ore di silenzio non salvata")
+                dal_file, _ = self._leggi_coda_silenzio()
+            except quiet.CodaNonLetta as e:
+                log.warning("coda delle ore di silenzio non salvata, il file non si legge ancora: %s", e)
+                return
+            queue = quiet.unisci_coda(dal_file, queue)
+            self._quiet_queue = queue
+        try:
+            quiet.save_queue(storage.data_dir(), queue)
+        except OSError:
+            log.exception("coda delle ore di silenzio non salvata")
 
     def check_status(self):
         """Mod. 8: stato dei servizi dalle pagine di stato pubbliche, senza credenziali. Non ferma mai il controllo."""

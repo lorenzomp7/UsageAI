@@ -345,4 +345,27 @@ class RitocchiSestaTest {
         assertTrue(firma.contains("minMs: Long = CREDENTIAL_FAIL_MIN_MS"))
         assertTrue(c.contains("tutti gli argomenti di stato sono obbligatori"))
     }
+
+    // ---------- Punto 6 (M6, D48): windsurfSamePage e URI senza host ----------
+
+    @Test fun windsurfSamePage_uriSenzaHostMaiLaStessa() {
+        for (u in listOf("about:blank", "data:text/html,ciao", "file:///sdcard/a.html", "/solo/percorso", "https:///senza-host")) {
+            assertFalse(u, windsurfSamePage(u, u))   // neanche di sé stesso
+            assertFalse(u, windsurfSamePage(u, "https://windsurf.com/"))
+            assertFalse(u, windsurfSamePage("https://windsurf.com/", u))
+        }
+        assertFalse(windsurfSamePage("about:blank", "about:srcdoc"))
+        assertFalse(windsurfSamePage("about:blank", null))
+        // Restano come prima: null con null, ripiego per stringa, stessa pagina con query e frammento diversi.
+        assertTrue(windsurfSamePage(null, null))
+        assertTrue(windsurfSamePage("non un url ^", "non un url ^?x"))
+        assertTrue(windsurfSamePage("https://windsurf.com/a?t=1#x", "http://WINDSURF.com./a/?t=2"))
+        assertFalse(windsurfSamePage("https://windsurf.com/a", "https://windsurf.com/b"))
+    }
+
+    @Test fun windsurfSameSessionStep_aboutBlankNonAccumula() {
+        // Una pagina vuota fra un redirect e l'altro azzera il contatore della stessa pagina invece di farlo crescere.
+        assertEquals(WindsurfSameStep(1, 3, false), windsurfSameSessionStep(2, 2, "about:blank", "about:blank", true, false))
+        assertEquals(WindsurfSameStep(3, 3, true), windsurfSameSessionStep(2, 2, "https://windsurf.com/a", "https://windsurf.com/a", true, false))
+    }
 }

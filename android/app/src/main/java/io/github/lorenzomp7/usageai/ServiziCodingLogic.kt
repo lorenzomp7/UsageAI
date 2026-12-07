@@ -386,13 +386,21 @@ const val WINDSURF_SAME_MAX_TOTAL = 6
 /**
  * Vero se [a] e [b] sono la stessa pagina per «Accedi» di Windsurf: stesso host e stesso percorso; schema, query e
  * frammento non contano (una pagina che cambia «?t=» o «#» a ogni lettura resta la stessa). Null solo con null.
+ * Rev. 7 (M6, D48): un URI analizzabile senza host (about:blank, data:, file:///) non è mai la stessa pagina, neanche
+ * di sé stesso: una pagina vuota fra due redirect non fa crescere il contatore. Non analizzabile: ripiego per stringa.
  */
 fun windsurfSamePage(a: String?, b: String?): Boolean {
     if (a == null || b == null) return a == b
-    fun pagina(u: String): String = runCatching { java.net.URI(u) }.getOrNull()
-        ?.let { "${it.host?.lowercase()?.trimEnd('.') ?: ""}${(it.rawPath ?: "").trimEnd('/')}" }
-        ?: u.substringBefore('#').substringBefore('?').trimEnd('/')
-    return pagina(a) == pagina(b)
+    fun pagina(u: String): String? {
+        val uri = runCatching { java.net.URI(u) }.getOrNull()
+            ?: return u.substringBefore('#').substringBefore('?').trimEnd('/')
+        val host = uri.host?.lowercase()?.trimEnd('.')
+        if (host.isNullOrEmpty()) return null
+        return host + (uri.rawPath ?: "").trimEnd('/')
+    }
+    val pa = pagina(a) ?: return false
+    val pb = pagina(b) ?: return false
+    return pa == pb
 }
 
 /**

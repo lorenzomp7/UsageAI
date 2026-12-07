@@ -10,6 +10,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -196,18 +197,20 @@ class RitocchiSestaTest {
         val ex = ioFinto()
         try {
             val io = ex.asCoroutineDispatcher()
+            // Confronto fra thread, non fra nomi: con Gradle (-ea) kotlinx.coroutines aggiunge « @coroutine#N » al nome.
+            val threadIo: Thread = ex.submit<Thread> { Thread.currentThread() }.get()
             runBlocking {
-                val chiamante = Thread.currentThread().name
-                var doveSalva: String? = null
-                assertTrue(salvaCredenzialeSuIo({ doveSalva = Thread.currentThread().name }, io) { throw AssertionError("nessun errore") })
-                assertEquals("io-finto", doveSalva)
-                var doveErrore: String? = null
+                val chiamante = Thread.currentThread()
+                var doveSalva: Thread? = null
+                assertTrue(salvaCredenzialeSuIo({ doveSalva = Thread.currentThread() }, io) { throw AssertionError("nessun errore") })
+                assertSame(threadIo, doveSalva)
+                var doveErrore: Thread? = null
                 val ok = salvaCredenzialeSuIo({ throw UnrecoverableKeyException("chiave") }, io) {
                     assertTrue(it is UnrecoverableKeyException)
-                    doveErrore = Thread.currentThread().name
+                    doveErrore = Thread.currentThread()
                 }
                 assertFalse(ok)
-                assertEquals(chiamante, doveErrore)   // il Toast parte sul thread della schermata
+                assertSame(chiamante, doveErrore)   // il Toast parte sul thread della schermata
             }
         } finally {
             ex.shutdownNow()

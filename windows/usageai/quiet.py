@@ -184,6 +184,15 @@ def save_queue(folder: Path, queue: list[dict]) -> None:
             raise
 
 
+def registro_salvataggio(falliti_prima: int, riuscito: bool) -> str:
+    """Mod. 67 (N10): cosa scrivere nel registro dopo un salvataggio di silenzio.json, dati i salvataggi di fila già
+    falliti. "errore" al primo fallimento (traccia completa), "" ai fallimenti dopo (stesso errore, niente righe
+    ripetute), "ripreso" al primo salvataggio riuscito dopo uno o più fallimenti, "" se va tutto bene."""
+    if riuscito:
+        return "ripreso" if falliti_prima > 0 else ""
+    return "errore" if falliti_prima == 0 else ""
+
+
 def unisci_coda(dal_file: list[dict], in_memoria: list[dict]) -> list[dict]:
     """Rev. 7 (D49): la coda letta finalmente da silenzio.json unita a quella tenuta in memoria mentre non si leggeva:
     prima le voci del file con una chiave che in memoria non c'è, poi quelle in memoria (a parità di chiave vince la

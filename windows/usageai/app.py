@@ -309,8 +309,8 @@ class UsageApp:
             self._salva_coda_silenzio(new_queue)
 
     # Rev. 7 (D49): coda delle ore di silenzio con silenzio.json che può non leggersi (antivirus, OneDrive all'avvio).
-    # Da chiamare con _check_lock preso (deliver e forget_account). _quiet_queue e gli attributi «_quiet_…» si leggono
-    # con getattr: alcuni test costruiscono l'app senza __init__.
+    # Da chiamare con _check_lock preso (deliver e forget_account). _quiet_queue e gli attributi «_quiet_…» (anche
+    # _quiet_falliti, mod. 67) si leggono con getattr: alcuni test costruiscono l'app senza __init__.
 
     def _leggi_coda_silenzio(self) -> tuple[list[dict], bool]:
         """(silenzio.json senza le voci degli account tolti mentre non si leggeva, se ne ha tolte). Toglie il segno
@@ -351,14 +351,21 @@ class UsageApp:
                 return
             queue = quiet.unisci_coda(dal_file, queue)
             self._quiet_queue = queue
+        falliti = getattr(self, "_quiet_falliti", 0)   # mod. 67 (N10): salvataggi falliti di fila
         try:
             quiet.save_queue(storage.data_dir(), queue)
         except OSError:
-            log.exception("coda delle ore di silenzio non salvata")
+            if quiet.registro_salvataggio(falliti, riuscito=False) == "errore":
+                log.exception("coda delle ore di silenzio non salvata: riprovo a ogni controllo, "
+                              "nel registro solo questa volta e quando torna a funzionare")
+            self._quiet_falliti = falliti + 1
             # Revisione della rev. 7 (P3): il file può avere ancora voci tolte (account tolto, avvisi già usciti):
             # si riprova al controllo dopo anche se la coda non cambia.
             self._quiet_da_salvare = True
             return
+        if quiet.registro_salvataggio(falliti, riuscito=True) == "ripreso":
+            log.info("coda delle ore di silenzio salvata di nuovo, dopo %d salvataggi non riusciti", falliti)
+        self._quiet_falliti = 0
         self._quiet_da_salvare = False
 
     def check_status(self):

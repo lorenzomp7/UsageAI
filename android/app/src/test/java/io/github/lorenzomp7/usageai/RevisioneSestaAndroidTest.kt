@@ -490,7 +490,7 @@ class RevisioneSestaAndroidTest {
         // Il salvataggio del token rinnovato sta solo dentro la lambda del rinnovo.
         assertFalse(s.contains("store.updateCredential(id, token.toCredential())"))
         assertFalse(s.contains("store.updateCredential(id, oauth.toCredential())"))
-        assertEquals(2, Regex("""\{ store\.updateCredentialSe\(id, it\.toCredential\(\), grezza\) \}""").findAll(s).count())   // rev. 7, P1
+        assertEquals(2, Regex("""\{ store\.updateCredentialSe\(id, it\.toCredential\(\), grezza\) \} \}""").findAll(s).count())   // rev. 7, P1 e P2
     }
 
     // ---------- A4: ogni passo dopo il salvataggio dello stato protetto da solo ----------

@@ -141,3 +141,13 @@ class CredenzialeLetta(val id: String, val grezza: String?) : AbstractCoroutineC
 /** Il testo cifrato letto dal controllo per [sid]; fuori dal controllo (o per un altro servizio) [rileggi]. */
 suspend fun grezzaLetta(sid: String, rileggi: () -> String?): String? =
     coroutineContext[CredenzialeLetta]?.takeIf { it.id == sid }?.grezza ?: rileggi()
+
+/**
+ * Revisione della rev. 7 (P2): salvataggio del token rinnovato di [sid] con [scrivi] (updateCredentialSe). Se non
+ * lancia (salvato, o buttato perché nel frattempo c'è un accesso nuovo) la voce in sospeso di [sid] è vecchia e si
+ * toglie: niente più «rinnovato ma non salvato». Un errore risale e si ritenta (rinnovaSenzaAnnullare).
+ */
+inline fun salvaRinnovato(sid: String, sospesi: TokenInSospeso, scrivi: () -> Unit) {
+    scrivi()
+    sospesi.salvato(sid)
+}

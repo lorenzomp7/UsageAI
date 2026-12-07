@@ -447,9 +447,29 @@ class RitocchiSestaTest {
         }
     }
 
+    @Test fun rev7P2_rinnovoSalvatoTogliIlTestoDelTokenNonSalvato() = runBlocking {
+        val s = TokenInSospeso()
+        s.registra("codex", "L0", "N1")
+        // La riprova di N1 fallisce (una volta), poi N1 si rinnova in N2 e N2 si salva.
+        val cred = usaTokenInSospeso("codex", "L0", s) { throw UnrecoverableKeyException("chiave") }
+        assertEquals("N1", cred)
+        assertTrue(s.contiene("codex"))
+        val salvati = mutableListOf<String>()
+        val t = rinnovaSenzaAnnullare({ "N2" }, nonSalvato = { tok, _ -> s.registra("codex", cred, tok) }, aspetta = {}) {
+            salvaRinnovato("codex", s) { salvati += it }
+        }
+        assertEquals("N2", t)
+        assertEquals(listOf("N2"), salvati)
+        assertFalse(s.contiene("codex"))   // niente più «rinnovato ma non salvato»
+        // Un salvataggio che fallisce non toglie la voce (si ritenta e poi si registra).
+        s.registra("grok", "L0", "N1")
+        runCatching { salvaRinnovato("grok", s) { throw UnrecoverableKeyException("chiave") } }
+        assertTrue(s.contiene("grok"))
+    }
+
     @Test fun rev7P1P2_sorgenti() {
         val sv = kotlin("Services.kt")
-        assertEquals(2, conta(sv, "{ store.updateCredentialSe(id, it.toCredential(), grezza) }"))
+        assertEquals(2, conta(sv, "{ salvaRinnovato(store.scopedId(id), TokenNonSalvati) { store.updateCredentialSe(id, it.toCredential(), grezza) } }"))
         assertEquals(2, conta(sv, "val grezza = grezzaLetta(store.scopedId(id)) { store.credenzialeGrezza(id) }"))
         assertFalse(sv.contains("store.updateCredential("))
         val st = kotlin("Store.kt")

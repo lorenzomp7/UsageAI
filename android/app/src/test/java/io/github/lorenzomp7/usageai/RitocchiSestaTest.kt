@@ -5,8 +5,10 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -179,11 +181,11 @@ class RitocchiSestaTest {
     @Test fun controllo_usaIlTokenInSospesoEDiceIlTesto() {
         val w = kotlin("UsageWorker.kt")
         assertTrue(w.contains("for ((service, letta) in active)"))
-        assertTrue(w.contains("val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { store.updateCredential(service.id, it) }"))
+        assertTrue(w.contains("val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { v -> store.updateCredentialSe(service.id, v, grezza)?.let { grezza = it } }"))
         assertTrue(w.contains("if (TokenNonSalvati.contiene(service.id)) errors[service.id] = tokenNonSalvatoText(service.name) else errors.remove(service.id)"))
         // il token in sospeso si usa prima del try del servizio, nello stesso ciclo
         val ciclo = w.indexOf("for ((service, letta) in active)")
-        assertTrue(w.indexOf("usaTokenInSospeso(") in ciclo..w.indexOf("val ws = service.fetch(http, store, credential)"))
+        assertTrue(w.indexOf("usaTokenInSospeso(") in ciclo..w.indexOf("service.fetch(http, store, credential)"))
     }
 
     // ---------- Punto 2 (M2): credenziali salvate e lette fuori dal thread principale ----------
@@ -367,5 +369,99 @@ class RitocchiSestaTest {
         // Una pagina vuota fra un redirect e l'altro azzera il contatore della stessa pagina invece di farlo crescere.
         assertEquals(WindsurfSameStep(1, 3, false), windsurfSameSessionStep(2, 2, "about:blank", "about:blank", true, false))
         assertEquals(WindsurfSameStep(3, 3, true), windsurfSameSessionStep(2, 2, "https://windsurf.com/a", "https://windsurf.com/a", true, false))
+    }
+
+    // ---------- Revisione della settima tornata, P1 e P2 ----------
+
+    /** Modello di Store per P1: prefs con il testo cifrato («c(valore)», ogni setCredential lo cambia) e un Keystore rotto o no. */
+    private class PrefsFinte(var cifrata: String?, var rotto: Boolean) {
+        val lock = Any()
+        var tentativi = 0
+        fun setCredential(v: String) = synchronized(lock) { cifrata = "c($v)" }
+        /** Come Store.updateCredentialSe: testo cifrato scritto, null se la credenziale salvata non è più [attesa]. */
+        fun updateCredentialSe(v: String, attesa: String?): String? {
+            tentativi++
+            return aggiornaSeInvariata(lock, { cifrata }, attesa, { if (rotto) throw UnrecoverableKeyException("chiave"); "c($v)" }) { cifrata = it }
+        }
+    }
+
+    @Test fun rev7P1_codiceRifattoDuranteLePauseResta() = runBlocking {
+        val tel = PrefsFinte("c(L0)", rotto = true)
+        val s = TokenInSospeso()
+        val grezza = tel.cifrata   // letta prima delle credenziali del controllo
+        var nonSalvati = 0
+        val t = rinnovaSenzaAnnullare({ "N1" }, nonSalvato = { tok, _ -> nonSalvati++; s.registra("codex", "L0", tok) }, aspetta = {
+            // nella pausa l'utente rifà «Codice» (setCredential rigenera la chiave e riesce): sul telefono c'è L1
+            if (tel.cifrata == "c(L0)") { tel.setCredential("L1"); tel.rotto = false }
+        }) { tel.updateCredentialSe(it, grezza) }
+        assertEquals("N1", t)   // usato solo per questo controllo
+        assertEquals("c(L1)", tel.cifrata)   // il nuovo accesso resta
+        assertEquals(2, tel.tentativi)   // dopo la pausa non si ritenta più: il token vecchio si butta
+        assertEquals(0, nonSalvati)
+        assertFalse(s.contiene("codex"))
+    }
+
+    @Test fun rev7P1_aggiornaSeInvariata() {
+        var v: String? = "a"
+        val lock = Any()
+        var cifrature = 0
+        assertEquals("b", aggiornaSeInvariata(lock, { v }, "a", { cifrature++; "b" }) { v = it })
+        assertEquals("b", v)
+        assertNull(aggiornaSeInvariata(lock, { v }, "a", { cifrature++; "c" }) { v = it })
+        assertEquals("b", v)
+        assertEquals(1, cifrature)   // cambiata: niente cifratura (né errori del Keystore)
+        // Cambiata mentre si cifrava (setCredential in parallelo): non si scrive.
+        assertNull(aggiornaSeInvariata(lock, { v }, "b", { v = "nuovo accesso"; "x" }) { v = it })
+        assertEquals("nuovo accesso", v)
+        v = null   // credenziale tolta («Togli» un account): non ricompare
+        assertNull(aggiornaSeInvariata(lock, { v }, null, { "d" }) { v = it })
+        assertNull(v)
+    }
+
+    @Test fun rev7P1_tokenInSospesoNonSovrascriveUnNuovoAccesso() {
+        val tel = PrefsFinte("c(L0)", rotto = false)
+        val s = TokenInSospeso()
+        s.registra("codex", "L0", "N1")
+        val grezza = tel.cifrata
+        tel.setCredential("L1")   // «Codice» rifatto dopo la lettura del controllo
+        var attesa = grezza
+        val cred = usaTokenInSospeso("codex", "L0", s) { v -> tel.updateCredentialSe(v, attesa)?.let { attesa = it } }
+        assertEquals("N1", cred)
+        assertEquals("c(L1)", tel.cifrata)
+        assertFalse(s.contiene("codex"))   // token in sospeso tolto, senza errore
+        // Salvato davvero: il testo cifrato atteso per il rinnovo dello stesso controllo diventa quello nuovo.
+        val tel2 = PrefsFinte("c(L0)", rotto = false)
+        s.registra("codex", "L0", "N1")
+        var attesa2 = tel2.cifrata
+        usaTokenInSospeso("codex", "L0", s) { v -> tel2.updateCredentialSe(v, attesa2)?.let { attesa2 = it } }
+        assertEquals("c(N1)", attesa2)
+        assertNotNull(tel2.updateCredentialSe("N2", attesa2))
+        assertEquals("c(N2)", tel2.cifrata)
+    }
+
+    @Test fun rev7P1_grezzaLettaDalControllo() = runBlocking {
+        assertEquals("riletta", grezzaLetta("codex") { "riletta" })   // fuori dal controllo: si rilegge
+        withContext(CredenzialeLetta("codex:@2", "c(L0)")) {
+            assertEquals("c(L0)", grezzaLetta("codex:@2") { "riletta" })
+            assertEquals("riletta", grezzaLetta("codex") { "riletta" })   // un altro servizio: non vale
+        }
+    }
+
+    @Test fun rev7P1P2_sorgenti() {
+        val sv = kotlin("Services.kt")
+        assertEquals(2, conta(sv, "{ store.updateCredentialSe(id, it.toCredential(), grezza) }"))
+        assertEquals(2, conta(sv, "val grezza = grezzaLetta(store.scopedId(id)) { store.credenzialeGrezza(id) }"))
+        assertFalse(sv.contains("store.updateCredential("))
+        val st = kotlin("Store.kt")
+        assertFalse(st.contains("fun updateCredential("))
+        val se = corpo(st, "fun updateCredentialSe(provider: String, value: String, attesa: String?): String?")
+        assertTrue(se.contains("aggiornaSeInvariata(CRED_LOCK, { prefs.getString(key, null) }, attesa, { Crypto.encrypt(value.trim(), allowRegenerate = false) })"))
+        assertTrue(corpo(st, "fun setCredential(provider: String").contains("synchronized(CRED_LOCK) { e.apply() }"))
+        assertFalse(st.contains("gira sul thread principale"))   // KDoc del lock di Crypto aggiornata (rev. 7)
+        val w = corpo(kotlin("UsageWorker.kt"), "private suspend fun checkLocked(context: Context)")
+        val grezze = w.indexOf("val grezze = all.associate { it.id to store.credenzialeGrezza(it.id) }")
+        assertTrue(grezze in 0 until w.indexOf("val plan = credentialPlan("))   // prima delle letture
+        assertTrue(w.contains("{ v -> store.updateCredentialSe(service.id, v, grezza)?.let { grezza = it } }"))
+        assertTrue(w.contains("withContext(CredenzialeLetta(service.id, grezza)) { service.fetch(http, store, credential) }"))
     }
 }

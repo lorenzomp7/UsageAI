@@ -169,7 +169,7 @@ class Store(context: Context, private val accountTag: String? = null) {
         e.remove("$FAIL_SINCE$provider")   // revisione N4: anche l'istante del primo errore
         // credenziale cambiata: dimentico cache, errori e finestre di quel servizio
         prefs.all.keys.filter { it.startsWith("cache_${provider}_") }.forEach { e.remove(it) }
-        e.apply()
+        synchronized(CRED_LOCK) { e.apply() }   // revisione della rev. 7 (P1): come updateCredentialSe
         errors = errors - provider
         authWarned = authWarned - provider
         lastWindows = lastWindows.filter { windowOwner(it) != provider }   // mod. 20: solo le righe di quell'account
@@ -207,12 +207,20 @@ class Store(context: Context, private val accountTag: String? = null) {
         get() = mapFromJson(prefs.getString("muted_windows", null))
         set(v) { prefs.edit().putString("muted_windows", mapToJson(v)).apply() }
 
-    /** Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre. */
-    fun updateCredential(provider: String, value: String) {
+    /** Revisione della rev. 7 (P1): testo cifrato salvato, senza decifrare; cambia a ogni setCredential (IV casuale). */
+    fun credenzialeGrezza(provider: String): String? = prefs.getString("cred_${scoped(provider)}", null)
+
+    /**
+     * Sostituisce la credenziale (es. token rinnovato) senza dimenticare stato, errori e finestre, ma solo se il testo
+     * cifrato salvato è ancora [attesa] (revisione della rev. 7, P1): un nuovo accesso fatto nel frattempo vince, e
+     * una credenziale tolta (es. «Togli» un account) non ricompare. Dà il testo cifrato scritto, null se non scrive.
+     */
+    fun updateCredentialSe(provider: String, value: String, attesa: String?): String? {
         val key = "cred_${scoped(provider)}"
-        // Solo se c'è ancora: un controllo in corso non fa ricomparire una credenziale tolta (es. «Togli» un account).
-        if (!prefs.contains(key)) return
-        prefs.edit().putString(key, Crypto.encrypt(value.trim(), allowRegenerate = false)).apply()   // revisione N2: mai una chiave nuova dal controllo
+        // revisione N2: mai una chiave nuova dal controllo
+        return aggiornaSeInvariata(CRED_LOCK, { prefs.getString(key, null) }, attesa, { Crypto.encrypt(value.trim(), allowRegenerate = false) }) {
+            prefs.edit().putString(key, it).apply()
+        }
     }
 
     /**
@@ -243,6 +251,9 @@ class Store(context: Context, private val accountTag: String? = null) {
     private companion object {
         /** Prefisso delle chiavi con l'istante del primo errore (revisione N4); inizia come «cred_fail_». */
         const val FAIL_SINCE = "cred_fail_since_"
+
+        /** Revisione della rev. 7 (P1): scrittura delle credenziali (setCredential e updateCredentialSe), per tutti gli Store. */
+        val CRED_LOCK = Any()
     }
 }
 
@@ -262,7 +273,7 @@ private object Crypto {
 
     /**
      * Revisione N3: un solo lock per cifrare, decifrare, caricare o creare la chiave e rigenerarla. setCredential
-     * gira sul thread principale, updateCredential e decrypt nel controllo: senza lock due rigenerazioni (o una
+     * gira sull'I/O dalle schermate (rev. 7), updateCredentialSe e decrypt nel controllo: senza lock due rigenerazioni (o una
      * creazione «se manca») in parallelo lasciavano una credenziale cifrata con una chiave già sostituita.
      * Le operazioni del Keystore durano millisecondi.
      * Rev. 7 (M2, D44): lock equo, così un salvataggio dalla schermata (ora sull'I/O) non resta in coda dietro a una

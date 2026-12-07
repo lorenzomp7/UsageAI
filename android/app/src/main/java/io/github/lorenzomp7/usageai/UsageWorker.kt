@@ -82,6 +82,8 @@ object UsageChecker {
         val fresh = mutableListOf<UsageWindow>()
         val kept = mutableListOf<UsageWindow>()
         val all = (SERVICES + Conti.servizi(context)).filter { store.isEnabled(it.id) }   // mod. 20
+        // Revisione della rev. 7 (P1): testo cifrato **prima** delle letture; un token rinnovato si salva solo sopra di esso.
+        val grezze = all.associate { it.id to store.credenzialeGrezza(it.id) }
         val plan = credentialPlan(all.map { it.id }, store::readCredential, store.credentialFailStreaks,
             store.credentialFailSince, now.toEpochMilli())   // rev. 6; revisione N4: serie e tempo dal primo errore
         store.credentialFailStreaks = plan.streaks
@@ -91,9 +93,10 @@ object UsageChecker {
         for ((service, letta) in active) {
             // Rev. 7 (M1, D41): un token di Codex o Grok rinnovato ma non salvato al controllo prima si usa e si prova
             // una volta a salvarlo; finché resta solo in memoria il servizio lo dice al posto di «Errore inatteso».
-            val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { store.updateCredential(service.id, it) }
+            var grezza = grezze[service.id]
+            val credential = usaTokenInSospeso(service.id, letta, TokenNonSalvati) { v -> store.updateCredentialSe(service.id, v, grezza)?.let { grezza = it } }
             try {
-                val ws = service.fetch(http, store, credential)
+                val ws = withContext(CredenzialeLetta(service.id, grezza)) { service.fetch(http, store, credential) }
                 fresh += ws.map { it.copy(fetchedAt = now) }   // mod. 7
                 if (TokenNonSalvati.contiene(service.id)) errors[service.id] = tokenNonSalvatoText(service.name) else errors.remove(service.id)
                 warned.remove(service.id)

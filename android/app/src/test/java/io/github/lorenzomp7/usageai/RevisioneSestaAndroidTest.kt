@@ -286,7 +286,7 @@ class RevisioneSestaAndroidTest {
         assertTrue(crypto.contains("deleteEntry(ALIAS)"))
         // Solo l'azione dell'utente può rigenerare; il rinnovo del token nel controllo mai (revisione N2).
         assertTrue(corpo(st, "fun setCredential(provider: String").contains("Crypto.encrypt(value.trim(), allowRegenerate = true)"))
-        assertTrue(corpo(st, "fun updateCredential(provider: String").contains("Crypto.encrypt(value.trim(), allowRegenerate = false)"))
+        assertTrue(corpo(st, "fun updateCredentialSe(provider: String").contains("Crypto.encrypt(value.trim(), allowRegenerate = false)"))   // rev. 7, P1
         assertEquals(2, Regex("""Crypto\.encrypt\(""").findAll(st).count())
     }
 
@@ -490,7 +490,7 @@ class RevisioneSestaAndroidTest {
         // Il salvataggio del token rinnovato sta solo dentro la lambda del rinnovo.
         assertFalse(s.contains("store.updateCredential(id, token.toCredential())"))
         assertFalse(s.contains("store.updateCredential(id, oauth.toCredential())"))
-        assertEquals(2, Regex("""\{ store\.updateCredential\(id, it\.toCredential\(\)\) \}""").findAll(s).count())
+        assertEquals(2, Regex("""\{ store\.updateCredentialSe\(id, it\.toCredential\(\), grezza\) \}""").findAll(s).count())   // rev. 7, P1
     }
 
     // ---------- A4: ogni passo dopo il salvataggio dello stato protetto da solo ----------

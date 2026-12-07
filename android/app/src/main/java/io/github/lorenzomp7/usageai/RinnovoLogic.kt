@@ -5,6 +5,9 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.coroutineContext
 
 /*
  * Rev. 6 (A2): logica pura del rinnovo dei token OAuth (Codex, Grok), senza Android, provata con JUnit.
@@ -113,3 +116,28 @@ fun usaTokenInSospeso(id: String, letta: String, sospesi: TokenInSospeso, salva:
 fun tokenNonSalvatoText(nome: String): String =
     "Token di $nome rinnovato ma non salvato (errore del Keystore): lo uso lo stesso e riprovo a salvarlo al " +
         "prossimo controllo. Se l'app si chiude prima, potrebbe servire rifare «Codice»."
+
+/**
+ * Revisione della rev. 7 (P1): scrive con [scrivi] il valore cifrato da [cifra] solo se il testo cifrato salvato
+ * ([attuale]) è ancora [attesa], quello letto prima del rinnovo; dà il testo scritto, oppure null se la credenziale è
+ * cambiata o non c'è più. Ogni setCredential cambia il testo cifrato (IV casuale): un «Codice» rifatto durante le
+ * pause dei tentativi vince sul token rinnovato dall'accesso vecchio, che si butta senza errore. Il controllo finale e
+ * la scrittura stanno sotto [lock], lo stesso della scrittura di setCredential; la cifratura fuori.
+ */
+inline fun aggiornaSeInvariata(lock: Any, attuale: () -> String?, attesa: String?, cifra: () -> String, scrivi: (String) -> Unit): String? {
+    if (attesa == null || attuale() != attesa) return null   // cambiata o tolta: niente cifratura né errori
+    val c = cifra()
+    return synchronized(lock) { if (attuale() == attesa) c.also(scrivi) else null }
+}
+
+/**
+ * Revisione della rev. 7 (P1): testo cifrato della credenziale di [id] («codex», «codex:@2») letto dal controllo
+ * **prima** di decifrarla (UsageWorker), passato al servizio nel contesto della coroutine.
+ */
+class CredenzialeLetta(val id: String, val grezza: String?) : AbstractCoroutineContextElement(Key) {
+    companion object Key : CoroutineContext.Key<CredenzialeLetta>
+}
+
+/** Il testo cifrato letto dal controllo per [sid]; fuori dal controllo (o per un altro servizio) [rileggi]. */
+suspend fun grezzaLetta(sid: String, rileggi: () -> String?): String? =
+    coroutineContext[CredenzialeLetta]?.takeIf { it.id == sid }?.grezza ?: rileggi()

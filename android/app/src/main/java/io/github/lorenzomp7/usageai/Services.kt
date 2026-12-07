@@ -305,10 +305,12 @@ object CodexService : Service(
     private suspend fun fetchWithToken(http: Http, store: Store, saved: Parsers.OAuthToken, credential: String): List<UsageWindow> {
         var token = saved
         if (token.expiringSoon(Instant.now())) {
+            // revisione della rev. 7 (P1): si salva solo sopra la credenziale da cui è nato il rinnovo
+            val grezza = grezzaLetta(store.scopedId(id)) { store.credenzialeGrezza(id) }
             // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota); rev. 7 (M1): se il salvataggio
             // fallisce ancora dopo i tentativi, il token si usa lo stesso e resta in memoria per il controllo dopo
             token = rinnovaSenzaAnnullare({ CodexDeviceLogin.refresh(http, saved) }, nonSalvato = { t, _ ->
-                TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential()) }) { store.updateCredential(id, it.toCredential()) }
+                TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential()) }) { store.updateCredentialSe(id, it.toCredential(), grezza) }
         }
         val headers = mutableMapOf("Accept" to "application/json", "Authorization" to "Bearer ${token.access}")
         token.accountId?.let { headers["ChatGPT-Account-Id"] = it }
@@ -521,9 +523,10 @@ object GrokService : Service(
         var oauth = Parsers.oauthCredential(credential)
         if (oauth != null && oauth.expiringSoon(Instant.now())) {
             val vecchio = oauth
+            val grezza = grezzaLetta(store.scopedId(id)) { store.credenzialeGrezza(id) }   // revisione della rev. 7 (P1)
             // rev. 6: rinnovo e salvataggio non annullabili (il refresh token ruota); rev. 7 (M1): come Codex
             oauth = rinnovaSenzaAnnullare({ GrokDeviceLogin.refresh(http, vecchio) }, nonSalvato = { t, _ ->
-                TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential()) }) { store.updateCredential(id, it.toCredential()) }
+                TokenNonSalvati.registra(store.scopedId(id), credential, t.toCredential()) }) { store.updateCredentialSe(id, it.toCredential(), grezza) }
         }
         val headers = mutableMapOf(
             "Authorization" to "Bearer ${oauth?.access ?: credential.trim()}",

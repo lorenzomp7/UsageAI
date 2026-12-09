@@ -6,13 +6,15 @@ e il tag) e li scrive con l'API REST di GitHub, ricontrollando finché il testo 
 pubblicare insieme senza togliersi le righe a vicenda. Gira dai job che pubblicano (build-android.yml,
 build-windows.yml) e dal workflow «Pagina della release».
 
-Prima sposta il tag «ultima-build» sul commit pubblicato più recente, solo in avanti (D60).
+Prima sposta il tag «ultima-build» sul commit pubblicato più recente, solo in avanti (D60). Di solito il tag è già
+più avanti: il workflow «Tag ultima-build su main» lo porta sull'ultimo commit di main a ogni push (mod. 71).
 
 Per ultime toglie le copie numerate vecchie (D61): tiene quella appena pubblicata e le 2 precedenti, mai il file
 indicato dal JSON pubblicato.
 
 Uso: python3 tools/pagina_release.py --piattaforma {android,windows,tutte} [--numero N] [--repo owner/nome]
                                      [--tentativi 5] [--attesa 5]
+     python3 tools/pagina_release.py --solo-tag SHA [--repo owner/nome]   (mod. 71: solo il tag, su main)
 
 Solo libreria standard. Parla con GitHub solo con «gh api» e i percorsi REST. Un errore del tag o della pagina è
 solo un avviso (::warning::): le app si aggiornano lo stesso. Un errore della potatura dà exit 1, come prima.
@@ -212,8 +214,7 @@ def _commit(repo: str, p: dict | None) -> str:
     return f"commit [{p['commit']}](https://github.com/{repo}/commit/{p['commit']})" if p else "—"
 
 
-def descrizione(repo: str, android: dict | None, windows: dict | None, digest: dict[str, str],
-                tag_sha: str | None) -> str:
+def descrizione(repo: str, android: dict | None, windows: dict | None, digest: dict[str, str]) -> str:
     """Il Markdown della pagina, sempre uguale per lo stesso stato (nessun «adesso» dentro). Ogni valore inserito
     è già validato (numeri, esadecimali, date, nome della repo): niente da scappare."""
     scarica = f"https://github.com/{repo}/releases/download/{TAG}/"
@@ -273,14 +274,9 @@ def descrizione(repo: str, android: dict | None, windows: dict | None, digest: d
         t.append(f"Telefono, orologio e PC: {_commit(repo, android)}.")
     else:
         t.append(f"Telefono e orologio: {_commit(repo, android)}. PC: {_commit(repo, windows)}.")
-    pubblicati = [p["commit"] for p in (android, windows) if p]
-    if tag_sha and any(tag_sha.startswith(c) for c in pubblicati):
-        t.append(f"Il tag `{TAG}` segue il commit pubblicato più recente: se GitHub scrive «… commits to main since "
-                 "this release», sono modifiche arrivate dopo (di solito prove o documentazione) e non ancora dentro "
-                 "le app.")
-    else:
-        t.append("Il conteggio di GitHub «… commits to main since this release» qui non conta: fanno fede i numeri di "
-                 "build della tabella.")
+    # Mod. 71: il tag segue main a ogni push senza riscrivere la pagina, quindi la frase non dipende da dov'è il tag.
+    t.append(f"Il tag `{TAG}` segue l'ultimo commit di `main`: il codice dentro le app è quello dei commit qui sopra. "
+             "Fanno fede i numeri di build della tabella.")
     impronte = [f"- `{file}`: `{sha[file]}`" for file in (APK, WEAR, EXE) if sha[file]]
     if impronte:
         t += ["", "<details><summary>Impronte SHA-256 complete</summary>", "", *impronte, "",
@@ -292,7 +288,7 @@ def descrizione(repo: str, android: dict | None, windows: dict | None, digest: d
 # ---------- con GitHub ----------
 
 def leggi_stato(gh: Gh) -> dict:
-    """Release, file, i due JSON pubblicati (scaricati dalla release: mai quello locale), digest dei file fissi, tag."""
+    """Release, file, i due JSON pubblicati (scaricati dalla release: mai quello locale), digest dei file fissi."""
     rel = gh.release()
     asset = gh.asset(rel["id"])
     per_nome = {a["name"].strip(): a for a in asset}
@@ -306,10 +302,6 @@ def leggi_stato(gh: Gh) -> dict:
         if isinstance(d, str) and re.fullmatch(r"sha256:[0-9a-f]{64}", d):
             digest[file] = d[len("sha256:"):]
     stato["digest"] = digest
-    try:
-        stato["tag_sha"] = gh.tag()[0]
-    except GhErrore:
-        stato["tag_sha"] = None
     return stato
 
 
@@ -325,7 +317,7 @@ def aggiorna_pagina(gh: Gh, repo: str, tentativi: int = 5, attesa: float = 5.0, 
     for giro in range(tentativi):
         stato = leggi_stato(gh)
         voluto = (titolo(stato["android"], stato["windows"]),
-                  descrizione(repo, stato["android"], stato["windows"], stato["digest"], stato["tag_sha"]))
+                  descrizione(repo, stato["android"], stato["windows"], stato["digest"]))
         if voluto == scritto:
             return True
         rel = stato["release"]
@@ -359,23 +351,40 @@ def sposta_tag(gh: Gh, android: dict | None, windows: dict | None) -> tuple[str,
         bersaglio = commit_piu_recente(gh, android, windows)
         if bersaglio is None:
             return "tag non spostato: nessun commit pubblicato da seguire.", True
+    except GhErrore as e:
+        return _tag_non_spostato(gh, e)
+    return _avanza_fino_a(gh, bersaglio, "del commit pubblicato")
+
+
+def sposta_tag_su(gh: Gh, sha: str) -> tuple[str, bool]:
+    """Mod. 71: porta il tag sull'ultimo commit di main [sha] (workflow «Tag ultima-build su main», a ogni push),
+    così «… commits to main since this release» resta a zero. Solo in avanti, mai forzato, come sposta_tag."""
+    return _avanza_fino_a(gh, sha, "dell'ultimo commit di main")
+
+
+def _tag_non_spostato(gh: Gh, e: Exception) -> tuple[str, bool]:
+    consiglio = ("" if gh.token_tag else
+                 " Se i commit nuovi cambiano i workflow serve il secret USAGEAI_TAG_TOKEN (vedi il README).")
+    return f"tag non spostato: {_riga(e).rstrip('.')}{'.' + consiglio if consiglio else ''}", True
+
+
+def _avanza_fino_a(gh: Gh, bersaglio: str, cosa: str) -> tuple[str, bool]:
+    try:
         sha, tipo = gh.tag()
         if tipo != "commit":
             return f"tag non spostato: «{TAG}» è un tag annotato ({tipo}), va sistemato a mano.", True
         if sha == bersaglio:
-            return f"il tag è già sul commit pubblicato {bersaglio[:7]}.", False
+            return f"il tag è già sul commit {bersaglio[:7]}.", False
         stato = gh.confronta(sha, bersaglio)
         if stato in ("behind", "identical"):
-            return f"il tag ({sha[:7]}) è già più avanti del commit pubblicato {bersaglio[:7]}: resta dov'è.", False
+            return f"il tag ({sha[:7]}) è già più avanti {cosa} {bersaglio[:7]}: resta dov'è.", False
         if stato != "ahead":
-            return (f"tag non spostato: {sha[:7]} non è un antenato del commit pubblicato {bersaglio[:7]} ({stato}); "
+            return (f"tag non spostato: {sha[:7]} non è un antenato {cosa} {bersaglio[:7]} ({stato}); "
                     "lo script lo sposta solo in avanti, va controllato a mano."), True
         gh.avanza_tag(bersaglio)
         return f"tag spostato da {sha[:7]} a {bersaglio[:7]}.", False
     except GhErrore as e:
-        consiglio = ("" if gh.token_tag else
-                     " Se i commit nuovi cambiano i workflow serve il secret USAGEAI_TAG_TOKEN (vedi il README).")
-        return f"tag non spostato: {_riga(e).rstrip('.')}{'.' + consiglio if consiglio else ''}", True
+        return _tag_non_spostato(gh, e)
 
 
 def da_cancellare(nomi, piattaforma: str, corrente: int, protetto: str | None = None,
@@ -419,7 +428,8 @@ def _riga(testo: str) -> str:
 
 def main(argv: list[str] | None = None, esegui=None) -> int:
     p = argparse.ArgumentParser(description="Titolo e descrizione della release «ultima-build» di UsageAI.")
-    p.add_argument("--piattaforma", required=True, choices=("android", "windows", "tutte"))
+    p.add_argument("--piattaforma", choices=("android", "windows", "tutte"))
+    p.add_argument("--solo-tag", metavar="SHA", help="mod. 71: sposta solo il tag su questo commit di main (40 cifre)")
     p.add_argument("--numero", type=int, help="numero appena pubblicato (solo con una piattaforma)")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     p.add_argument("--tentativi", type=int, default=5)
@@ -427,11 +437,20 @@ def main(argv: list[str] | None = None, esegui=None) -> int:
     a = p.parse_args(argv)
     if not _REPO.fullmatch(a.repo or ""):
         p.error("--repo (o GITHUB_REPOSITORY) deve essere owner/nome")
+    if a.solo_tag is not None:
+        if a.piattaforma or a.numero is not None or not re.fullmatch(r"[0-9a-f]{40}", a.solo_tag):
+            p.error("--solo-tag vuole lo SHA completo di un commit (40 cifre) e nient'altro")
+    elif not a.piattaforma:
+        p.error("serve --piattaforma (oppure --solo-tag)")
     if a.numero is not None and (a.piattaforma == "tutte" or a.numero <= 0):
         p.error("--numero va con una piattaforma sola ed è un numero positivo")
     if a.tentativi < 1 or a.attesa < 0:
         p.error("--tentativi almeno 1, --attesa non negativa")
     gh = Gh(a.repo, esegui, os.environ.get("USAGEAI_TAG_TOKEN", "").strip() or None)
+    if a.solo_tag is not None:
+        messaggio, problema = sposta_tag_su(gh, a.solo_tag)
+        print(f"::{'warning' if problema else 'notice'}::{_PREFISSO}{messaggio}")
+        return 0
     # (1) il tag, prima della pagina: così la descrizione vede il tag già spostato
     try:
         stato = leggi_stato(gh)

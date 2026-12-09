@@ -217,11 +217,11 @@ def test_titolo_data_della_build_piu_recente_in_ora_italiana():
     assert pr.titolo(a, w) == "Ultima build di UsageAI · 8 dic 2026 (Android 1089 · Windows 83)"
 
 
-def _descr(android=None, windows=None, digest=None, tag_sha=COMMIT):
+def _descr(android=None, windows=None, digest=None):
     a = pr.leggi_pubblicato(android if android is not None else json_android(), "android")
     w = pr.leggi_pubblicato(windows if windows is not None else json_windows(), "windows")
     d = {"UsageAI.apk": SHA_APK, "UsageAI-Wear.apk": SHA_WEAR, "UsageAI.exe": SHA_EXE} if digest is None else digest
-    return pr.descrizione(REPO, a, w, d, tag_sha)
+    return pr.descrizione(REPO, a, w, d)
 
 
 def test_descrizione_tabella_e_link():
@@ -278,19 +278,13 @@ def test_descrizione_commit_diversi():
 
 
 def test_descrizione_frase_del_tag():
-    segue = "Il tag `ultima-build` segue il commit pubblicato più recente"
-    non_conta = "qui non conta: fanno fede i numeri di build della tabella."
-    t = _descr(tag_sha=COMMIT)
-    assert segue in t and non_conta not in t
-    t = _descr(tag_sha=TAG_VECCHIO)
-    assert segue not in t and non_conta in t
-    t = _descr(tag_sha=None)
-    assert non_conta in t
+    # Mod. 71: il tag segue main senza riscrivere la pagina, quindi la frase è sempre la stessa.
+    assert "Il tag `ultima-build` segue l'ultimo commit di `main`: il codice dentro le app è quello dei commit qui sopra." in _descr()
 
 
 def test_descrizione_piattaforma_mancante():
     a = pr.leggi_pubblicato(json_android(), "android")
-    t = pr.descrizione(REPO, a, None, {"UsageAI.apk": SHA_APK, "UsageAI-Wear.apk": SHA_WEAR}, COMMIT)
+    t = pr.descrizione(REPO, a, None, {"UsageAI.apk": SHA_APK, "UsageAI-Wear.apk": SHA_WEAR})
     pc = next(r for r in t.splitlines() if r.startswith("| PC Windows"))
     assert "[UsageAI.exe](" in pc and "| — | — | — |" in pc
     assert f"Telefono e orologio: commit [0529f3b](https://github.com/{REPO}/commit/0529f3b). PC: —." in t
@@ -344,7 +338,7 @@ def test_aggiorna_pagina_converge_se_l_altro_json_cambia():
 def test_aggiorna_pagina_niente_da_scrivere():
     g, gh = gh_finto()
     g.release["name"] = "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows 83)"
-    g.release["body"] = _descr(tag_sha=TAG_VECCHIO).replace("\n", "\r\n") + "\r\n"
+    g.release["body"] = _descr().replace("\n", "\r\n") + "\r\n"
     assert pr.aggiorna_pagina(gh, REPO, dormi=lambda s: pytest.fail("non deve aspettare")) is True
     assert g.scritture() == []
 
@@ -458,6 +452,38 @@ def test_esegui_gh_passa_il_token_solo_se_c_e(monkeypatch):
     assert visti[1]["GH_TOKEN"] == "tok-finto"
 
 
+def test_sposta_tag_su_main_avanti_e_mai_indietro():
+    g, gh = gh_finto()
+    nuovo = "e" * 40
+    g.storia = [TAG_VECCHIO, COMMIT, nuovo]
+    msg, problema = pr.sposta_tag_su(gh, nuovo)
+    assert problema is False and g.tag_sha == nuovo and "tag spostato" in msg
+    msg, problema = pr.sposta_tag_su(gh, COMMIT)   # un push vecchio arrivato dopo: il tag non torna indietro
+    assert problema is False and g.tag_sha == nuovo and "resta dov'è" in msg
+    msg, problema = pr.sposta_tag_su(gh, nuovo)
+    assert problema is False and "già sul commit" in msg
+
+
+def test_main_solo_tag(capsys, monkeypatch):
+    g = GhFinto()
+    nuovo = "e" * 40
+    g.storia = [TAG_VECCHIO, COMMIT, nuovo]
+    monkeypatch.setenv("USAGEAI_TAG_TOKEN", "tok-finto")
+    assert pr.main(["--solo-tag", nuovo, "--repo", REPO], esegui=g) == 0
+    assert g.tag_sha == nuovo
+    assert "::notice::Pagina della release: tag spostato" in capsys.readouterr().out
+    scritte = [a for a, _ in g.scritture()]
+    assert len(scritte) == 1 and scritte[0][-1] == f"repos/{REPO}/git/refs/tags/ultima-build"   # niente pagina né file
+    assert (f"repos/{REPO}/git/refs/tags/ultima-build", "tok-finto") in g.token_usati
+
+
+def test_main_solo_tag_argomenti():
+    for argv in (["--solo-tag", "abc"], ["--solo-tag", "e" * 40, "--piattaforma", "android"],
+                 ["--solo-tag", "e" * 40, "--numero", "5"], []):
+        with pytest.raises(SystemExit):
+            pr.main([*argv, "--repo", REPO], esegui=GhFinto())
+
+
 def test_sposta_tag_non_torna_indietro():
     g, gh = gh_finto()
     g.storia = [TAG_VECCHIO, COMMIT, "c" * 40]
@@ -523,7 +549,7 @@ def test_sposta_tag_rifiutato_e_solo_un_avviso(capsys, monkeypatch):
     assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
     out = capsys.readouterr().out
     assert "::warning::Pagina della release:" in out and "workflows" in out
-    assert "qui non conta" in g.release["body"]
+    assert "segue l'ultimo commit di `main`" in g.release["body"]
 
 
 def test_main_sposta_il_tag_prima_della_pagina(monkeypatch):
@@ -533,7 +559,7 @@ def test_main_sposta_il_tag_prima_della_pagina(monkeypatch):
     percorsi = [a[-1] for a, _ in g.scritture()]
     assert percorsi[0] == f"repos/{REPO}/git/refs/tags/ultima-build"
     assert percorsi[1] == f"repos/{REPO}/releases/460342391"
-    assert g.tag_sha == COMMIT and "Il tag `ultima-build` segue il commit pubblicato più recente" in g.release["body"]
+    assert g.tag_sha == COMMIT and "segue l'ultimo commit di `main`" in g.release["body"]
 
 
 def test_mai_force_true():

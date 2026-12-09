@@ -10,7 +10,7 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 WF = ROOT / ".github" / "workflows"
-WORKFLOWS = ("build-android.yml", "build-windows.yml", "sentinella.yml", "pagina-release.yml")
+WORKFLOWS = ("build-android.yml", "build-windows.yml", "sentinella.yml", "pagina-release.yml", "tag-main.yml")
 
 
 def leggi(nome: str) -> str:
@@ -192,6 +192,24 @@ def test_workflow_pagina_release():
     assert "python3 tools/pagina_release.py --piattaforma tutte" in job
     assert "--numero" not in w and re.findall(r"secrets\.[A-Z_]+", w) == ["secrets.USAGEAI_TAG_TOKEN"]
     assert "group: pagina-release" in w and "cancel-in-progress: false" in w
+    assert "GH_TOKEN: ${{ github.token }}" in job
+
+
+def test_workflow_tag_su_main():
+    # Mod. 71: a ogni push su main il tag segue l'ultimo commit di main; solo il tag, niente pagina né file.
+    w = leggi("tag-main.yml")
+    trigger = w.split("\non:\n")[1].split("\n\n")[0]
+    assert "push:\n    branches: [main]" in trigger
+    for altro in ("pull_request", "schedule", "workflow_run", "release", "paths"):
+        assert altro not in trigger, altro
+    cima, job = w.split("\njobs:\n")
+    assert "permissions:\n  contents: read" in cima and "write" not in cima
+    assert "    permissions:\n      contents: write" in job
+    assert "if: github.ref == 'refs/heads/main'" in job
+    assert 'python3 tools/pagina_release.py --solo-tag "$GITHUB_SHA"' in job
+    assert "--piattaforma" not in w and "gh release" not in w
+    assert re.findall(r"secrets\.[A-Z_]+", w) == ["secrets.USAGEAI_TAG_TOKEN"]
+    assert "group: tag-main" in w and "cancel-in-progress: false" in w
     assert "GH_TOKEN: ${{ github.token }}" in job
 
 

@@ -1,0 +1,36 @@
+name: Tag ultima-build su main
+
+# Mod. 71: a ogni push su main porta il tag «ultima-build» sull'ultimo commit di main, solo in avanti e mai forzato
+# (tools/pagina_release.py --solo-tag), così la release non mostra «… commits to main since this release». Non
+# tocca titolo, descrizione né file della release. Con il secret USAGEAI_TAG_TOKEN funziona anche quando il push
+# cambia un workflow (mod. 70); senza, in quel caso il tag resta dov'è e il log dà un avviso.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Un giro per volta; se arrivano altri push resta in attesa solo l'ultimo, che porta il tag più avanti.
+concurrency:
+  group: tag-main
+  cancel-in-progress: false
+
+# Azioni fissate a uno SHA (rev. 6, Q-CI9): la versione è nel commento accanto. Si aggiornano a mano, tutte insieme
+# e uguali nei workflow, con lo SHA del tag preso da «git ls-remote --tags» (per i tag annotati la riga «^{}»).
+jobs:
+  tag:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Sposta il tag ultima-build sull'ultimo commit di main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          USAGEAI_TAG_TOKEN: ${{ secrets.USAGEAI_TAG_TOKEN }}   # mod. 70: facoltativo, solo per spostare il tag
+        run: python3 tools/pagina_release.py --solo-tag "$GITHUB_SHA"

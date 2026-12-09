@@ -545,6 +545,19 @@ def test_main_tutte_senza_cancellare_niente_oggi(monkeypatch):
     assert len(g.asset) == 11   # i 13 della pagina meno i due «Source code», che non sono asset
 
 
+def test_main_numero_pubblicato_ignoto_avvisa_e_non_pota(capsys, monkeypatch):
+    g = GhFinto()
+    g.asset["update-android.json"]["dati"] = b"rotto"
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+
+    assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
+
+    out = capsys.readouterr().out
+    assert "::warning::Pagina della release: nessun numero pubblicato per android" in out
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+    assert "UsageAI-1084.apk" in g.asset
+
+
 def test_main_potatura_fallita_esce_1(capsys, monkeypatch):
     g = GhFinto()
     g.metti("UsageAI-1092.apk", b"apk 1092")

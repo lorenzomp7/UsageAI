@@ -45,20 +45,24 @@ class GhErrore(Exception):
     """Un comando «gh api» non è riuscito: il messaggio è il testo di GitHub (o di gh)."""
 
 
-def _esegui_gh(args: list[str], stdin: bytes | None):
-    return subprocess.run(["gh", *args], input=stdin, capture_output=True)
+def _esegui_gh(args: list[str], stdin: bytes | None, token: str | None = None):
+    env = None
+    if token:   # mod. 70: solo per lo spostamento del tag, il token personale al posto di quello del workflow
+        env = dict(os.environ, GH_TOKEN=token)
+    return subprocess.run(["gh", *args], input=stdin, capture_output=True, env=env)
 
 
 class Gh:
     """Le chiamate REST che servono, tutte con «gh api». [esegui] riceve gli argomenti di gh e lo stdin e dà un
     oggetto con returncode, stdout e stderr in byte (nei test un gh finto)."""
 
-    def __init__(self, repo: str, esegui=None):
+    def __init__(self, repo: str, esegui=None, token_tag: str | None = None):
         self.repo = repo
         self._esegui = esegui or _esegui_gh
+        self.token_tag = token_tag or None   # mod. 70: secret USAGEAI_TAG_TOKEN, solo per avanza_tag
 
     def api(self, percorso: str, metodo: str = "GET", campi=(), stdin: bytes | None = None,
-            accetta: str | None = None) -> bytes:
+            accetta: str | None = None, token: str | None = None) -> bytes:
         args = ["api"]
         if metodo != "GET":
             args += ["-X", metodo]
@@ -69,7 +73,7 @@ class Gh:
         if stdin is not None:
             args += ["--input", "-"]
         args.append(percorso)
-        r = self._esegui(args, stdin)
+        r = self._esegui(args, stdin, token) if token else self._esegui(args, stdin)
         if r.returncode != 0:
             testo = (r.stderr or b"").decode("utf-8", "replace").replace("\r", "").strip()
             raise GhErrore(testo or f"gh api {percorso}: uscita {r.returncode}")
@@ -121,8 +125,10 @@ class Gh:
         return str((self._json(f"repos/{self.repo}/compare/{base}...{testa}") or {}).get("status", ""))
 
     def avanza_tag(self, sha: str) -> None:
-        """D60: solo in avanti. Con force=false GitHub accetta solo un avanzamento (fast-forward), in modo atomico."""
-        self.api(f"repos/{self.repo}/git/refs/tags/{TAG}", metodo="PATCH", campi=(("-f", f"sha={sha}"), ("-F", "force=false")))
+        """D60: solo in avanti. Con force=false GitHub accetta solo un avanzamento (fast-forward), in modo atomico.
+        Mod. 70: con il token personale (permesso «Workflows») anche quando i commit nuovi cambiano i workflow."""
+        self.api(f"repos/{self.repo}/git/refs/tags/{TAG}", metodo="PATCH", campi=(("-f", f"sha={sha}"), ("-F", "force=false")),
+                 token=self.token_tag)
 
 
 # ---------- funzioni pure ----------
@@ -353,7 +359,9 @@ def sposta_tag(gh: Gh, android: dict | None, windows: dict | None) -> tuple[str,
         gh.avanza_tag(bersaglio)
         return f"tag spostato da {sha[:7]} a {bersaglio[:7]}.", False
     except GhErrore as e:
-        return f"tag non spostato: {_riga(e)}", True
+        consiglio = ("" if gh.token_tag else
+                     " Se i commit nuovi cambiano i workflow serve il secret USAGEAI_TAG_TOKEN (vedi il README).")
+        return f"tag non spostato: {_riga(e).rstrip('.')}{'.' + consiglio if consiglio else ''}", True
 
 
 def da_cancellare(nomi, piattaforma: str, corrente: int, protetto: str | None = None,
@@ -409,7 +417,7 @@ def main(argv: list[str] | None = None, esegui=None) -> int:
         p.error("--numero va con una piattaforma sola ed è un numero positivo")
     if a.tentativi < 1 or a.attesa < 0:
         p.error("--tentativi almeno 1, --attesa non negativa")
-    gh = Gh(a.repo, esegui)
+    gh = Gh(a.repo, esegui, os.environ.get("USAGEAI_TAG_TOKEN", "").strip() or None)
     # (1) il tag, prima della pagina: così la descrizione vede il tag già spostato
     try:
         stato = leggi_stato(gh)

@@ -351,4 +351,5 @@ jobs:
       - name: Aggiorna la pagina della release
         env:
           GH_TOKEN: ${{ github.token }}
+          USAGEAI_TAG_TOKEN: ${{ secrets.USAGEAI_TAG_TOKEN }}   # mod. 70: facoltativo, solo per spostare il tag
         run: python3 ../tools/pagina_release.py --piattaforma android --numero "$USAGEAI_VERSION_CODE"

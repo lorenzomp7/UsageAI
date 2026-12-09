@@ -47,6 +47,7 @@ class GhFinto:
     """`gh api` finto con lo stato della release in memoria; registra ogni chiamata (argomenti e stdin)."""
 
     def __init__(self):
+        self.token_usati = []
         self.chiamate: list[tuple[list[str], bytes | None]] = []
         self.release = {"id": 460342391, "name": "Ultima build", "body": "APK e EXE aggiornati automaticamente a ogni push su main."}
         self.asset: dict[str, dict] = {}
@@ -78,8 +79,9 @@ class GhFinto:
     def _completo(self, corto):
         return next((c for c in self.storia if c.startswith(corto)), None)
 
-    def __call__(self, args, stdin=None):
+    def __call__(self, args, stdin=None, token=None):
         self.chiamate.append((list(args), stdin))
+        self.token_usati.append((args[-1], token))
         assert args[0] == "api", args
         metodo, campi, i = "GET", {}, 1
         while i < len(args) - 1:
@@ -396,6 +398,53 @@ def test_sposta_tag_avanti():
     assert args[args.index("-f") + 1] == f"sha={COMMIT}" and args[args.index("-F") + 1] == "force=false"
     assert any(c[0][-1] == f"repos/{REPO}/commits/0529f3b" for c in g.chiamate)   # commit corto completato
     assert "b7cec35" in msg and "0529f3b" in msg
+
+
+def test_sposta_tag_con_token_personale_solo_per_il_tag():
+    # mod. 70: il token personale serve solo alla PATCH del tag, le altre chiamate usano quello del workflow
+    g = GhFinto()
+    gh = pr.Gh(REPO, esegui=g, token_tag="tok-finto")
+    a, w = pr.leggi_pubblicato(json_android(), "android"), pr.leggi_pubblicato(json_windows(), "windows")
+    msg, problema = pr.sposta_tag(gh, a, w)
+    assert problema is False and g.tag_sha == COMMIT
+    con_token = [p for p, t in g.token_usati if t]
+    assert con_token == [f"repos/{REPO}/git/refs/tags/ultima-build"]
+    assert all(t in (None, "tok-finto") for _, t in g.token_usati)
+    assert "tok-finto" not in msg
+
+
+def test_sposta_tag_rifiutato_consiglia_il_secret_solo_senza_token():
+    g, gh = gh_finto()
+    g.errori[("PATCH", f"repos/{REPO}/git/refs/tags")] = "gh: Resource not accessible by integration (HTTP 403)"
+    a = pr.leggi_pubblicato(json_android(), "android")
+    msg, problema = pr.sposta_tag(gh, a, None)
+    assert problema is True and "USAGEAI_TAG_TOKEN" in msg and g.tag_sha == TAG_VECCHIO
+    g2 = GhFinto()
+    g2.errori[("PATCH", f"repos/{REPO}/git/refs/tags")] = "gh: Bad credentials (HTTP 401)"
+    msg, problema = pr.sposta_tag(pr.Gh(REPO, esegui=g2, token_tag="tok-finto"), a, None)
+    assert problema is True and "USAGEAI_TAG_TOKEN" not in msg and "tok-finto" not in msg
+
+
+def test_main_legge_il_token_del_tag_dall_ambiente(monkeypatch):
+    g = GhFinto()
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+    monkeypatch.setenv("USAGEAI_TAG_TOKEN", " tok-finto \n")
+    assert pr.main(["--piattaforma", "tutte", "--repo", REPO], esegui=g) == 0
+    assert (f"repos/{REPO}/git/refs/tags/ultima-build", "tok-finto") in g.token_usati
+    monkeypatch.setenv("USAGEAI_TAG_TOKEN", "")
+    g = GhFinto()
+    assert pr.main(["--piattaforma", "tutte", "--repo", REPO], esegui=g) == 0
+    assert all(t is None for _, t in g.token_usati)
+
+
+def test_esegui_gh_passa_il_token_solo_se_c_e(monkeypatch):
+    visti = []
+    monkeypatch.setattr(pr.subprocess, "run", lambda cmd, **kw: visti.append(kw.get("env")))
+    monkeypatch.setenv("GH_TOKEN", "del-workflow")
+    pr._esegui_gh(["api", "x"], None)
+    pr._esegui_gh(["api", "x"], None, "tok-finto")
+    assert visti[0] is None
+    assert visti[1]["GH_TOKEN"] == "tok-finto"
 
 
 def test_sposta_tag_non_torna_indietro():

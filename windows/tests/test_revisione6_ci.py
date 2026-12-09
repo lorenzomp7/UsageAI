@@ -140,7 +140,8 @@ def test_pagina_della_release_dopo_la_pubblicazione():
         p = passo(nome, "Aggiorna la pagina della release")
         assert "GH_TOKEN: ${{ github.token }}" in p, nome
         assert f"python3 ../tools/pagina_release.py --piattaforma {piattaforma}" in p, nome
-        assert "secrets." not in p, nome
+        # mod. 70: l'unico secret del passo è il token facoltativo per spostare il tag
+        assert re.findall(r"secrets\.[A-Z_]+", p) == ["secrets.USAGEAI_TAG_TOKEN"], nome
 
 
 def test_release_creata_con_titolo_nuovo_e_target():
@@ -189,7 +190,7 @@ def test_workflow_pagina_release():
     assert "    permissions:\n      contents: write" in job
     assert "if: github.ref == 'refs/heads/main'" in job
     assert "python3 tools/pagina_release.py --piattaforma tutte" in job
-    assert "--numero" not in w and "secrets." not in w
+    assert "--numero" not in w and re.findall(r"secrets\.[A-Z_]+", w) == ["secrets.USAGEAI_TAG_TOKEN"]
     assert "group: pagina-release" in w and "cancel-in-progress: false" in w
     assert "GH_TOKEN: ${{ github.token }}" in job
 

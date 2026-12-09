@@ -2,8 +2,8 @@ name: Tag ultima-build su main
 
 # Mod. 71: a ogni push su main porta il tag «ultima-build» sull'ultimo commit di main, solo in avanti e mai forzato
 # (tools/pagina_release.py --solo-tag), così la release non mostra «… commits to main since this release». Non
-# tocca titolo, descrizione né file della release. Con il secret USAGEAI_TAG_TOKEN funziona anche quando il push
-# cambia un workflow (mod. 70); senza, in quel caso il tag resta dov'è e il log dà un avviso.
+# tocca titolo, descrizione né file della release. Con il secret USAGEAI_TAG_TOKEN (nell'Environment «firma», mod. 73)
+# funziona anche quando il push cambia un workflow (mod. 70); senza, in quel caso il tag resta dov'è e il log lo dice.
 on:
   push:
     branches: [main]
@@ -22,6 +22,7 @@ jobs:
   tag:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: firma   # mod. 73: il secret USAGEAI_TAG_TOKEN sta nell'Environment «firma», limitato a main
     timeout-minutes: 5
     permissions:
       contents: write

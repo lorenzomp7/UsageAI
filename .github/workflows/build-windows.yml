@@ -234,11 +234,13 @@ jobs:
             windows/dist/UsageAI.exe
             windows/update-windows.json
 
-  # Pubblica nella release: solo su main, unico job con il permesso di scrittura.
+  # Pubblica nella release: solo su main, unico job con il permesso di scrittura. Environment «firma» (limitato a
+  # main) solo per il secret USAGEAI_TAG_TOKEN del passo della pagina (mod. 73): nessun altro secret qui.
   pubblica:
     needs: build
     if: github.ref == 'refs/heads/main' && needs.build.outputs.pubblica != 'false'
     runs-on: ubuntu-latest
+    environment: firma
     permissions:
       contents: write
     defaults:

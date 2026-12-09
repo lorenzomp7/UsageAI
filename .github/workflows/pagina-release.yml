@@ -20,6 +20,7 @@ jobs:
   pagina:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    environment: firma   # mod. 73: il secret USAGEAI_TAG_TOKEN sta nell'Environment «firma», limitato a main
     permissions:
       contents: write
     steps:

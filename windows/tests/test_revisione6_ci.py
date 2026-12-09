@@ -213,6 +213,19 @@ def test_workflow_tag_su_main():
     assert "GH_TOKEN: ${{ github.token }}" in job
 
 
+def test_token_del_tag_solo_in_job_con_environment_firma():
+    # Mod. 73: USAGEAI_TAG_TOKEN sta nell'Environment «firma» (limitato a main), non tra i secret della repo.
+    for nome in WORKFLOWS:
+        w = leggi(nome)
+        for job in re.split(r"\n  (?=[a-z][a-z-]*:\n)", w.split("\njobs:\n")[1]):
+            if "secrets.USAGEAI_TAG_TOKEN" in job:
+                assert "\n    environment: firma" in job, f"{nome}: {job.splitlines()[0]}"
+                assert "github.ref == 'refs/heads/main'" in job, nome
+    # Windows: nell'Environment c'è anche la chiave, ma il job della pubblicazione non la legge.
+    pub = leggi("build-windows.yml").split("\n  pubblica:\n")[1]
+    assert re.findall(r"secrets\.[A-Z_]+", pub) == ["secrets.USAGEAI_TAG_TOKEN"]
+
+
 def test_sentinella_non_avvia_la_pagina():
     assert "pagina-release" not in leggi("sentinella.yml")
 

@@ -201,9 +201,20 @@ def test_data_italiana():
 
 def test_titolo():
     a, w = pr.leggi_pubblicato(json_android(), "android"), pr.leggi_pubblicato(json_windows(), "windows")
-    assert pr.titolo(a, w) == "Ultima build di UsageAI (Android 1089 · Windows 83)"
-    assert pr.titolo(a, None) == "Ultima build di UsageAI (Android 1089 · Windows –)"
+    assert pr.titolo(a, w) == "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows 83)"
+    assert pr.titolo(a, None) == "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows –)"
     assert pr.titolo(None, None) == "Ultima build di UsageAI (Android – · Windows –)"
+
+
+def test_titolo_data_della_build_piu_recente_in_ora_italiana():
+    a = pr.leggi_pubblicato(json_android(published="2026-12-09T23:30:00Z"), "android")   # 10 dic, 00:30 in Italia
+    w = pr.leggi_pubblicato(json_windows(published="2026-12-08T10:00:00Z"), "windows")
+    assert pr.titolo(a, w) == "Ultima build di UsageAI · 10 dic 2026 (Android 1089 · Windows 83)"
+    a = pr.leggi_pubblicato(json_android(published="data storta"), "android")   # data illeggibile: titolo senza
+    assert pr.titolo(a, None) == "Ultima build di UsageAI (Android 1089 · Windows –)"
+    assert pr.titolo(a, w) == "Ultima build di UsageAI · 8 dic 2026 (Android 1089 · Windows 83)"
+    a = pr.leggi_pubblicato(json_android(published="2026-99-99T00:00:00Z"), "android")   # forma giusta, data impossibile
+    assert pr.titolo(a, w) == "Ultima build di UsageAI · 8 dic 2026 (Android 1089 · Windows 83)"
 
 
 def _descr(android=None, windows=None, digest=None, tag_sha=COMMIT):
@@ -312,7 +323,7 @@ def test_aggiorna_pagina_scrive_e_ricontrolla():
     assert pr.aggiorna_pagina(gh, REPO, dormi=dormite.append) is True
     patch = [a for a, _ in g.scritture()]
     assert len(patch) == 1 and patch[0][-1] == f"repos/{REPO}/releases/460342391"
-    assert g.release["name"] == "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    assert g.release["name"] == "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows 83)"
     assert g.release["body"] == _descr()
     assert dormite == [5.0]
 
@@ -326,13 +337,13 @@ def test_aggiorna_pagina_converge_se_l_altro_json_cambia():
     g.dopo_patch_release = windows_pubblica
     assert pr.aggiorna_pagina(gh, REPO, dormi=lambda s: None) is True
     assert len(g.scritture()) == 2
-    assert g.release["name"] == "Ultima build di UsageAI (Android 1089 · Windows 85)"
+    assert g.release["name"] == "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows 85)"
     assert "| build 85 |" in g.release["body"]
 
 
 def test_aggiorna_pagina_niente_da_scrivere():
     g, gh = gh_finto()
-    g.release["name"] = "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    g.release["name"] = "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows 83)"
     g.release["body"] = _descr(tag_sha=TAG_VECCHIO).replace("\n", "\r\n") + "\r\n"
     assert pr.aggiorna_pagina(gh, REPO, dormi=lambda s: pytest.fail("non deve aspettare")) is True
     assert g.scritture() == []
@@ -364,7 +375,7 @@ def test_main_scrive_la_pagina(capsys, monkeypatch):
     g = GhFinto()
     monkeypatch.setattr(pr.time, "sleep", lambda s: None)
     assert pr.main(["--piattaforma", "windows", "--repo", REPO], esegui=g) == 0
-    assert g.release["name"] == "Ultima build di UsageAI (Android 1089 · Windows 83)"
+    assert g.release["name"] == "Ultima build di UsageAI · 7 dic 2026 (Android 1089 · Windows 83)"
     assert "::notice::Pagina della release:" in capsys.readouterr().out
 
 

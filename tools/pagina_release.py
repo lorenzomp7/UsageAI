@@ -164,14 +164,14 @@ def leggi_pubblicato(dati: bytes | None, piattaforma: str) -> dict | None:
             "versione": versione, "file": file if re.fullmatch(regola, file) else None}
 
 
-def data_italiana(iso: str | None) -> str:
-    """«7 dic 2026, 13:52» in ora italiana; senza fusi orari «… UTC»; niente o storto → «—»."""
+def _ora_italiana(iso: str | None):
+    """(ora in Italia, suffisso): senza fusi orari l'ora resta UTC con il suffisso « UTC»; niente o storto → None."""
     if not iso:
-        return "—"
+        return None
     try:
         t = datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     except ValueError:
-        return "—"
+        return None
     suffisso = ""
     try:
         from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -181,13 +181,27 @@ def data_italiana(iso: str | None) -> str:
             suffisso = " UTC"
     except ImportError:
         suffisso = " UTC"
+    return t, suffisso
+
+
+def data_italiana(iso: str | None) -> str:
+    """«7 dic 2026, 13:52» in ora italiana; senza fusi orari «… UTC»; niente o storto → «—»."""
+    o = _ora_italiana(iso)
+    if o is None:
+        return "—"
+    t, suffisso = o
     return f"{t.day} {_MESI[t.month - 1]} {t.year}, {t:%H:%M}{suffisso}"
 
 
 def titolo(android: dict | None, windows: dict | None) -> str:
+    """«Ultima build di UsageAI · 7 dic 2026 (Android N · Windows M)»: il giorno è quello della build più recente
+    delle due, in ora italiana. GitHub accanto mostra la data della prima pubblicazione della release, che non cambia."""
     a = android["numero"] if android else "–"
     w = windows["numero"] if windows else "–"
-    return f"Ultima build di UsageAI (Android {a} · Windows {w})"
+    date = [x["published"] for x in (android, windows) if x and _ora_italiana(x.get("published")) is not None]
+    o = _ora_italiana(max(date)) if date else None
+    giorno = f" · {o[0].day} {_MESI[o[0].month - 1]} {o[0].year}" if o else ""
+    return f"Ultima build di UsageAI{giorno} (Android {a} · Windows {w})"
 
 
 def _breve(sha: str | None) -> str:

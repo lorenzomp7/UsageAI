@@ -537,12 +537,68 @@ def test_pota_senza_numero_usa_il_json():
     assert pr.pota(gh, "windows") is None   # numero ignoto: niente potatura
 
 
+def test_pota_con_numero_e_json_rotto_non_cancella_niente():
+    # mod. 69: con --numero ma senza un JSON leggibile non si sa quale file scaricano le app
+    g, gh = gh_finto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    g.asset["update-android.json"]["dati"] = b"rotto"
+    assert pr.pota(gh, "android", 1092) is None
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+    assert "UsageAI-1084.apk" in g.asset
+
+
+def test_pota_con_numero_e_json_assente_non_cancella_niente():
+    g, gh = gh_finto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    del g.asset["update-android.json"]
+    assert pr.pota(gh, "android", 1092) is None
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+    assert "UsageAI-1084.apk" in g.asset
+
+
 def test_main_tutte_senza_cancellare_niente_oggi(monkeypatch):
     g = GhFinto()
     monkeypatch.setattr(pr.time, "sleep", lambda s: None)
     assert pr.main(["--piattaforma", "tutte", "--repo", REPO], esegui=g) == 0
     assert [a for a, _ in g.scritture() if "DELETE" in a] == []
     assert len(g.asset) == 11   # i 13 della pagina meno i due «Source code», che non sono asset
+
+
+def test_main_numero_pubblicato_ignoto_avvisa_e_non_pota(capsys, monkeypatch):
+    g = GhFinto()
+    g.asset["update-android.json"]["dati"] = b"rotto"
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+
+    assert pr.main(["--piattaforma", "android", "--repo", REPO], esegui=g) == 0
+
+    out = capsys.readouterr().out
+    assert "::warning::Pagina della release: nessun numero pubblicato per android" in out
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+    assert "UsageAI-1084.apk" in g.asset
+
+
+def test_pota_con_json_senza_file_valido_non_cancella_niente():
+    g, gh = gh_finto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    j = json.loads(json_android(1092))
+    j["apk"] = "https://example.com/altro-nome.apk"
+    g.asset["update-android.json"]["dati"] = json.dumps(j).encode("utf-8")
+    assert pr.pota(gh, "android", 1092) is None
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+
+
+def test_main_con_numero_e_json_rotto_avvisa_e_non_pota(capsys, monkeypatch):
+    g = GhFinto()
+    g.metti("UsageAI-1092.apk", b"apk 1092")
+    g.asset["update-android.json"]["dati"] = b"rotto"
+    monkeypatch.setattr(pr.time, "sleep", lambda s: None)
+
+    assert pr.main(["--piattaforma", "android", "--numero", "1092", "--repo", REPO], esegui=g) == 0
+
+    out = capsys.readouterr().out
+    assert "::warning::Pagina della release: nessun numero pubblicato per android (update-android.json" in out
+    assert [a for a, _ in g.scritture() if "DELETE" in a] == []
+    assert "UsageAI-1084.apk" in g.asset
 
 
 def test_main_potatura_fallita_esce_1(capsys, monkeypatch):

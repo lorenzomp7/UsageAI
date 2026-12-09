@@ -374,15 +374,18 @@ def da_cancellare(nomi, piattaforma: str, corrente: int, protetto: str | None = 
 
 def pota(gh: Gh, piattaforma: str, numero: int | None = None) -> list[str] | None:
     """Toglie dalla release le copie numerate vecchie di [piattaforma] (da_cancellare) e dà i loro nomi. Senza
-    [numero] usa quello del JSON pubblicato; se non c'è nemmeno quello non tocca niente e dà None. Un errore risale."""
+    [numero] usa quello del JSON pubblicato. Se il JSON pubblicato manca o non si legge non tocca niente e dà None,
+    anche con [numero], e lo stesso se il JSON non indica un file valido: senza saperlo non si sa quale file scaricano
+    le app, e quello non va mai cancellato (mod. 69).
+    Un errore risale."""
     rel = gh.release()
     per_nome = {a["name"].strip(): a for a in gh.asset(rel["id"])}
     a = per_nome.get(PIATTAFORME[piattaforma][0])
     pubblicato = leggi_pubblicato(gh.scarica(a["id"]), piattaforma) if a else None
-    corrente = numero or (pubblicato["numero"] if pubblicato else None)
-    if corrente is None:
+    if pubblicato is None or pubblicato["file"] is None:
         return None
-    via = da_cancellare(list(per_nome), piattaforma, corrente, pubblicato["file"] if pubblicato else None)
+    corrente = numero or pubblicato["numero"]
+    via = da_cancellare(list(per_nome), piattaforma, corrente, pubblicato["file"])
     for nome in via:
         gh.cancella(per_nome[nome]["id"])
     return via
@@ -433,7 +436,8 @@ def main(argv: list[str] | None = None, esegui=None) -> int:
             uscita = 1
             continue
         if via is None:
-            print(f"::warning::{_PREFISSO}nessun numero pubblicato per {piattaforma}: copie numerate non potate.")
+            print(f"::warning::{_PREFISSO}nessun numero pubblicato per {piattaforma} ({PIATTAFORME[piattaforma][0]} "
+                  "assente o illeggibile): copie numerate non potate.")
         elif via:
             print(f"::notice::{_PREFISSO}copie numerate tolte: {', '.join(via)}.")
         else:
